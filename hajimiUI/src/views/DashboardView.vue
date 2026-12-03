@@ -361,6 +361,7 @@ async function toggleDebugMode() {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  animation: fade-in 180ms var(--ease-out);
 }
 
 .masthead {

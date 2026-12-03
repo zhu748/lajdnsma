@@ -17,10 +17,23 @@ const emit = defineEmits(['update:modelValue'])
     <input
       :value="modelValue"
       class="input search-wrap__input"
-      :class="{ 'search-wrap__input--compact': compact }"
+      :class="{
+        'search-wrap__input--compact': compact,
+        'search-wrap__input--clearable': Boolean(modelValue),
+      }"
       :placeholder="placeholder"
       :aria-label="ariaLabel"
       @input="emit('update:modelValue', $event.target.value)"
     >
+    <button
+      v-if="modelValue"
+      type="button"
+      class="search-wrap__clear"
+      aria-label="清空搜索"
+      title="清空搜索"
+      @click="emit('update:modelValue', '')"
+    >
+      <AppIcon name="close" :size="12" />
+    </button>
   </div>
 </template>

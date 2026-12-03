@@ -401,13 +401,26 @@
   gap: var(--sp-3);
   padding: 16px 20px;
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--grad-masthead);
 }
 
 .modal__title {
+  font-family: var(--font-serif);
   font-size: var(--fs-lg);
   font-weight: var(--fw-semibold);
   color: var(--text-strong);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
+}
+
+@keyframes view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .modal__body {

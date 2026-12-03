@@ -194,7 +194,7 @@ function toggleModels(keyId) {
           </thead>
           <tbody>
             <template v-for="{ stat, models } in pageRows" :key="stat.api_key">
-              <tr class="key-row">
+              <tr class="key-row" :class="{ 'key-row--disabled': stat.disabled }">
                 <td class="key-col-name" style="font-weight: 500; color: var(--text-strong);">
                   <div class="key-name">
                     <span class="key-name__text mono" :title="stat.api_key">{{ stat.api_key }}</span>
@@ -388,11 +388,12 @@ function toggleModels(keyId) {
 
 .usage-bar {
   flex: 1;
-  height: 5px;
+  height: 6px;
   min-width: 60px;
   background: var(--bg-muted);
   border-radius: var(--r-full);
   overflow: hidden;
+  box-shadow: inset 0 1px 1px rgba(28, 24, 19, 0.06);
 }
 
 .usage-bar__fill {
@@ -420,6 +421,14 @@ function toggleModels(keyId) {
   text-align: right;
 }
 
+.key-row--disabled {
+  background: color-mix(in srgb, var(--danger-subtle) 50%, transparent);
+}
+
+.key-row--disabled .key-name__text {
+  color: var(--text-muted);
+}
+
 .key-name {
   display: flex;
   align-items: center;
@@ -435,6 +444,13 @@ function toggleModels(keyId) {
 
 .key-name__view {
   flex: none;
+  border: 1px solid transparent;
+}
+
+.key-row:hover .key-name__view {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  color: var(--text-strong);
 }
 
 .key-count__disabled {

@@ -100,6 +100,25 @@ watch(pages, (n) => {
   page.value = Math.min(page.value, n)
 })
 
+const hasActiveFilters = computed(
+  () =>
+    Boolean(query.value.trim()) ||
+    outcome.value !== 'all' ||
+    protocol.value !== 'all' ||
+    backend.value !== 'all' ||
+    timeRange.value !== 'all' ||
+    slow.value
+)
+
+function resetFilters() {
+  query.value = ''
+  outcome.value = 'all'
+  protocol.value = 'all'
+  backend.value = 'all'
+  timeRange.value = 'all'
+  slow.value = false
+}
+
 function toggleRequest(requestId) {
   selectedId.value = selectedId.value === requestId ? null : requestId
 }
@@ -173,23 +192,43 @@ function download() {
           aria-label="搜索请求"
         />
         <div class="toolbar-filters">
-          <select v-model="outcome" class="select toolbar-select" aria-label="请求状态">
+          <select
+            v-model="outcome"
+            class="select toolbar-select"
+            :class="{ 'select--active': outcome !== 'all' }"
+            aria-label="请求状态"
+          >
             <option value="all">全部状态</option>
             <option value="active">运行中</option>
             <option>成功</option>
             <option>失败</option>
             <option>中断</option>
           </select>
-          <select v-model="protocol" class="select toolbar-select" aria-label="请求协议">
+          <select
+            v-model="protocol"
+            class="select toolbar-select"
+            :class="{ 'select--active': protocol !== 'all' }"
+            aria-label="请求协议"
+          >
             <option value="all">全部协议</option>
             <option v-for="p in ['Chat', 'Responses', 'Claude', 'Gemini', 'Embedding']" :key="p">{{ p }}</option>
           </select>
-          <select v-model="backend" class="select toolbar-select" aria-label="请求后端">
+          <select
+            v-model="backend"
+            class="select toolbar-select"
+            :class="{ 'select--active': backend !== 'all' }"
+            aria-label="请求后端"
+          >
             <option value="all">全部后端</option>
             <option>AI Studio</option>
             <option>Vertex AI</option>
           </select>
-          <select v-model="timeRange" class="select toolbar-select" aria-label="请求时间范围">
+          <select
+            v-model="timeRange"
+            class="select toolbar-select"
+            :class="{ 'select--active': timeRange !== 'all' }"
+            aria-label="请求时间范围"
+          >
             <option value="all">全部保留时间</option>
             <option value="5">最近 5 分钟</option>
             <option value="30">最近 30 分钟</option>
@@ -204,6 +243,14 @@ function download() {
             @click="slow = !slow"
           >
             耗时 ≥ 30 秒
+          </button>
+          <button
+            v-if="hasActiveFilters"
+            type="button"
+            class="btn btn--ghost btn--xs"
+            @click="resetFilters"
+          >
+            重置筛选
           </button>
         </div>
       </div>

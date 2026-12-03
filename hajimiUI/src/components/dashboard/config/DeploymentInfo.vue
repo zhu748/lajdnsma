@@ -149,7 +149,7 @@ async function clearToken() {
         <input
           v-model="tokenInput"
           type="password"
-          class="deploy-token__input"
+          class="input deploy-token__input"
           :placeholder="tokenPlaceholder"
           autocomplete="off"
           spellcheck="false"
@@ -183,20 +183,20 @@ async function clearToken() {
 
 .deploy-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .deploy-cell {
-  padding: 16px 20px;
+  padding: 14px 18px;
   border-right: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 
-.deploy-cell:nth-child(2n) {
+.deploy-cell:last-child {
   border-right: none;
 }
 
@@ -206,7 +206,7 @@ async function clearToken() {
 }
 
 .deploy-cell__value {
-  font-size: var(--fs-lg);
+  font-size: var(--fs-md);
   font-weight: var(--fw-semibold);
   color: var(--text-strong);
   overflow: hidden;
@@ -257,8 +257,9 @@ async function clearToken() {
 }
 
 .deploy-token__state--ok {
+  background: var(--success-subtle);
   color: var(--success-strong);
-  border-color: var(--success-strong);
+  border-color: color-mix(in srgb, var(--success) 32%, transparent);
 }
 
 .deploy-token__state--muted {
@@ -274,18 +275,7 @@ async function clearToken() {
 .deploy-token__input {
   flex: 1;
   min-width: 0;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text-strong);
-  font-size: var(--fs-sm);
-}
-
-.deploy-token__input:focus {
-  outline: none;
-  border-color: var(--accent);
+  background: var(--bg-elevated);
 }
 
 .deploy-token__error {
@@ -297,6 +287,16 @@ async function clearToken() {
   font-size: var(--fs-xs);
   color: var(--text-subtle);
   line-height: 1.5;
+}
+
+@media (max-width: 820px) {
+  .deploy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .deploy-cell:nth-child(2n) {
+    border-right: none;
+  }
 }
 
 @media (max-width: 540px) {

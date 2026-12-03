@@ -209,6 +209,7 @@ async function unlock() {
   border-radius: 22px;
   box-shadow: var(--shadow-xl);
   overflow: hidden;
+  animation: view-enter 320ms var(--ease-out);
 }
 
 .lock-showcase {
@@ -217,7 +218,8 @@ async function unlock() {
   flex-direction: column;
   justify-content: space-between;
   padding: 24px;
-  background: #ebe3d6;
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border-subtle);
   overflow: hidden;
 }
 
@@ -229,18 +231,13 @@ async function unlock() {
   object-fit: cover;
   object-position: center 42%;
   filter: var(--showcase-img-filter);
-  transition: filter var(--dur-base) var(--ease-out);
+  transition: filter var(--dur-base) var(--ease-out), transform 600ms var(--ease-out);
 }
 
 .lock-showcase__veil {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    180deg,
-    rgba(28, 22, 17, 0.08) 0%,
-    rgba(28, 22, 17, 0.02) 40%,
-    rgba(28, 22, 17, 0.34) 100%
-  );
+  background: var(--showcase-veil);
   pointer-events: none;
 }
 

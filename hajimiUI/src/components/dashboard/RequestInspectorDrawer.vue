@@ -24,6 +24,17 @@ defineProps({
 const emit = defineEmits(['update:modelValue'])
 const store = useDashboardStore()
 
+function timelineTone(event) {
+  const label = String(event?.label || '')
+  const code = Number(event?.status_code || 0)
+  if (label.includes('失败') || (code >= 400 && code !== 429)) return 'timeline__item--danger'
+  if (label.includes('重试') || label.includes('退避') || label.includes('切换') || code === 429) {
+    return 'timeline__item--warning'
+  }
+  if (label.includes('成功')) return 'timeline__item--success'
+  return ''
+}
+
 async function downloadDebug(requestId, format = 'json') {
   try {
     const filename = await store.downloadDebugRecord(requestId, format)
@@ -85,7 +96,7 @@ async function downloadDebug(requestId, format = 'json') {
           <div><span>输入</span><b class="mono tabular">{{ exact(request.usage?.input_tokens) }}</b></div>
           <div><span>输出（含思考）</span><b class="mono tabular">{{ exact(request.usage?.output_tokens) }}</b></div>
           <div><span>思考</span><b class="mono tabular">{{ exact(request.usage?.reasoning_tokens) }}</b></div>
-          <div><span>合计</span><b class="mono tabular">{{ exact(request.usage?.total_tokens) }}</b></div>
+          <div class="usage-ledger__total"><span>合计</span><b class="mono tabular">{{ exact(request.usage?.total_tokens) }}</b></div>
         </div>
         <p class="inspector-note">
           所有已记录尝试的已知上游 Token：{{ exact(request.upstream_usage?.total_tokens) }}；{{ request.unknown_usage_attempts || 0 }} 次用量未知。
@@ -96,7 +107,12 @@ async function downloadDebug(requestId, format = 'json') {
       <div v-if="request.timeline?.length" class="inspector-block">
         <h4 class="inspector-block__title">执行时间线</h4>
         <ol class="timeline">
-          <li v-for="(event, i) in request.timeline" :key="i" class="timeline__item">
+          <li
+            v-for="(event, i) in request.timeline"
+            :key="i"
+            class="timeline__item"
+            :class="timelineTone(event)"
+          >
             <div class="timeline__head">
               <span class="timeline__time mono tabular">{{ duration(event.elapsed_ms) }}</span>
               <strong class="timeline__label">{{ event.label }}</strong>
@@ -275,7 +291,7 @@ async function downloadDebug(requestId, format = 'json') {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
-  padding: 12px;
+  padding: 8px;
   background: var(--bg);
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
@@ -285,6 +301,17 @@ async function downloadDebug(requestId, format = 'json') {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  padding: 6px 8px;
+  border-radius: var(--r-md);
+}
+
+.usage-ledger__total {
+  background: var(--accent-subtle);
+  border: 1px solid var(--accent-border);
+}
+
+.usage-ledger__total b {
+  color: var(--accent-strong);
 }
 
 .usage-ledger span {
@@ -306,19 +333,19 @@ async function downloadDebug(requestId, format = 'json') {
 .timeline {
   list-style: none;
   position: relative;
-  padding-left: 18px;
+  padding-left: 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 13px;
 }
 
 .timeline::before {
   content: '';
   position: absolute;
   left: 5px;
-  top: 6px;
-  bottom: 6px;
-  width: 1px;
+  top: 7px;
+  bottom: 7px;
+  width: 1.5px;
   background: var(--border);
 }
 
@@ -329,13 +356,29 @@ async function downloadDebug(requestId, format = 'json') {
 .timeline__item::before {
   content: '';
   position: absolute;
-  left: -16px;
-  top: 6px;
-  width: 7px;
-  height: 7px;
+  left: -19px;
+  top: 5px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--accent);
   border: 2px solid var(--bg-elevated);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.timeline__item--success::before {
+  background: var(--success);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 35%, transparent);
+}
+
+.timeline__item--warning::before {
+  background: var(--warning);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 35%, transparent);
+}
+
+.timeline__item--danger::before {
+  background: var(--danger);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 35%, transparent);
 }
 
 .timeline__head {

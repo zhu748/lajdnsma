@@ -139,7 +139,8 @@ const stageSegments = computed(() => {
 
 .stage-ribbon {
   display: flex;
-  height: 3px;
+  gap: 2px;
+  height: 4px;
   width: 100%;
   background: var(--bg-subtle);
   overflow: hidden;
@@ -168,6 +169,7 @@ const stageSegments = computed(() => {
 }
 
 .runtime-cell {
+  position: relative;
   padding: 18px 18px;
   display: flex;
   flex-direction: column;
@@ -184,8 +186,31 @@ const stageSegments = computed(() => {
   background: color-mix(in srgb, var(--bg-subtle) 65%, transparent);
 }
 
+.runtime-cell--active::after {
+  content: '';
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 0;
+  height: 2px;
+  border-radius: var(--r-full) var(--r-full) 0 0;
+  opacity: 0.45;
+}
+
 .runtime-cell--active.runtime-cell--accent {
   background: color-mix(in srgb, var(--accent-subtle) 42%, transparent);
+}
+
+.runtime-cell--active.runtime-cell--accent::after {
+  background: var(--accent);
+}
+
+.runtime-cell--active.runtime-cell--info::after {
+  background: var(--info);
+}
+
+.runtime-cell--active.runtime-cell--warning::after {
+  background: var(--warning);
 }
 
 .runtime-cell__head {

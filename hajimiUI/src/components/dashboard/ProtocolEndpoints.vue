@@ -156,16 +156,22 @@ async function copy(protocol, base = false) {
 
 .protocol-watermark {
   position: absolute;
-  right: 18px;
-  top: 6px;
+  right: 20px;
+  bottom: 54px;
   font-family: var(--font-serif);
-  font-size: 56px;
+  font-size: 62px;
   font-weight: var(--fw-semibold);
   line-height: 1;
   color: var(--accent);
-  opacity: 0.06;
+  opacity: 0.055;
   pointer-events: none;
   user-select: none;
+  transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
+}
+
+.protocol-card:hover .protocol-watermark {
+  opacity: 0.09;
+  transform: translateY(-2px);
 }
 
 .protocol-card__top {
@@ -224,6 +230,11 @@ async function copy(protocol, base = false) {
   color: var(--code-ink-text);
   overflow-x: auto;
   scrollbar-width: thin;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.protocol-card:hover .protocol-code-strip {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--code-ink-border));
 }
 
 .protocol-code-strip__method {

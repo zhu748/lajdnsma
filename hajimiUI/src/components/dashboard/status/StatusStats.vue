@@ -306,6 +306,14 @@ function copyModel(name) {
   font-weight: var(--fw-medium);
 }
 
+.kpi__hint--action :deep(.app-icon) {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.kpi--clickable:hover .kpi__hint--action :deep(.app-icon) {
+  transform: translateX(3px);
+}
+
 .stats-footer {
   display: flex;
   align-items: center;
@@ -381,11 +389,28 @@ function copyModel(name) {
   }
 
   .kpi {
-    padding: 16px;
+    padding: 15px 14px;
+    gap: 6px;
+  }
+
+  .kpi__head {
+    gap: 6px;
+  }
+
+  .kpi__icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+  }
+
+  .kpi__label {
+    font-size: 11px;
+    line-height: 1.3;
+    word-break: keep-all;
   }
 
   .kpi__value {
-    font-size: 27px;
+    font-size: 26px;
   }
 
   .kpi:nth-child(2n) {
