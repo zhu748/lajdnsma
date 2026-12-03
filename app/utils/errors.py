@@ -90,3 +90,15 @@ def gemini_error_response(
     message: str, status_code: int = 500, status: str = "INVALID_ARGUMENT"
 ) -> Dict[str, Any]:
     return {"error": {"code": status_code, "message": message, "status": status}}
+
+
+def build_error_response(is_gemini: bool, model: str, content: str, stream: bool):
+    """Terminal upstream failures must remain protocol errors, never assistant text."""
+    import json
+
+    payload = (
+        gemini_error_response(content, status_code=503, status="UNAVAILABLE")
+        if is_gemini
+        else openai_error_response(content, status_code=503, error_type="server_error", code="503")
+    )
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n" if stream else payload

@@ -20,20 +20,37 @@ settings 而非假桩，产生难以追踪的数值断言失败）。
 模块级（collection 阶段）的注入不受影响——快照发生在每个测试开始时，
 模块级状态被原样保留。
 """
+import importlib.util
+from pathlib import Path
 import sys
 import types
 
 import pytest
 
-# Pre-load pure-stdlib observability primitives before legacy unit tests
-# temporarily replace sys.modules["app"] with empty stub packages.
+# Pre-load pure-stdlib observability & prefill primitives before legacy unit
+# tests temporarily replace sys.modules["app"] with empty stub packages.
+import app.features.prefill.detector  # noqa: F401
+import app.features.prefill.echo_filter as _prefill_echo_mod  # noqa: F401
 import app.observability.context  # noqa: F401
 import app.observability.payload_inspector  # noqa: F401
 import app.observability.redaction  # noqa: F401
+import app.observability.request_params  # noqa: F401
+
+# Pre-load pure-stdlib app.config.schema into sys.modules WITHOUT binding
+# `app.config` attribute on the `app` package — legacy tests like
+# test_gemini_schema.py replace sys.modules["app.config"] and rely on
+# `import app.config.settings` not seeing a stale real `app.config` attribute.
+_SCHEMA_PATH = Path(__file__).resolve().parents[1] / "app" / "config" / "schema.py"
+_schema_spec = importlib.util.spec_from_file_location("app.config.schema", _SCHEMA_PATH)
+_schema_mod = importlib.util.module_from_spec(_schema_spec)
+assert _schema_spec and _schema_spec.loader
+sys.modules["app.config.schema"] = _schema_mod
+_schema_spec.loader.exec_module(_schema_mod)
 
 
 @pytest.fixture(autouse=True)
 def _isolate_sys_modules():
+    _prefill_echo_mod.set_current_prefill_echo(None)
     before = dict(sys.modules)
     before_attrs = {
         key: set(vars(mod).keys())
@@ -41,6 +58,7 @@ def _isolate_sys_modules():
         if isinstance(mod, types.ModuleType)
     }
     yield
+    _prefill_echo_mod.set_current_prefill_echo(None)
     after = sys.modules
     # 1) 移除测试期间新注册的键
     for key in [k for k in after if k not in before]:

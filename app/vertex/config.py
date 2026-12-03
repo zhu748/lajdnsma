@@ -1,207 +1,108 @@
-"""Vertex 影子配置层：把 settings 属性镜像为模块全局并提供热更新
-（Express key 解析共享助手亦在此）。"""
+"""Vertex 配置视图：镜像主配置 settings 并提供热更新与 Express key 解析。"""
 import os
+from urllib.parse import urlparse
+
 from app.config import settings
 from app.utils.logging import vertex_log
 
-# 确保设置中存在所需的配置项，如果不存在则使用默认值
+
+def _parse_express_keys(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [key.strip() for key in str(raw).split(",") if key.strip()]
+
+
 if not hasattr(settings, "CREDENTIALS_DIR"):
-    # 设置默认目录为storage_dir下的credentials
     settings.CREDENTIALS_DIR = os.path.join(settings.STORAGE_DIR, "credentials")
 
-# 使用settings中的配置，保持原有变量名
 CREDENTIALS_DIR = settings.CREDENTIALS_DIR
-vertex_log("info", f"凭证目录：{CREDENTIALS_DIR}")
-
-# API Key 配置
-API_KEY = settings.PASSWORD if hasattr(settings, "PASSWORD") else ""
-if API_KEY:
-    vertex_log("info", f"使用 API 密钥认证")
-else:
-    vertex_log("info", f"未配置 API 密钥，改用凭证文件认证")
-
-# Google Credentials JSON
-GOOGLE_CREDENTIALS_JSON = (
-    settings.GOOGLE_CREDENTIALS_JSON
-    if hasattr(settings, "GOOGLE_CREDENTIALS_JSON")
-    else ""
-)
-if GOOGLE_CREDENTIALS_JSON:
-    vertex_log(
-        "info", f"使用 GOOGLE_CREDENTIALS_JSON 环境变量中的凭证认证"
-    )
-
-# 项目和位置配置
+API_KEY = getattr(settings, "PASSWORD", "")
+GOOGLE_CREDENTIALS_JSON = getattr(settings, "GOOGLE_CREDENTIALS_JSON", "")
 PROJECT_ID = os.environ.get("VERTEX_PROJECT_ID", "")
 LOCATION = os.environ.get("VERTEX_LOCATION", "us-central1")
 
-# 模型配置URL
-# Hardened: previously hardcoded to a URL path containing "vertex2openai"
-# which is a recognisable project-name fingerprint.  Kept here as a
-# fallback (operators can override via env var), but the URL is no
-# longer logged at info level on every startup.
-default_models_config_url = "https://raw.githubusercontent.com/gzzhongqi/vertex2openai/refs/heads/main/vertexModels.json"
-MODELS_CONFIG_URL = os.environ.get(
-    "VERTEX_MODELS_CONFIG_URL", default_models_config_url
+default_models_config_url = (
+    "https://raw.githubusercontent.com/gzzhongqi/vertex2openai/refs/heads/main/vertexModels.json"
 )
-# Log only the host, not the full path (which contains the project name).
+MODELS_CONFIG_URL = os.environ.get("VERTEX_MODELS_CONFIG_URL", default_models_config_url)
+VERTEX_EXPRESS_API_KEY_VAL = _parse_express_keys(getattr(settings, "VERTEX_EXPRESS_API_KEY", ""))
+FAKE_STREAMING_ENABLED = bool(getattr(settings, "FAKE_STREAMING", False))
+FAKE_STREAMING_INTERVAL_SECONDS = float(getattr(settings, "FAKE_STREAMING_INTERVAL", 1.0))
+
 try:
-    from urllib.parse import urlparse as _urlparse
-    _host = _urlparse(MODELS_CONFIG_URL).netloc or "unknown"
-    vertex_log("info", f"模型配置来源主机：{_host}")
+    _models_host = urlparse(MODELS_CONFIG_URL).netloc or "unknown"
 except Exception:
-    pass
-
-# Vertex Express API Key 配置
-VERTEX_EXPRESS_API_KEY_VAL = []
-if hasattr(settings, "VERTEX_EXPRESS_API_KEY") and settings.VERTEX_EXPRESS_API_KEY:
-    VERTEX_EXPRESS_API_KEY_VAL = [
-        key.strip() for key in settings.VERTEX_EXPRESS_API_KEY.split(",") if key.strip()
-    ]
-    if VERTEX_EXPRESS_API_KEY_VAL:
-        vertex_log(
-            "info",
-            f"已从设置加载 {len(VERTEX_EXPRESS_API_KEY_VAL)} 个 Vertex Express 密钥",
-        )
-
-# 假流式响应配置（历史 FAKE_STREAMING_CHUNK_SIZE / DELAY_PER_CHUNK 已随
-# 引擎改用随机分块而失效，随死代码清理移除）
-FAKE_STREAMING_ENABLED = (
-    settings.FAKE_STREAMING if hasattr(settings, "FAKE_STREAMING") else False
-)
-FAKE_STREAMING_INTERVAL_SECONDS = (
-    settings.FAKE_STREAMING_INTERVAL
-    if hasattr(settings, "FAKE_STREAMING_INTERVAL")
-    else 1.0
-)
+    _models_host = "unknown"
 vertex_log(
-    "info",
-    f"伪流式{'已启用' if FAKE_STREAMING_ENABLED else '已关闭'}，保活间隔 {FAKE_STREAMING_INTERVAL_SECONDS} 秒",
+    "debug",
+    f"Vertex 配置已初始化：凭证目录={CREDENTIALS_DIR}，模型源={_models_host}，"
+    f"Express 密钥={len(VERTEX_EXPRESS_API_KEY_VAL)}，伪流式={FAKE_STREAMING_ENABLED}",
 )
 
 
-def resolve_express_api_keys():
-    """解析可用的 Vertex Express API Key 列表（settings 优先，其次影子全局）。
-
-    chat_api（Express 客户端选择）与 models_api（模型列表可见性）共享此
-    解析——历史版本两处各自实现，存在漂移风险。
-    """
-    if hasattr(settings, "VERTEX_EXPRESS_API_KEY") and settings.VERTEX_EXPRESS_API_KEY:
-        keys = [
-            key.strip()
-            for key in settings.VERTEX_EXPRESS_API_KEY.split(",")
-            if key.strip()
-        ]
-        if keys:
-            vertex_log("info", f"使用设置中的 {len(keys)} 个 Express 密钥")
-            return keys
-    if VERTEX_EXPRESS_API_KEY_VAL:
-        vertex_log(
-            "info",
-            f"使用运行配置中的 {len(VERTEX_EXPRESS_API_KEY_VAL)} 个 Express 密钥",
-        )
-        return VERTEX_EXPRESS_API_KEY_VAL
-    return []
+def resolve_express_api_keys() -> list[str]:
+    """解析可用的 Vertex Express API Key 列表（settings 优先，其次模块镜像）。"""
+    keys = _parse_express_keys(getattr(settings, "VERTEX_EXPRESS_API_KEY", ""))
+    if keys:
+        return keys
+    return list(VERTEX_EXPRESS_API_KEY_VAL)
 
 
-def update_env_var(name, value):
-    """Update environment variable in memory."""
-    # 确保环境变量值为字符串类型
-    if isinstance(value, bool):
-        os.environ[name] = str(value).lower()
-    else:
-        os.environ[name] = str(value)
-    vertex_log("info", f"环境变量已更新：{name}")
-
-
-def reload_config():
-    """重新加载配置，通常在持久化设置加载后调用"""
+def reload_config() -> None:
+    """重新从主 settings 同步 Vertex 镜像配置（在持久化设置加载后调用）。"""
     global GOOGLE_CREDENTIALS_JSON, VERTEX_EXPRESS_API_KEY_VAL, API_KEY
+    global FAKE_STREAMING_ENABLED, FAKE_STREAMING_INTERVAL_SECONDS
 
-    # 重新加载Google Credentials JSON
-    GOOGLE_CREDENTIALS_JSON = (
-        settings.GOOGLE_CREDENTIALS_JSON
-        if hasattr(settings, "GOOGLE_CREDENTIALS_JSON")
-        else ""
+    GOOGLE_CREDENTIALS_JSON = getattr(settings, "GOOGLE_CREDENTIALS_JSON", "")
+    VERTEX_EXPRESS_API_KEY_VAL = _parse_express_keys(getattr(settings, "VERTEX_EXPRESS_API_KEY", ""))
+    API_KEY = getattr(settings, "PASSWORD", "")
+    FAKE_STREAMING_ENABLED = bool(getattr(settings, "FAKE_STREAMING", False))
+    FAKE_STREAMING_INTERVAL_SECONDS = float(getattr(settings, "FAKE_STREAMING_INTERVAL", 1.0))
+
+    vertex_log(
+        "debug",
+        f"Vertex 配置已重载：Express 密钥={len(VERTEX_EXPRESS_API_KEY_VAL)}，"
+        f"伪流式={FAKE_STREAMING_ENABLED}（间隔 {FAKE_STREAMING_INTERVAL_SECONDS}s）",
     )
-    if GOOGLE_CREDENTIALS_JSON:
-        vertex_log("info", "重新加载了GOOGLE_CREDENTIALS_JSON配置")
-
-    # 重新加载Vertex Express API Key
-    VERTEX_EXPRESS_API_KEY_VAL = []
-    if hasattr(settings, "VERTEX_EXPRESS_API_KEY") and settings.VERTEX_EXPRESS_API_KEY:
-        VERTEX_EXPRESS_API_KEY_VAL = [
-            key.strip()
-            for key in settings.VERTEX_EXPRESS_API_KEY.split(",")
-            if key.strip()
-        ]
-        if VERTEX_EXPRESS_API_KEY_VAL:
-            vertex_log(
-                "info",
-                f"重新加载了{len(VERTEX_EXPRESS_API_KEY_VAL)}个Vertex Express API keys",
-            )
-
-    # 重新加载API Key
-    API_KEY = settings.PASSWORD if hasattr(settings, "PASSWORD") else ""
-    if API_KEY:
-        vertex_log("info", "重新加载了API Key配置")
 
 
-def update_config(name, value):
-    """Update config variables in settings and environment variables."""
+def update_config(name: str, value) -> None:
+    """更新 Vertex 配置（写主 settings 并同步镜像全局变量，不再污染进程 os.environ）。"""
+    global API_KEY, GOOGLE_CREDENTIALS_JSON, PROJECT_ID, LOCATION
+    global MODELS_CONFIG_URL, VERTEX_EXPRESS_API_KEY_VAL
+    global FAKE_STREAMING_ENABLED, FAKE_STREAMING_INTERVAL_SECONDS
+
     if name == "VERTEX_API_KEY":
-        settings.PASSWORD = value  # 更新settings中的值
-        global API_KEY
-        API_KEY = value  # 更新本地变量
-        vertex_log("info", f"API 密钥已更新")
+        settings.PASSWORD = value
+        API_KEY = value
+        vertex_log("info", "API 密钥已更新")
     elif name == "GOOGLE_CREDENTIALS_JSON":
         settings.GOOGLE_CREDENTIALS_JSON = value
-        global GOOGLE_CREDENTIALS_JSON
         GOOGLE_CREDENTIALS_JSON = value
-        vertex_log("info", f"Google JSON 凭证已更新")
+        vertex_log("info", "Google JSON 凭证已更新")
     elif name == "VERTEX_PROJECT_ID":
-        os.environ["VERTEX_PROJECT_ID"] = value  # 这个值只在环境变量中
-        global PROJECT_ID
         PROJECT_ID = value
         vertex_log("info", f"项目编号已更新为：{value}")
     elif name == "VERTEX_LOCATION":
-        os.environ["VERTEX_LOCATION"] = value
-        global LOCATION
         LOCATION = value
         vertex_log("info", f"服务区域已更新为：{value}")
     elif name == "VERTEX_MODELS_CONFIG_URL":
-        os.environ["VERTEX_MODELS_CONFIG_URL"] = value
-        global MODELS_CONFIG_URL
         MODELS_CONFIG_URL = value
-        vertex_log("info", f"模型配置地址已更新为：{value}")
+        vertex_log("info", "模型配置地址已更新")
     elif name == "VERTEX_EXPRESS_API_KEY":
         settings.VERTEX_EXPRESS_API_KEY = value
-        global VERTEX_EXPRESS_API_KEY_VAL
-        VERTEX_EXPRESS_API_KEY_VAL = [
-            key.strip() for key in value.split(",") if key.strip()
-        ]
+        VERTEX_EXPRESS_API_KEY_VAL = _parse_express_keys(value)
         vertex_log(
             "info",
             f"Vertex Express 密钥已更新，当前共 {len(VERTEX_EXPRESS_API_KEY_VAL)} 个",
         )
     elif name == "FAKE_STREAMING":
-        # 更新FAKE_STREAMING配置
-        settings.FAKE_STREAMING = value
-        global FAKE_STREAMING_ENABLED
-        FAKE_STREAMING_ENABLED = value
-        vertex_log("info", f"伪流式开关已更新为：{value}")
+        settings.FAKE_STREAMING = bool(value)
+        FAKE_STREAMING_ENABLED = bool(value)
+        vertex_log("info", f"伪流式开关已更新为：{FAKE_STREAMING_ENABLED}")
     elif name == "FAKE_STREAMING_INTERVAL":
-        # 更新FAKE_STREAMING_INTERVAL配置
-        settings.FAKE_STREAMING_INTERVAL = value
-        global FAKE_STREAMING_INTERVAL_SECONDS
-        FAKE_STREAMING_INTERVAL_SECONDS = value
-        vertex_log("info", f"伪流式保活间隔已更新为：{value} 秒")
+        settings.FAKE_STREAMING_INTERVAL = float(value)
+        FAKE_STREAMING_INTERVAL_SECONDS = float(value)
+        vertex_log("info", f"伪流式保活间隔已更新为：{FAKE_STREAMING_INTERVAL_SECONDS} 秒")
     else:
         vertex_log("warning", f"未知配置项：{name}")
-        return
-
-    # 更新环境变量
-    update_env_var(name, value)
-
-
-# Validation logic moved to app/auth.py
