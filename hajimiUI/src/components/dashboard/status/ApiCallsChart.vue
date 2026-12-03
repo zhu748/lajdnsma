@@ -1,10 +1,10 @@
 <script setup>
-import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue'
-import { useDashboardStore } from '../../../stores/dashboard'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { useDashboardStore } from '@/stores/dashboard'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -13,6 +13,7 @@ const props = defineProps({
   caption: { type: String, default: '最近 30 分钟 · 上游完成次数与已知用量 · 分钟桶' },
   height: { type: String, default: '240px' },
 })
+
 const dashboardStore = useDashboardStore()
 const chartContainer = ref(null)
 let chart = null
@@ -26,15 +27,27 @@ const chartData = ref({
 
 const isDark = computed(() => dashboardStore.isDarkMode)
 
+function readThemePalette(dark) {
+  const styles =
+    typeof window !== 'undefined' && typeof getComputedStyle === 'function'
+      ? getComputedStyle(document.documentElement)
+      : null
+  const token = (name, fallback) => styles?.getPropertyValue(name)?.trim() || fallback
+  return {
+    primary: token('--accent', dark ? '#E07D5C' : '#B95335'),
+    secondary: token('--info', dark ? '#7AA7D4' : '#3D6B99'),
+    textColor: token('--text-muted', dark ? '#A49B90' : '#6C645A'),
+    gridColor: token('--chart-grid', dark ? '#2D2823' : '#EBE4DA'),
+    tooltipBg: token('--bg-elevated', dark ? '#1F1C19' : '#FFFFFF'),
+    tooltipBorder: token('--border', dark ? '#3A342D' : '#E5DDD1'),
+    tooltipText: token('--text-strong', dark ? '#F6F2EB' : '#1C1915'),
+  }
+}
+
 function buildOption() {
   const dark = isDark.value
-  const primary = dark ? '#E07D5C' : '#B95335'
-  const secondary = dark ? '#7AA7D4' : '#3D6B99'
-  const textColor = dark ? '#A49B90' : '#6C645A'
-  const gridColor = dark ? '#2D2823' : '#EBE4DA'
-  const tooltipBg = dark ? '#1F1C19' : '#FFFFFF'
-  const tooltipBorder = dark ? '#3A342D' : '#E5DDD1'
-  const tooltipText = dark ? '#F6F2EB' : '#1C1915'
+  const { primary, secondary, textColor, gridColor, tooltipBg, tooltipBorder, tooltipText } =
+    readThemePalette(dark)
 
   return {
     animation: !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
@@ -149,11 +162,15 @@ function initChart() {
 }
 
 function handleResize() {
-  chart && chart.resize()
+  chart?.resize()
 }
 
+// 当父组件传入自定义 series 时，仅追踪 props.series，避免 store 轮询触发无效重绘。
 watch(
-  () => [props.series, dashboardStore.timeSeriesData.calls, dashboardStore.timeSeriesData.tokens],
+  () =>
+    props.series
+      ? [props.series]
+      : [dashboardStore.timeSeriesData.calls, dashboardStore.timeSeriesData.tokens],
   () => {
     nextTick(refreshChart)
   }

@@ -1,18 +1,21 @@
 <script setup>
-import { RouterView } from 'vue-router'
+import DashboardView from '@/views/DashboardView.vue'
+import ToastHost from '@/components/ui/ToastHost.vue'
 </script>
 
 <template>
-  <RouterView />
+  <DashboardView />
+  <ToastHost />
 </template>
 
 <style>
-/* App-level reset only — main.css already imports base.css. */
+/* App-level layout shell — main.css already imports base tokens & reset. */
 html,
 body,
 #app {
   height: 100%;
 }
+
 #app {
   display: flex;
   flex-direction: column;

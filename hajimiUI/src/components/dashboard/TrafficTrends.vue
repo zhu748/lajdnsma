@@ -1,7 +1,7 @@
 <script setup>
 import { computed, defineAsyncComponent, ref } from 'vue'
-import { useDashboardStore } from '../../stores/dashboard'
-import AppIcon from '../ui/AppIcon.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import { useDashboardStore } from '@/stores/dashboard'
 
 const Chart = defineAsyncComponent(() => import('./status/ApiCallsChart.vue'))
 const store = useDashboardStore()

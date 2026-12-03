@@ -1,6 +1,7 @@
 <script setup>
-import { onBeforeUnmount, watch } from 'vue'
+import { ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import { useOverlayBehavior } from '@/composables/useOverlayBehavior'
 
 const props = defineProps({
   modelValue: Boolean,
@@ -8,30 +9,15 @@ const props = defineProps({
   subtitle: { type: String, default: '' },
   width: { type: String, default: '560px' },
 })
+
 const emit = defineEmits(['update:modelValue'])
+const panel = ref(null)
 
-function close() {
-  emit('update:modelValue', false)
-}
-
-function onKeydown(e) {
-  if (e.key === 'Escape') close()
-}
-
-watch(
-  () => props.modelValue,
-  (open) => {
-    if (open) {
-      document.addEventListener('keydown', onKeydown)
-    } else {
-      document.removeEventListener('keydown', onKeydown)
-    }
-  },
-  { immediate: true }
-)
-
-onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKeydown)
+const { tryClose: close } = useOverlayBehavior({
+  isOpen: () => props.modelValue,
+  panelRef: panel,
+  onClose: () => emit('update:modelValue', false),
+  autoFocusInput: false,
 })
 </script>
 
@@ -39,11 +25,13 @@ onBeforeUnmount(() => {
   <Transition name="drawer-fade">
     <div v-if="modelValue" class="drawer-backdrop" @click.self="close">
       <aside
+        ref="panel"
         class="drawer-panel"
         :style="{ maxWidth: width }"
         role="dialog"
         aria-modal="true"
         :aria-label="title"
+        tabindex="-1"
       >
         <header class="drawer-header">
           <div class="drawer-header__titles">

@@ -1,69 +1,57 @@
 <script setup>
-import { exact } from '../../../services/format'
-import AppDialog from '../../ui/AppDialog.vue'
-import AppIcon from '../../ui/AppIcon.vue'
-import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { useDashboardStore } from '../../../stores/dashboard'
+import { computed, ref } from 'vue'
+import AppDialog from '@/components/ui/AppDialog.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import ModelChipList from '@/components/ui/ModelChipList.vue'
+import { useDashboardStore } from '@/stores/dashboard'
+import { useClipboard } from '@/composables/useClipboard'
+import { useNowTick } from '@/composables/useNowTick'
+import { compactNumber, dateTime, exact, timeOnly } from '@/services/format'
 
 const dashboardStore = useDashboardStore()
+const { copy } = useClipboard({ notify: dashboardStore.notify })
+
 const showModelsModal = ref(false)
 const modelQuery = ref('')
 
 const modelsList = computed(() => {
   try {
     const q = modelQuery.value.trim().toLowerCase()
-    const models = dashboardStore.availableModels || []
-    const standardModels = []
-    const searchModels = []
-    models.forEach((m) => {
-      if (m === 'all') return
+    const standard = []
+    const search = []
+    for (const m of dashboardStore.availableModels || []) {
+      if (m === 'all') continue
       const formatted = m.replace('models/', '')
-      if (q && !formatted.toLowerCase().includes(q)) return
-      if (m.endsWith('-search')) searchModels.push(formatted)
-      else standardModels.push(formatted)
-    })
-    return {
-      standard: standardModels,
-      search: searchModels,
-      total: standardModels.length + searchModels.length,
+      if (q && !formatted.toLowerCase().includes(q)) continue
+      if (m.endsWith('-search')) search.push(formatted)
+      else standard.push(formatted)
     }
+    return { standard, search, total: standard.length + search.length }
   } catch {
     return { standard: [], search: [], total: 0 }
   }
 })
 
-const nowTick = ref(Date.now())
-let tickTimer = null
-onMounted(() => {
-  tickTimer = setInterval(() => (nowTick.value = Date.now()), 1000)
-})
-onUnmounted(() => clearInterval(tickTimer))
+const shouldTick = computed(
+  () => Boolean(dashboardStore.lastUpdated && !dashboardStore.lastError && !dashboardStore.status.enableVertex)
+)
+const nowTick = useNowTick(shouldTick, 1000)
 
 const lastUpdatedText = computed(() => {
   const t = dashboardStore.lastUpdated
   if (!t) return ''
-  if (dashboardStore.lastError) return `更新失败 · 上次同步 ${t.toLocaleTimeString('zh-CN', { hour12: false })}`
+  if (dashboardStore.lastError) return `更新失败 · 上次同步 ${timeOnly(t)}`
   const diff = Math.max(0, Math.floor((nowTick.value - t.getTime()) / 1000))
   if (diff < 5) return '刚刚更新'
   if (diff < 60) return `${diff} 秒前更新`
-  return `更新于 ${t.toLocaleTimeString('zh-CN', { hour12: false })}`
+  return `更新于 ${timeOnly(t)}`
 })
 
-function fmt(n) {
-  if (n == null) return '0'
-  if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B'
-  if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M'
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k'
-  return String(n)
-}
-
-async function copyModel(name) {
-  try {
-    await navigator.clipboard.writeText(name)
-    dashboardStore.notify(`已复制模型名 ${name}`)
-  } catch {
-    dashboardStore.notify('复制失败，请手动选中复制')
-  }
+function copyModel(name) {
+  copy(name, {
+    successMessage: `已复制模型名 ${name}`,
+    errorMessage: '复制失败，请手动选中复制',
+  })
 }
 </script>
 
@@ -86,8 +74,8 @@ async function copyModel(name) {
       <button
         type="button"
         class="kpi kpi--clickable"
-        @click="showModelsModal = true"
         aria-label="查看可用模型"
+        @click="showModelsModal = true"
       >
         <div class="kpi__head">
           <span class="kpi__icon kpi__icon--accent">
@@ -112,12 +100,16 @@ async function copyModel(name) {
           <div class="kpi__label">上游完成 · 本统计周期</div>
         </div>
         <div class="kpi__value tabular" :title="exact(dashboardStore.status.last24hCalls)">
-          {{ fmt(dashboardStore.status.last24hCalls) }}
+          {{ compactNumber(dashboardStore.status.last24hCalls) }}
         </div>
         <div class="kpi__hint kpi__hint--split tabular">
-          <span class="kpi-sub">近 1 小时 <span :title="exact(dashboardStore.status.hourlyCalls)">{{ fmt(dashboardStore.status.hourlyCalls) }}</span></span>
+          <span class="kpi-sub">
+            近 1 小时 <span :title="exact(dashboardStore.status.hourlyCalls)">{{ compactNumber(dashboardStore.status.hourlyCalls) }}</span>
+          </span>
           <span class="kpi-sub-sep" aria-hidden="true">·</span>
-          <span class="kpi-sub">近 1 分钟 <span :title="exact(dashboardStore.status.minuteCalls)">{{ fmt(dashboardStore.status.minuteCalls) }}</span></span>
+          <span class="kpi-sub">
+            近 1 分钟 <span :title="exact(dashboardStore.status.minuteCalls)">{{ compactNumber(dashboardStore.status.minuteCalls) }}</span>
+          </span>
         </div>
       </div>
 
@@ -129,17 +121,20 @@ async function copyModel(name) {
           <div class="kpi__label">令牌消耗 · 本统计周期</div>
         </div>
         <div class="kpi__value tabular" :title="exact(dashboardStore.status.last24hTokens)">
-          {{ fmt(dashboardStore.status.last24hTokens) }}
+          {{ compactNumber(dashboardStore.status.last24hTokens) }}
         </div>
         <div class="kpi__hint kpi__hint--split tabular">
-          <span class="kpi-sub">近 1 小时 <span :title="exact(dashboardStore.status.hourlyTokens)">{{ fmt(dashboardStore.status.hourlyTokens) }}</span></span>
+          <span class="kpi-sub">
+            近 1 小时 <span :title="exact(dashboardStore.status.hourlyTokens)">{{ compactNumber(dashboardStore.status.hourlyTokens) }}</span>
+          </span>
           <span class="kpi-sub-sep" aria-hidden="true">·</span>
-          <span class="kpi-sub">近 1 分钟 <span :title="exact(dashboardStore.status.minuteTokens)">{{ fmt(dashboardStore.status.minuteTokens) }}</span></span>
+          <span class="kpi-sub">
+            近 1 分钟 <span :title="exact(dashboardStore.status.minuteTokens)">{{ compactNumber(dashboardStore.status.minuteTokens) }}</span>
+          </span>
         </div>
       </div>
     </div>
 
-    <!-- Vertex mode summary -->
     <div v-else class="vertex-info">
       <div class="vertex-info__icon">
         <AppIcon name="cloud" :size="18" />
@@ -154,7 +149,7 @@ async function copyModel(name) {
 
     <div class="stats-footer">
       <span class="stats-footer__period">
-        本地密钥统计周期开始：{{ dashboardStore.statsPeriodStartedAt ? new Date(dashboardStore.statsPeriodStartedAt).toLocaleString('zh-CN', { hour12: false }) : '等待同步' }}
+        本地密钥统计周期开始：{{ dashboardStore.statsPeriodStartedAt ? dateTime(dashboardStore.statsPeriodStartedAt) : '等待同步' }}
       </span>
       <div v-if="!dashboardStore.status.enableVertex && lastUpdatedText" class="freshness-bar">
         <span
@@ -165,18 +160,17 @@ async function copyModel(name) {
       </div>
     </div>
 
-    <!-- Models modal -->
     <AppDialog v-model="showModelsModal" title="可用模型" width="580px" v-slot="{ close }">
       <div class="modal__header">
         <div>
           <div class="modal__title">可用模型</div>
           <div class="card__subtitle">共 {{ modelsList.total }} 个模型，点击名称即可复制</div>
         </div>
-        <button class="btn btn--ghost btn--icon btn--sm" @click="close" aria-label="关闭可用模型窗口">
+        <button class="btn btn--ghost btn--icon btn--sm" aria-label="关闭可用模型窗口" @click="close">
           <AppIcon name="close" :size="16" />
         </button>
       </div>
-      <div class="modal__body" style="max-height:60vh;overflow-y:auto;">
+      <div class="modal__body" style="max-height: 60vh; overflow-y: auto;">
         <div class="mb-4">
           <input
             v-model="modelQuery"
@@ -185,41 +179,13 @@ async function copyModel(name) {
             aria-label="筛选可用模型"
           >
         </div>
-        <div v-if="modelsList.standard.length" class="mb-4">
-          <div class="model-group-title">标准模型（{{ modelsList.standard.length }}）</div>
-          <div class="chip-grid">
-            <button
-              v-for="m in modelsList.standard"
-              :key="m"
-              type="button"
-              class="chip mono"
-              title="点击复制模型名"
-              @click="copyModel(m)"
-            >
-              {{ m }}
-            </button>
-          </div>
-        </div>
-        <div v-if="modelsList.search.length">
-          <div class="model-group-title">联网搜索模型（{{ modelsList.search.length }}）</div>
-          <div class="chip-grid">
-            <button
-              v-for="m in modelsList.search"
-              :key="m"
-              type="button"
-              class="chip chip--accent mono"
-              title="点击复制模型名"
-              @click="copyModel(m)"
-            >
-              {{ m }}
-            </button>
-          </div>
-        </div>
-        <div v-if="!modelsList.total" class="empty-state">
-          <div class="empty-state__icon"><AppIcon name="inbox" :size="18" /></div>
-          <div class="empty-state__title">{{ modelQuery ? '未找到匹配模型' : '未加载模型' }}</div>
-          <div class="empty-state__desc">{{ modelQuery ? '尝试清除筛选词。' : '请检查 API 密钥配置。' }}</div>
-        </div>
+        <ModelChipList
+          :standard="modelsList.standard"
+          :search="modelsList.search"
+          :empty-title="modelQuery ? '未找到匹配模型' : '未加载模型'"
+          :empty-desc="modelQuery ? '尝试清除筛选词。' : '请检查 API 密钥配置。'"
+          @select="copyModel"
+        />
       </div>
       <div class="modal__footer">
         <button class="btn btn--secondary btn--sm" @click="close">关闭</button>
@@ -409,58 +375,27 @@ async function copyModel(name) {
   line-height: 1.55;
 }
 
-.model-group-title {
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  color: var(--text-muted);
-  margin-bottom: 8px;
-}
-
-.chip-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 5px 10px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  font-size: var(--fs-xs);
-  color: var(--text);
-  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
-}
-
-.chip:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-muted);
-}
-
-.chip--accent {
-  background: var(--accent-subtle);
-  border-color: var(--accent-border);
-  color: var(--accent-strong);
-}
-
 @media (max-width: 780px) {
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
   .kpi {
     padding: 16px;
   }
+
   .kpi__value {
     font-size: 27px;
   }
+
   .kpi:nth-child(2n) {
     border-right: none;
   }
-  .kpi:nth-child(-n+2) {
+
+  .kpi:nth-child(-n + 2) {
     border-bottom: 1px solid var(--border-subtle);
   }
+
   .stats-footer {
     padding: 10px 16px;
   }
@@ -471,6 +406,7 @@ async function copyModel(name) {
     flex-direction: column;
     gap: 2px;
   }
+
   .kpi-sub-sep {
     display: none;
   }

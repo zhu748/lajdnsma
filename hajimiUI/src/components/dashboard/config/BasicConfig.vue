@@ -1,9 +1,9 @@
 <script setup>
-import { useDashboardStore } from '../../../stores/dashboard'
-import { reactive, watch, computed } from 'vue'
-import { createConfigDraft } from '../../../composables/configDraft'
-import { useConfigSaveGuard } from '../../../composables/configSaveGuard'
-import { validateNumericChanges } from '../../../composables/configValidation'
+import { computed, reactive, watch } from 'vue'
+import { useDashboardStore } from '@/stores/dashboard'
+import { createConfigDraft } from '@/composables/configDraft'
+import { useConfigSaveGuard } from '@/composables/configSaveGuard'
+import { validateNumericChanges } from '@/composables/configValidation'
 
 const dashboardStore = useDashboardStore()
 const beginSave = useConfigSaveGuard(dashboardStore)
@@ -43,7 +43,9 @@ function validateDraft(draft = localConfig) {
 }
 
 async function saveComponentConfigs(passwordFromParent) {
-  if (!passwordFromParent && !dashboardStore.isUnlocked) return { success: false, message: '基础配置：缺少密码' }
+  if (!passwordFromParent && !dashboardStore.isUnlocked) {
+    return { success: false, message: '基础配置：缺少密码' }
+  }
   const submitted = JSON.parse(JSON.stringify(localConfig))
   try {
     validateDraft(submitted)
@@ -129,31 +131,6 @@ defineExpose({ saveComponentConfigs, localConfig, validateDraft, isDirty })
 </template>
 
 <style scoped>
-.doc-group {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.doc-group__title {
-  font-size: 14px;
-  font-weight: var(--fw-semibold);
-  color: var(--text-strong);
-}
-
-.doc-group__desc {
-  margin-top: 3px;
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
-  line-height: 1.5;
-}
-
-.doc-divider {
-  border: 0;
-  border-top: 1px solid var(--border-subtle);
-  margin: 4px 0;
-}
-
 .radio-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

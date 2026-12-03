@@ -1,9 +1,9 @@
 <script setup>
-import { managementRequest } from '../../services/http'
-import AppDialog from '../ui/AppDialog.vue'
-import AppIcon from '../ui/AppIcon.vue'
-import { useDashboardStore } from '../../stores/dashboard'
 import { onBeforeUnmount, ref } from 'vue'
+import AppDialog from '@/components/ui/AppDialog.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import { managementRequest } from '@/services/http'
+import { useDashboardStore } from '@/stores/dashboard'
 import StatusStats from './status/StatusStats.vue'
 import ApiKeyStats from './status/ApiKeyStats.vue'
 

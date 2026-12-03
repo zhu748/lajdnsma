@@ -1,8 +1,8 @@
 <script setup>
 import { computed } from 'vue'
-import { useDashboardStore } from '../../stores/dashboard'
-import { exact, dateTime } from '../../services/format'
-import AppIcon from '../ui/AppIcon.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import { useDashboardStore } from '@/stores/dashboard'
+import { dateTime, exact } from '@/services/format'
 
 const store = useDashboardStore()
 const data = computed(() => store.monitor)

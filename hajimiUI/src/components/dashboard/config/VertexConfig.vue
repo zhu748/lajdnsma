@@ -1,11 +1,13 @@
 <script setup>
-import { useDashboardStore } from '../../../stores/dashboard'
-import { createConfigDraft } from '../../../composables/configDraft'
-import { useConfigSaveGuard } from '../../../composables/configSaveGuard'
-import { ref, reactive, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
+import ToggleRow from '@/components/ui/ToggleRow.vue'
+import { useDashboardStore } from '@/stores/dashboard'
+import { createConfigDraft } from '@/composables/configDraft'
+import { useConfigSaveGuard } from '@/composables/configSaveGuard'
 
 const dashboardStore = useDashboardStore()
 const beginSave = useConfigSaveGuard(dashboardStore)
+
 const localConfig = reactive({
   fakeStreaming: false,
   enableVertexExpress: false,
@@ -14,6 +16,7 @@ const localConfig = reactive({
 })
 const secretKeys = ['vertexExpressApiKey', 'googleCredentialsJson']
 const syncDraft = createConfigDraft(localConfig)
+
 watch(
   () => [
     dashboardStore.isConfigLoaded,
@@ -69,6 +72,8 @@ async function saveAll() {
     isSaving.value = false
   }
 }
+
+defineExpose({ saveAll })
 </script>
 
 <template>
@@ -82,41 +87,18 @@ async function saveAll() {
 
     <div class="card__body vertex-body">
       <div class="toggle-list">
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-row__title">伪流式</div>
-            <div class="toggle-row__desc">将非流式响应分块以 SSE 回放给客户端。</div>
-          </div>
-          <button
-            type="button"
-            class="toggle"
-            :class="{ 'toggle--on': localConfig.fakeStreaming }"
-            role="switch"
-            :aria-checked="localConfig.fakeStreaming"
-            aria-label="伪流式"
-            @click="localConfig.fakeStreaming = !localConfig.fakeStreaming"
-          >
-            <span class="toggle__thumb" />
-          </button>
-        </div>
-
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-row__title">Vertex Express 模式</div>
-            <div class="toggle-row__desc">使用 Vertex Express API 密钥直接鉴权。</div>
-          </div>
-          <button
-            type="button"
-            class="toggle"
-            :class="{ 'toggle--on': localConfig.enableVertexExpress }"
-            role="switch"
-            :aria-checked="localConfig.enableVertexExpress"
-            aria-label="Vertex Express"
-            @click="localConfig.enableVertexExpress = !localConfig.enableVertexExpress"
-          >
-            <span class="toggle__thumb" />
-          </button>
-        </div>
+        <ToggleRow
+          v-model="localConfig.fakeStreaming"
+          title="伪流式"
+          description="将非流式响应分块以 SSE 回放给客户端。"
+          aria-label="伪流式"
+        />
+        <ToggleRow
+          v-model="localConfig.enableVertexExpress"
+          title="Vertex Express 模式"
+          description="使用 Vertex Express API 密钥直接鉴权。"
+          aria-label="Vertex Express"
+        />
       </div>
 
       <div class="field">
@@ -171,76 +153,5 @@ async function saveAll() {
   display: flex;
   flex-direction: column;
   gap: 18px;
-}
-
-.toggle-list {
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--bg);
-  overflow: hidden;
-}
-
-.toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 13px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.toggle-row:last-child {
-  border-bottom: none;
-}
-
-.toggle-row__title {
-  font-size: var(--fs-base);
-  font-weight: var(--fw-medium);
-  color: var(--text-strong);
-}
-
-.toggle-row__desc {
-  margin-top: 2px;
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
-}
-
-.save-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 16px;
-}
-
-.save-row__pw {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1 1 260px;
-  max-width: 360px;
-}
-
-.save-row__pw .field__label {
-  white-space: nowrap;
-}
-
-.save-row__pw .input {
-  background: var(--bg-elevated);
-}
-
-@media (max-width: 640px) {
-  .save-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
-  }
-  .save-row__pw {
-    flex: 0 0 auto;
-    max-width: none;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-  }
 }
 </style>

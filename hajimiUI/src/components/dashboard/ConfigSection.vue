@@ -1,12 +1,12 @@
 <script setup>
-import { useDashboardStore } from '../../stores/dashboard'
-import { ref, computed } from 'vue'
+import { computed, ref } from 'vue'
 import BasicConfig from './config/BasicConfig.vue'
 import FeaturesConfig from './config/FeaturesConfig.vue'
 import DeploymentInfo from './config/DeploymentInfo.vue'
 import VertexConfig from './config/VertexConfig.vue'
-import AppIcon from '../ui/AppIcon.vue'
-import { useConfigSaveGuard } from '../../composables/configSaveGuard'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import { useDashboardStore } from '@/stores/dashboard'
+import { useConfigSaveGuard } from '@/composables/configSaveGuard'
 
 const props = defineProps({
   defaultExpanded: { type: Boolean, default: false },
@@ -255,30 +255,6 @@ async function handleSaveAll(group = 'all') {
   padding: 22px 24px;
 }
 
-.save-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 16px;
-}
-
-.save-row__pw {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1 1 260px;
-  max-width: 360px;
-}
-
-.save-row__pw .field__label {
-  white-space: nowrap;
-}
-
-.save-row__pw .input {
-  background: var(--bg-elevated);
-}
-
 .save-row__btns {
   gap: 8px;
 }
@@ -299,18 +275,6 @@ async function handleSaveAll(group = 'all') {
   }
   .config-body {
     padding: 16px;
-  }
-  .save-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
-  }
-  .save-row__pw {
-    flex: 0 0 auto;
-    max-width: none;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
   }
   .save-row__btns {
     display: grid;

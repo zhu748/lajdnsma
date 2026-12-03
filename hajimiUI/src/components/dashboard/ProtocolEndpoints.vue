@@ -1,7 +1,8 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { useDashboardStore } from '../../stores/dashboard'
-import AppIcon from '../ui/AppIcon.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import { useDashboardStore } from '@/stores/dashboard'
+import { useClipboard } from '@/composables/useClipboard'
 
 defineProps({
   hideHeader: { type: Boolean, default: false },
@@ -9,8 +10,7 @@ defineProps({
 
 const store = useDashboardStore()
 const feedback = ref('')
-const copiedKey = ref('')
-let copiedTimer = null
+const { copiedKey, copy: copyToClipboard } = useClipboard({ duration: 1800 })
 
 const backend = computed(() => (store.config.enableVertex ? 'Vertex AI' : 'AI Studio'))
 
@@ -52,18 +52,12 @@ const protocols = [
 
 async function copy(protocol, base = false) {
   const key = `${protocol.symbol}:${base ? 'base' : 'full'}`
-  try {
-    await navigator.clipboard.writeText(
-      `${window.location.origin}${base ? (protocol.native ? '/v1beta' : '/v1') : protocol.path}`
-    )
+  const url = `${window.location.origin}${base ? (protocol.native ? '/v1beta' : '/v1') : protocol.path}`
+  const ok = await copyToClipboard(url, { key, successMessage: '', errorMessage: '' })
+  if (ok) {
     feedback.value = `${protocol.name} ${base ? 'Base URL' : '接口地址'}已复制`
-    copiedKey.value = key
-    clearTimeout(copiedTimer)
-    copiedTimer = setTimeout(() => {
-      copiedKey.value = ''
-    }, 1800)
     store.notify(feedback.value)
-  } catch {
+  } else {
     feedback.value = '复制失败，请选择下方地址手动复制'
   }
 }
@@ -236,7 +230,7 @@ async function copy(protocol, base = false) {
   padding: 2px 6px;
   border-radius: 4px;
   background: rgba(224, 125, 92, 0.2);
-  color: #F2A48A;
+  color: #f2a48a;
   font-size: 10px;
   font-weight: var(--fw-semibold);
   flex-shrink: 0;
@@ -291,16 +285,20 @@ async function copy(protocol, base = false) {
   .protocol-grid {
     grid-template-columns: 1fr;
   }
+
   .protocol-card {
     padding: 18px 18px 16px;
   }
+
   .protocol-code-strip code {
     font-size: 11px;
   }
+
   .protocol-card__actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
+
   .protocol-card__actions .btn {
     width: 100%;
     height: 34px;
@@ -312,6 +310,7 @@ async function copy(protocol, base = false) {
     padding: 9px 11px;
     gap: 8px;
   }
+
   .protocol-code-strip code {
     font-size: 10.5px;
   }

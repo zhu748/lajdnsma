@@ -1,5 +1,5 @@
 <script setup>
-import { useDashboardStore } from '../../stores/dashboard'
+import { useDashboardStore } from '@/stores/dashboard'
 
 const store = useDashboardStore()
 </script>
