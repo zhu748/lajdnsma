@@ -590,6 +590,12 @@ async def handle_openai_direct_request(
         ) if getattr(request, key, None) is not None},
     }
     openai_params = {k: v for k, v in openai_params.items() if v is not None}
+    try:
+        from app.utils.request_params import extract_openai_direct_upstream_params
+        from app.utils.upstream_reporting import record_request_params
+        record_request_params(extract_openai_direct_upstream_params(openai_params))
+    except Exception:
+        pass
 
     # Only attach safety_settings when SAFETY_MODE != "default"
     # (None means "don't send the field at all").  Sending an

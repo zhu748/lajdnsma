@@ -30,6 +30,8 @@ fixture.monitor = {
     request_id: `qa-request-${i}`, received_at: new Date(Date.now()-12000-i*1000).toISOString(),
     stage, outcome:'', model:'gemini-2.5-flash', requested_model:'gemini-2.5-flash', backend:'AI Studio',
     path:'/v1/chat/completions', source:'上游', duration_ms:12000, request_type:'stream',
+    thinking_label:'等级 high', max_output_tokens:8192,
+    params:{protocol:'Chat',thinking_label:'等级 high',max_output_tokens:8192,effective_thinking:{level:'high',mode:'level',source:'模型指定覆盖'},temperature:0.6,message_count:3},
     usage:{input_tokens:120,output_tokens:null,reasoning_tokens:null,total_tokens:null}, usage_source:'未知',
     attempt_count:1, attempts:[], timeline:[{label:'收到请求',elapsed_ms:0},{label:'请求上游',elapsed_ms:3}],
   })),
@@ -37,9 +39,19 @@ fixture.monitor = {
 fixture.monitor.requests.push({
   request_id:'qa-retry-request', received_at:new Date(Date.now()-5000).toISOString(), ended_at:new Date().toISOString(),
   stage:'成功',outcome:'成功',model:'gemini-2.5-flash',requested_model:'gemini-2.5-flash',backend:'AI Studio',
-  path:'/v1/chat/completions',source:'上游',duration_ms:1000,request_type:'non-stream',
+  path:'/v1/chat/completions',source:'上游',duration_ms:1000,request_type:'non-stream',finish_reason:'stop',
+  thinking_label:'预算 24,576',max_output_tokens:16384,
+  params:{
+    protocol:'Chat',thinking_label:'预算 24,576',max_output_tokens:16384,requested_max_output_tokens:8192,
+    requested_thinking:{budget:4096,raw_field:'thinking_budget'},
+    effective_thinking:{budget:24576,mode:'budget',enabled:true,source:'全局最高档'},
+    temperature:0.5,top_p:0.9,tools_count:2,search_enabled:true,message_count:4,has_system_prompt:true,cache_key_prefix:'9e4f12a0',
+  },
   usage:{input_tokens:120,output_tokens:30,reasoning_tokens:10,total_tokens:150},usage_source:'上游报告',
-  attempt_count:2,attempts:[],timeline:[{label:'收到请求',elapsed_ms:0},
+  attempt_count:2,attempts:[
+    {attempt_id:'att-1',backend:'AI Studio',key:'key#demo-a',model:'gemini-2.5-flash',outcome:'限流',status_code:429,started_ms:0,ended_ms:250,params:{thinking_label:'预算 24,576',thinking_source:'全局最高档',max_output_tokens:16384}},
+    {attempt_id:'att-2',backend:'AI Studio',key:'key#demo-b',model:'gemini-2.5-flash',outcome:'成功',status_code:200,started_ms:270,ended_ms:1000,usage:{total_tokens:150},params:{thinking_label:'预算 24,576',thinking_source:'全局最高档',max_output_tokens:16384,search_enabled:true}},
+  ],timeline:[{label:'收到请求',elapsed_ms:0},
     {label:'重试退避',elapsed_ms:20,retry_delay:.25,status_code:429,next_attempt_number:2,reason:'上游限流或配额耗尽'},
     {label:'切换密钥',elapsed_ms:270,previous_key:'key#demo-a',next_key:'key#demo-b',reason:'上一密钥配额耗尽'},
     {label:'请求结束：成功',elapsed_ms:1000}],
@@ -123,6 +135,10 @@ fixture.monitor.requests.push({
       if (name === 'desktop') {
         assert.equal(await page.getByText('18.4k', {exact:true}).getAttribute('title'), '18,426');
         await page.getByRole('button', {name:/qa-retry-request/}).click();
+        assert.match(await page.locator('.inspector').innerText(), /生成参数与输入上下文/);
+        assert.match(await page.locator('.inspector').innerText(), /预算 24,576/);
+        assert.match(await page.locator('.inspector').innerText(), /全局最高档/);
+        assert.match(await page.locator('.inspector').innerText(), /16,384/);
         assert.match(await page.locator('.timeline').innerText(), /上游限流或配额耗尽/);
         assert.match(await page.locator('.timeline').innerText(), /计划等待 250 ms/);
         assert.match(await page.locator('.timeline').innerText(), /key#demo-a → key#demo-b/);

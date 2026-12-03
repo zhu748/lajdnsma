@@ -354,17 +354,60 @@ class GeminiClient:
         if format_type == "gemini":
             set_current_prefill_echo(_prefill_echo)
 
+        _pre_gen = data.get("generationConfig") if isinstance(data, dict) else None
+        _pre_tc = _pre_gen.get("thinkingConfig") if isinstance(_pre_gen, dict) else None
+        _had_budget_before_override = isinstance(_pre_tc, dict) and "thinkingBudget" in _pre_tc
+
         # 最高思考强度覆盖（见 app/utils/thinking.py）：
         # 对两条路径（Gemini 原生 payload / OpenAI 转换产物）的最终 data
         # 统一应用。此时 model 已完成 -search 后缀剥离，家族判定准确。
         # 无覆盖时（返回 None）不改动任何内容，保持请求原样透传。
         apply_thinking_override(model, data)
 
+        _mid_gen = data.get("generationConfig") if isinstance(data, dict) else None
+        _mid_tc = _mid_gen.get("thinkingConfig") if isinstance(_mid_gen, dict) else None
+        _mid_has_budget = isinstance(_mid_tc, dict) and "thinkingBudget" in _mid_tc
+        _mid_has_level = isinstance(_mid_tc, dict) and "thinkingLevel" in _mid_tc
+
         # 等级制模型（3.x/4.x）防呆净化：无论 budget 来自代理合成
         # （reasoning_effort / thinking_budget 换算）还是客户端直发，
         # 4.x 携带 thinkingBudget 都会 400 —— 就近换算为 thinkingLevel。
         # 2.5 系 budget 家族不受影响；ENABLE_THINKING 关闭时不生效。
         sanitize_thinking_for_model(model, data)
+
+        try:
+            from app.utils.thinking import determine_thinking_source
+            from app.utils.request_params import extract_gemini_upstream_params
+            from app.utils.upstream_reporting import record_request_params
+
+            _final_gen = data.get("generationConfig") if isinstance(data, dict) else None
+            _final_tc = _final_gen.get("thinkingConfig") if isinstance(_final_gen, dict) else None
+            _sanitized_budget = bool(
+                _mid_has_budget
+                and not _mid_has_level
+                and isinstance(_final_tc, dict)
+                and "thinkingLevel" in _final_tc
+            ) or bool(
+                (_had_budget_before_override or _mid_has_budget)
+                and not (isinstance(_final_tc, dict) and "thinkingBudget" in _final_tc)
+                and isinstance(data, dict)
+            )
+            _thinking_source = determine_thinking_source(
+                model,
+                _final_tc if isinstance(_final_tc, dict) else None,
+                sanitized_budget=_sanitized_budget and (isinstance(_final_tc, dict) and "thinkingLevel" in _final_tc),
+            )
+            record_request_params(
+                extract_gemini_upstream_params(
+                    data,
+                    model=model,
+                    api_version=api_version,
+                    thinking_source=_thinking_source,
+                    prefill_fixed=bool(_prefill_echo or get_current_prefill_echo()),
+                )
+            )
+        except Exception:
+            pass
 
         return api_version, model, data
 

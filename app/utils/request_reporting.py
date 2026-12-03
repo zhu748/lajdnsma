@@ -1,12 +1,19 @@
 """ASGI 请求结束摘要：旁路观察返回数据，不改写响应或预读请求正文。"""
 import asyncio
 import codecs
+import copy
 import io
 import json
 import os
 import time
 import uuid
 import math
+from app.utils.request_params import (
+    default_request_params,
+    extract_client_request_params,
+    merge_request_params,
+    protocol_label_from_path,
+)
 from app.utils.request_registry import request_registry, utc_now
 
 from app.utils.debug_capture import (
@@ -87,11 +94,50 @@ class RequestReport:
         self.buffer = ""
         self.capture_truncated = False
         self.decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8-sig")("replace"), True)
+        self.params = default_request_params(self.path)
         self.debug_capture = (
             RequestDebugCapture(self.request_id, scope)
             if is_debug_mode_enabled() and scope.get("type") == "http"
             else None
         )
+
+    def record_params(self, updates, *, attempt=None):
+        if not isinstance(updates, dict) or not updates:
+            return
+        sanitized = dict(updates)
+        if isinstance(sanitized.get("tool_choice"), str):
+            sanitized["tool_choice"] = redact_log_text(sanitized["tool_choice"])[:120]
+        self.params = merge_request_params(self.params, sanitized)
+        if attempt is None:
+            up_mod = None
+            try:
+                import sys
+                up_mod = sys.modules.get("app.utils.upstream_reporting")
+                ctx_attempt = getattr(up_mod, "_current_attempt", None)
+                attempt = ctx_attempt.get() if ctx_attempt is not None else None
+            except Exception:
+                attempt = None
+        if isinstance(attempt, dict):
+            eff = self.params.get("effective_thinking") or {}
+            attempt_params = dict(attempt.get("params") or {})
+            if self.params.get("thinking_label"):
+                attempt_params["thinking_label"] = self.params["thinking_label"]
+            if eff.get("source"):
+                attempt_params["thinking_source"] = eff["source"]
+            if eff.get("level"):
+                attempt_params["thinking_level"] = eff["level"]
+            if eff.get("budget") is not None:
+                attempt_params["thinking_budget"] = eff["budget"]
+            if self.params.get("max_output_tokens") is not None:
+                attempt_params["max_output_tokens"] = self.params["max_output_tokens"]
+            if self.params.get("api_version"):
+                attempt_params["api_version"] = self.params["api_version"]
+            if self.params.get("search_enabled"):
+                attempt_params["search_enabled"] = True
+            if self.params.get("prefill_fixed"):
+                attempt_params["prefill_fixed"] = True
+            if attempt_params:
+                attempt["params"] = attempt_params
 
     def elapsed(self):
         return round((time.perf_counter() - self.started) * 1000, 2)
@@ -123,8 +169,11 @@ class RequestReport:
         if self.source == '缓存' and source != '未知':
             source = '缓存结果'
         upstream_usage = {key: self.completed_upstream_usage[key] + sum(a['usage'][key] or 0 for a in self.attempts if a['ended_ms'] is None) for key in usage}
+        params_copy = copy.deepcopy(self.params)
         return {
-            "request_id": self.request_id, "path": self.path, "model": self.model,
+            "request_id": self.request_id, "path": self.path,
+            "protocol": params_copy.get("protocol") or protocol_label_from_path(self.path),
+            "model": self.model,
             "requested_model": self.requested_model, "backend": self.backend,
             "received_at": self.received_at, "ended_at": self.ended_at,
             "stage": self.stage, "outcome": getattr(self, 'outcome', ''),
@@ -141,6 +190,8 @@ class RequestReport:
             "finish_reason": self.finished_reason,
             "response_preview": redact_log_text(self.text_preview), "reasoning_preview": redact_log_text(self.thinking_preview),
             "response_chars": self.text_chars, "reasoning_chars": self.thinking_chars,
+            "output_tool_calls": len(self.tool_ids),
+            "params": params_copy,
             "has_debug_capture": bool(self.debug_capture is not None and debug_capture_store.has_record(self.request_id)),
         }
 
@@ -448,12 +499,31 @@ class RequestReport:
         known = lambda value: "未提供" if value is None else str(value)
         reason = FINISH_LABELS.get(self.finished_reason.lower(), self.finished_reason or "未提供")
         usage = record["usage"]
+        params = record.get("params") or {}
+        thinking_disp = params.get("thinking_label") or "未指定"
+        eff_source = (params.get("effective_thinking") or {}).get("source")
+        if eff_source and params.get("thinking_label"):
+            thinking_disp = f"{thinking_disp}（{eff_source}）"
+        max_out = params.get("max_output_tokens")
+        max_out_disp = str(max_out) if max_out is not None else "未限制"
+        extra_flags = []
+        if params.get("temperature") is not None:
+            extra_flags.append(f"温度 {params['temperature']}")
+        if params.get("tools_count"):
+            extra_flags.append(f"工具声明 {params['tools_count']} 个")
+        if params.get("search_enabled"):
+            extra_flags.append("联网搜索")
+        if params.get("prefill_fixed"):
+            extra_flags.append("Prefill补丁")
+        flag_tail = f"｜{'｜'.join(extra_flags)}" if extra_flags else ""
+
         message = (
             f"请求结束：{outcome}｜耗时 {duration / 1000:.3f} 秒｜来源 {self.source}｜"
             f"输入 {known(usage['input_tokens'])} token｜输出（含思考）{known(usage['output_tokens'])} token｜"
             f"思考 {known(usage['reasoning_tokens'])} token｜合计 {known(usage['total_tokens'])} token｜"
             f"返回正文 {self.text_chars} 字｜思考内容 {self.thinking_chars} 字｜"
-            f"工具调用 {len(self.tool_ids)} 次｜结束原因 {reason}"
+            f"工具调用 {len(self.tool_ids)} 次｜结束原因 {reason}｜"
+            f"思考强度 {thinking_disp}｜最大输出 {max_out_disp}{flag_tail}"
         )
         level = "error" if outcome == "失败" else "warning" if outcome != "成功" else "info"
         if self.debug_capture is not None:
@@ -465,9 +535,13 @@ class RequestReport:
         request_registry.finish(self, record)
         log(level, message, extra={
             "event": "request_completed", "request_id": self.request_id, "path": self.path,
+            "protocol": record.get("protocol"),
             "model": self.model, "status_code": self.status,
             "request_type": "stream" if self.media_type == "text/event-stream" else "non-stream",
             "outcome": outcome, "source": self.source, "duration_ms": duration, "usage": usage,
+            "max_output_tokens": max_out,
+            "thinking_label": params.get("thinking_label") or "",
+            "params": params,
             "response_chars": self.text_chars, "reasoning_chars": self.thinking_chars,
             "response_preview": redact_log_text(self.text_preview), "reasoning_preview": redact_log_text(self.thinking_preview),
             "tool_calls": len(self.tool_ids), "finish_reason": reason,
@@ -505,6 +579,7 @@ class RequestReportingMiddleware:
                             report.requested_model = body.get('model', '')
                             report.model = report.model or report.requested_model
                             report.request_stream = bool(body.get('stream', False))
+                            report.record_params(extract_client_request_params(body, report.path))
                     except (ValueError, TypeError):
                         pass
                     inbound.clear()

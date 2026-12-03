@@ -61,6 +61,11 @@ async def handle_aistudio_chat_completion(
     )
 
     cache_key = build_request_cache_key(request, is_gemini=is_gemini)
+    try:
+        from app.utils.upstream_reporting import record_request_params
+        record_request_params({"cache_key_prefix": cache_key[:8]})
+    except Exception:
+        pass
 
     ensure_model_available(request.model, available_models)
     log(

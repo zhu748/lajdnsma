@@ -48,7 +48,13 @@ class EmbeddingClient:
             record_upstream_request,
             record_upstream_response_body,
         )
+        from app.utils.upstream_reporting import record_request_params
 
+        record_request_params({
+            "protocol": "Embedding",
+            "message_count": len(inputs),
+            "response_format": getattr(request, "encoding_format", None),
+        })
         record_upstream_request(method="POST", url=url, headers=headers, body=data)
 
         client = await get_async_client()

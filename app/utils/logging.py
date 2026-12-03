@@ -16,7 +16,8 @@ _current_request_report = ContextVar("current_request_report", default=None)
 LEVEL_LABELS = {"DEBUG": "调试", "INFO": "信息", "WARNING": "警告", "ERROR": "错误", "CRITICAL": "严重错误"}
 TYPE_LABELS = {"stream": "流式", "non-stream": "非流式", "fake-stream": "伪流式", "switch_key": "密钥切换", "vertex": "Vertex"}
 REPORT_FIELDS = (
-    "event", "request_id", "path", "outcome", "source", "duration_ms", "usage",
+    "event", "request_id", "path", "protocol", "outcome", "source", "duration_ms", "usage",
+    "max_output_tokens", "thinking_label", "params",
     "response_chars", "reasoning_chars", "response_preview", "reasoning_preview",
     "tool_calls", "finish_reason", "capture_truncated", "attempt_id", "stage", "backend", "retry_delay",
     "reason", "decision", "attempt_number", "previous_attempt_id", "previous_key", "next_key",
@@ -177,7 +178,7 @@ def format_log_message(level, message, extra=None):
     extra = extra or {}
     message = redact_log_text(message)
     extra = dict(extra)
-    for name in ("key", "model", "error_message", "response_preview", "reasoning_preview", "reason"):
+    for name in ("key", "model", "error_message", "response_preview", "reasoning_preview", "reason", "thinking_label"):
         if name in extra and isinstance(extra[name], str):
             extra[name] = redact_log_text(extra[name])
     # Perf: 时间戳只计算一次（旧实现每条日志调用两次

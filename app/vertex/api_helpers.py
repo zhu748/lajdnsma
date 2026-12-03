@@ -535,10 +535,21 @@ async def execute_gemini_call(
     is_auto_attempt: bool = False,
 ):
     from app.vertex.message_processing import create_gemini_prompt
-    from app.utils.thinking import sanitize_thinking_genai
+    from app.utils.thinking import sanitize_thinking_genai, determine_thinking_source
+    from app.vertex.model_names import parse_model_request
     messages = request_obj.messages
     gen_config_for_call = gen_config_for_call.copy()
+    _mid_tc = gen_config_for_call.get("thinking_config")
+    _mid_has_budget = isinstance(_mid_tc, dict) and "thinking_budget" in _mid_tc
+    _mid_has_level = isinstance(_mid_tc, dict) and "thinking_level" in _mid_tc
     sanitize_thinking_genai(model_to_call, gen_config_for_call)
+    _final_tc = gen_config_for_call.get("thinking_config")
+    _sanitized_budget = bool(
+        _mid_has_budget
+        and not _mid_has_level
+        and isinstance(_final_tc, dict)
+        and "thinking_level" in _final_tc
+    )
     if prompt_func is create_gemini_prompt:
         instructions = []
         while messages and messages[0].role in {"system", "developer"}:
@@ -577,6 +588,7 @@ async def execute_gemini_call(
         else ([actual_prompt_for_call] if actual_prompt_for_call is not None else [])
     )
     _prefill_echo = ""
+    _prefill_applied = False
     if (
         getattr(settings, "PREFILL_FIX", True)
         and _prompt_list
@@ -589,6 +601,7 @@ async def execute_gemini_call(
         _prefill_ctx = _vertex_trailing_model_prefill(_prompt_list)
         if _prefill_ctx is not None:
             _prefill_text, _preceding_role = _prefill_ctx
+            _prefill_applied = True
             if _preceding_role in ("user", "function"):
                 # 常规 prefill：保留 model turn 原文，末尾追加续写指令。
                 _prefill_user_content = types.Content(
@@ -631,6 +644,29 @@ async def execute_gemini_call(
             _prefill_echo = _prefill_text
     if not getattr(settings, "PREFILL_FIX_STRIP_ECHO", True):
         _prefill_echo = ""
+
+    try:
+        from app.utils.request_params import extract_vertex_upstream_params
+        from app.utils.upstream_reporting import record_request_params
+
+        _flags = parse_model_request(request_obj.model)
+        _suffix_policy = bool(_flags.is_nothinking_model or _flags.is_max_thinking_model)
+        _thinking_source = determine_thinking_source(
+            model_to_call,
+            _final_tc if isinstance(_final_tc, dict) else None,
+            sanitized_budget=_sanitized_budget,
+            suffix_policy=_suffix_policy,
+        )
+        record_request_params(
+            extract_vertex_upstream_params(
+                gen_config_for_call,
+                model=model_to_call,
+                thinking_source=_thinking_source,
+                prefill_fixed=_prefill_applied,
+            )
+        )
+    except Exception:
+        pass
 
     client_model_name_for_log = getattr(
         current_client, "model_name", "unknown_direct_client_object"

@@ -56,7 +56,18 @@ const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return records.value
   return records.value.filter((item) =>
-    [item.request_id, item.model, item.requested_model, item.path, item.backend, item.protocol, item.outcome]
+    [
+      item.request_id,
+      item.model,
+      item.requested_model,
+      item.path,
+      item.backend,
+      item.protocol,
+      item.outcome,
+      item.thinking_label,
+      item.max_output_tokens,
+    ]
+      .filter((v) => v !== null && v !== undefined && v !== '')
       .join(' ')
       .toLowerCase()
       .includes(q)
@@ -344,7 +355,7 @@ onUnmounted(() => {
               <td class="dbg-col-model">
                 <div class="cell-main">{{ item.model || item.requested_model || '未知模型' }}</div>
                 <div class="cell-sub">
-                  {{ item.backend || '未知后端' }} · {{ requestTypeLabel(item.request_type) }} · {{ duration(item.duration_ms) }}
+                  {{ item.backend || '未知后端' }} · {{ requestTypeLabel(item.request_type) }} · {{ duration(item.duration_ms) }}<template v-if="item.thinking_label"> · 思考 {{ item.thinking_label }}</template><template v-if="item.max_output_tokens != null"> · 上限 {{ Number(item.max_output_tokens).toLocaleString('en-US') }}</template><template v-if="item.search_enabled"> · 联网搜索</template>
                 </div>
               </td>
               <td class="dbg-col-outcome">

@@ -59,7 +59,20 @@ const filteredLogs = computed(() =>
     (l) =>
       (currentFilter.value === 'ALL' || l.level === currentFilter.value) &&
       (!query.value ||
-        [l.request_id, l.attempt_id, l.model, l.message, l.path, l.error_message]
+        [
+          l.request_id,
+          l.attempt_id,
+          l.model,
+          l.message,
+          l.path,
+          l.error_message,
+          l.protocol,
+          l.thinking_label,
+          l.params?.thinking_label,
+          l.max_output_tokens,
+          l.params?.max_output_tokens,
+        ]
+          .filter((v) => v !== null && v !== undefined && v !== '')
           .join(' ')
           .toLowerCase()
           .includes(query.value.toLowerCase()))
@@ -310,13 +323,35 @@ onMounted(() => {
             <span v-if="log.key && log.key !== 'N/A'" class="log-tag mono">{{ log.key }}</span>
             <span v-if="log.request_type && log.request_type !== 'N/A'" class="log-tag">{{ log.request_type_label || log.request_type }}</span>
             <span v-if="log.model && log.model !== 'N/A'" class="log-tag mono">{{ log.model }}</span>
+            <span v-if="log.thinking_label || log.params?.thinking_label" class="log-tag">思考 {{ log.thinking_label || log.params?.thinking_label }}</span>
+            <span v-if="log.max_output_tokens != null || log.params?.max_output_tokens != null" class="log-tag mono">上限 {{ (log.max_output_tokens ?? log.params?.max_output_tokens).toLocaleString('en-US') }}</span>
             <span v-if="log.status_code && log.status_code !== 'N/A'" class="log-tag mono">{{ log.status_code }}</span>
             <span class="log-entry__msg">{{ log.message }}</span>
             <span v-if="log.error_message" class="log-entry__err"> — {{ log.error_message }}</span>
 
             <details v-if="log.event === 'request_completed'" class="log-result">
               <summary>查看返回与思考摘要 · 请求 {{ log.request_id }}</summary>
-              <div class="text-subtle">{{ log.path }} · {{ log.source }} · {{ log.outcome }}</div>
+              <div class="text-subtle">
+                {{ log.path }} · {{ log.source }} · {{ log.outcome }}
+                <template v-if="log.protocol || log.params?.protocol"> · {{ log.protocol || log.params?.protocol }}</template>
+                <template v-if="log.params?.finish_reason || log.finish_reason"> · 结束 {{ log.params?.finish_reason || log.finish_reason }}</template>
+              </div>
+              <div v-if="log.params || log.thinking_label || log.max_output_tokens != null" class="text-subtle mt-1">
+                参数：
+                <template v-if="log.thinking_label || log.params?.thinking_label">
+                  思考 {{ log.thinking_label || log.params?.thinking_label }}<template v-if="log.params?.effective_thinking?.source">（{{ log.params.effective_thinking.source }}）</template>
+                </template>
+                <template v-else>思考 默认</template>
+                <template v-if="(log.max_output_tokens ?? log.params?.max_output_tokens) != null">
+                  · 上限 {{ (log.max_output_tokens ?? log.params?.max_output_tokens).toLocaleString('en-US') }}
+                </template>
+                <template v-if="log.params?.temperature != null"> · T={{ log.params.temperature }}</template>
+                <template v-if="log.params?.top_p != null"> · top_p={{ log.params.top_p }}</template>
+                <template v-if="log.params?.tools_count > 0"> · 工具 {{ log.params.tools_count }}</template>
+                <template v-if="log.params?.search_enabled"> · 联网搜索</template>
+                <template v-if="log.params?.prefill_fixed"> · Prefill 修复</template>
+                <template v-if="log.params?.cache_key_prefix"> · Cache #{{ log.params.cache_key_prefix }}</template>
+              </div>
               <template v-if="log.response_preview">
                 <div class="mt-2">返回预览（共 {{ log.response_chars }} 字）</div>
                 <pre>{{ log.response_preview }}</pre>

@@ -93,10 +93,17 @@ async def tracked_sdk_call(method, *, backend='Vertex AI', **kwargs):
         record_upstream_request,
         record_upstream_response_body,
     )
+    from app.utils.request_params import extract_vertex_upstream_params
 
     streaming = bool(kwargs.get('stream')) or getattr(method, '__name__', '') == 'generate_content_stream'
     attempt = Attempt(backend, kwargs.get('model', ''), streaming=streaming)
     token = _current_attempt.set(attempt.record)
+    if isinstance(kwargs.get('config'), dict):
+        try:
+            cfg_params = extract_vertex_upstream_params(kwargs['config'], model=kwargs.get('model', ''))
+            record_request_params(cfg_params)
+        except Exception:
+            pass
     method_label = getattr(method, '__qualname__', None) or getattr(method, '__name__', 'sdk_call')
     record_upstream_request(method='SDK', url=f'{backend}:{method_label}', body=kwargs)
     try:
@@ -155,6 +162,18 @@ async def tracked_sdk_call(method, *, backend='Vertex AI', **kwargs):
     return consume()
 
 
+def record_request_params(updates: dict | None):
+    report = _report()
+    if report is None or not isinstance(updates, dict) or not updates:
+        return
+    try:
+        attempt = _current_attempt.get()
+        if hasattr(report, 'record_params'):
+            report.record_params(updates, attempt=attempt)
+    except Exception:
+        pass
+
+
 def route_request(backend, request):
     report = _report()
     if report:
@@ -162,4 +181,9 @@ def route_request(backend, request):
         report.requested_model = report.requested_model or getattr(request, 'model', '')
         report.model = getattr(request, 'model', '') or report.model
         report.request_stream = bool(getattr(request, 'stream', False))
+        try:
+            from app.utils.request_params import extract_request_object_params
+            record_request_params(extract_request_object_params(request))
+        except Exception:
+            pass
         report.event('路由确定', backend=backend, model=report.model)

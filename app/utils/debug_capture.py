@@ -63,6 +63,9 @@ _META_KEYS = (
     "outcome",
     "finish_reason",
     "attempt_count",
+    "max_output_tokens",
+    "thinking_label",
+    "search_enabled",
     "response_chars",
     "reasoning_chars",
     "tool_calls_count",
@@ -747,6 +750,7 @@ class RequestDebugCapture:
                 "reasoning_chars": len(best_model_reply["reasoning"]),
             }
 
+            req_params = report_snapshot.get("params") or {}
             summary = {
                 "request_id": self.request_id,
                 "captured_at": report_snapshot.get("received_at") or _utc_now(),
@@ -764,6 +768,10 @@ class RequestDebugCapture:
                 "outcome": report_snapshot.get("outcome", ""),
                 "finish_reason": model_response["finish_reason"],
                 "attempt_count": len(upstream_attempts),
+                "max_output_tokens": req_params.get("max_output_tokens"),
+                "thinking_label": req_params.get("thinking_label") or "",
+                "search_enabled": bool(req_params.get("search_enabled")),
+                "request_params": req_params,
                 "usage": report_snapshot.get("usage"),
             }
 
@@ -793,6 +801,9 @@ class RequestDebugCapture:
                 "outcome": summary["outcome"],
                 "finish_reason": summary["finish_reason"],
                 "attempt_count": summary["attempt_count"],
+                "max_output_tokens": summary["max_output_tokens"],
+                "thinking_label": summary["thinking_label"],
+                "search_enabled": summary["search_enabled"],
                 "response_chars": model_response["text_chars"],
                 "reasoning_chars": model_response["reasoning_chars"],
                 "tool_calls_count": len(model_response["tool_calls"]),
@@ -1072,6 +1083,25 @@ def format_record_as_txt(path: pathlib.Path) -> str:
     client_req = doc.get("client_request") or {}
     client_resp = doc.get("client_response") or {}
 
+    req_params = summary.get("request_params") or {}
+    eff_think = req_params.get("effective_thinking") or {}
+    think_str = summary.get("thinking_label") or req_params.get("thinking_label") or "未指定"
+    if eff_think.get("source"):
+        think_str = f"{think_str} ({eff_think['source']})"
+    max_out_val = summary.get("max_output_tokens") if summary.get("max_output_tokens") is not None else req_params.get("max_output_tokens")
+    max_out_str = str(max_out_val) if max_out_val is not None else "未限制"
+    param_parts = [f"思考={think_str}", f"最大输出={max_out_str}"]
+    if req_params.get("temperature") is not None:
+        param_parts.append(f"温度={req_params['temperature']}")
+    if req_params.get("top_p") is not None:
+        param_parts.append(f"topP={req_params['top_p']}")
+    if req_params.get("tools_count"):
+        param_parts.append(f"工具声明={req_params['tools_count']}")
+    if req_params.get("search_enabled"):
+        param_parts.append("联网搜索=开")
+    if req_params.get("prefill_fixed"):
+        param_parts.append("Prefill补丁=已应用")
+
     lines = [
         "================================================================================",
         "Hajimi 调试抓包报告（完整未截断）",
@@ -1083,6 +1113,7 @@ def format_record_as_txt(path: pathlib.Path) -> str:
         f"接口路径: {summary.get('method', '')} {summary.get('path', '')} ({summary.get('protocol', '')})",
         f"路由后端: {summary.get('backend', '')} | 来源: {summary.get('source', '')} | 类型: {summary.get('request_type', '')}",
         f"模型名称: 请求={summary.get('requested_model', '') or '(原生)'} -> 实际={summary.get('model', '')}",
+        f"生成参数: {' | '.join(param_parts)}",
         f"结果状态: {summary.get('outcome', '')} | HTTP {summary.get('status_code', '')} | 结束原因: {summary.get('finish_reason', '')}",
         f"尝试次数: {summary.get('attempt_count', 0)}",
         f"Token用量: {json.dumps(summary.get('usage'), ensure_ascii=False)}",

@@ -15,15 +15,28 @@ async def handle_request_validation_error(request: Request, exc: RequestValidati
     )
     body = exc.body if isinstance(exc.body, dict) else {}
     model = body.get("model")
+    extra_fields = {
+        "status_code": 422,
+        "request_type": "stream" if body.get("stream") is True else "non-stream",
+        "model": model if isinstance(model, str) else "",
+        "error_message": errors,
+    }
+    try:
+        from app.utils.request_params import extract_client_request_params, format_thinking_label
+        parsed_meta = extract_client_request_params(body, request.url.path)
+        if parsed_meta.get("protocol"):
+            extra_fields["protocol"] = parsed_meta["protocol"]
+        if parsed_meta.get("max_output_tokens") is not None:
+            extra_fields["max_output_tokens"] = parsed_meta["max_output_tokens"]
+        t_label = format_thinking_label(parsed_meta.get("requested_thinking"))
+        if t_label:
+            extra_fields["thinking_label"] = t_label
+    except Exception:
+        pass
     log(
         "warning",
         f"请求参数校验失败: {request.method} {request.url.path} (HTTP 422)",
-        extra={
-            "status_code": 422,
-            "request_type": "stream" if body.get("stream") is True else "non-stream",
-            "model": model if isinstance(model, str) else "",
-            "error_message": errors,
-        },
+        extra=extra_fields,
     )
     # 保留 FastAPI 原有的 422 状态码及 detail 结构，兼容现有客户端。
     return await request_validation_exception_handler(request, exc)

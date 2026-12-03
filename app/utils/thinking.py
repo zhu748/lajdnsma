@@ -310,18 +310,14 @@ def _lookup_model_spec(levels: dict, model_lower: str):
 # 对外接口
 # ---------------------------------------------------------------------------
 
-def resolve_thinking_override(model: str):
-    """计算某模型最终应强制使用的 thinkingConfig（camelCase）。
-
-    返回 None（透传请求参数）/ {}（不附加思考配置）/ dict（强制配置）。
-    """
+def resolve_thinking_override_with_source(model: str):
+    """返回 `(override_config, source_label)` 供运行时观测记录决策来源。"""
     if not getattr(settings, "ENABLE_THINKING", True):
-        # 总闸关闭：完全不干预思考参数
-        return None
+        return None, "总闸关闭"
 
     model_lower = (model or "").strip().lower()
     if not model_lower:
-        return None
+        return None, None
 
     # 1) 按模型指定（优先级最高）：精确匹配 → 最长前缀匹配
     spec = _lookup_model_spec(
@@ -330,15 +326,51 @@ def resolve_thinking_override(model: str):
     if spec is not None:
         config = _spec_to_config(model_lower, spec)
         if config is not _INVALID:
-            return config
-        # 值无效：记过 warning 后回退到全局开关继续判定
+            return config, "模型指定覆盖"
 
     # 2) 全局最高档开关
     if getattr(settings, "MAX_THINKING", False):
-        return _max_thinking_config(model_lower)
+        if _model_family(model_lower) is None:
+            return {}, "不支持思考"
+        return _max_thinking_config(model_lower), "全局最高档"
 
     # 3) 无覆盖：按请求参数透传
-    return None
+    return None, None
+
+
+def resolve_thinking_override(model: str):
+    """计算某模型最终应强制使用的 thinkingConfig（camelCase）。
+
+    返回 None（透传请求参数）/ {}（不附加思考配置）/ dict（强制配置）。
+    """
+    override, _ = resolve_thinking_override_with_source(model)
+    return override
+
+
+def determine_thinking_source(
+    model: str,
+    final_thinking_config: dict | None,
+    *,
+    sanitized_budget: bool = False,
+    suffix_policy: bool = False,
+) -> str:
+    """归纳最终发往上游的思考配置决策来源。"""
+    if suffix_policy:
+        return "后缀策略"
+    override, override_source = resolve_thinking_override_with_source(model)
+    if override_source == "总闸关闭":
+        return "总闸关闭"
+    if override_source == "不支持思考":
+        return "不支持思考"
+    if override is not None and override_source:
+        return override_source
+    if sanitized_budget:
+        return "等级防呆换算"
+    if final_thinking_config:
+        return "请求透传"
+    if model and _model_family(model.strip().lower()) is None:
+        return "不支持思考"
+    return "模型默认"
 
 
 def _camel_to_snake(name: str) -> str:

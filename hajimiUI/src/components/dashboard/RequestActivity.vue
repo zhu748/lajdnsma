@@ -34,7 +34,9 @@ const elapsed = (r) =>
   r.ended_at ? r.duration_ms : Math.max(r.duration_ms || 0, tick.value - Date.parse(r.received_at))
 
 const protocolName = (r) => {
-  const path = r.path || ''
+  if (r?.protocol) return r.protocol
+  if (r?.params?.protocol) return r.params.protocol
+  const path = r?.path || ''
   if (path.includes('/responses')) return 'Responses'
   if (path.includes('/messages')) return 'Claude'
   if (path.includes('/models/')) return 'Gemini'
@@ -42,11 +44,138 @@ const protocolName = (r) => {
   return 'Chat'
 }
 
+const formatParamNum = (value) => {
+  if (value === null || value === undefined || value === '') return ''
+  const num = Number(value)
+  if (!Number.isFinite(num)) return String(value)
+  return Number.isInteger(num) ? num.toLocaleString('en-US') : String(num)
+}
+
+const thinkingLabelText = (r) => r?.thinking_label || r?.params?.thinking_label || ''
+
+const thinkingSourceText = (r) => r?.params?.effective_thinking?.source || ''
+
+const maxOutputTokensVal = (r) => {
+  const val = r?.max_output_tokens ?? r?.params?.max_output_tokens
+  if (val === null || val === undefined || val === '') return null
+  const num = Number(val)
+  return Number.isFinite(num) ? num : null
+}
+
+const requestedMaxOutputTokensVal = (r) => {
+  const val = r?.params?.requested_max_output_tokens
+  if (val === null || val === undefined || val === '') return null
+  const num = Number(val)
+  return Number.isFinite(num) ? num : null
+}
+
+const isTruncatedFinish = (r) => {
+  const reason = String(r?.finish_reason || '').toLowerCase()
+  return ['length', 'max_tokens', 'max_output_tokens'].includes(reason)
+}
+
+const requestedThinkingText = (rt) => {
+  if (!rt || typeof rt !== 'object') return '未指定'
+  const parts = []
+  if (rt.level) parts.push(`等级 ${rt.level}`)
+  if (rt.budget !== null && rt.budget !== undefined && rt.budget !== '') {
+    parts.push(`预算 ${formatParamNum(rt.budget)}`)
+  }
+  if (!parts.length) {
+    if (rt.enabled === false) parts.push('显式关闭')
+    else if (rt.enabled === true) parts.push('显式开启')
+    else return '未指定'
+  }
+  if (rt.raw_field) parts.push(`(${rt.raw_field})`)
+  return parts.join(' ')
+}
+
+const effectiveThinkingText = (r) => {
+  const label = thinkingLabelText(r)
+  if (label) return label
+  const et = r?.params?.effective_thinking
+  if (!et) return '未记录'
+  if (et.level) return `等级 ${et.level}`
+  if (et.budget !== null && et.budget !== undefined && et.budget !== '') return `预算 ${formatParamNum(et.budget)}`
+  return et.enabled === false ? '关闭' : '模型默认'
+}
+
+const samplingSummary = (p) => {
+  if (!p) return '默认采样'
+  const parts = []
+  if (p.temperature !== null && p.temperature !== undefined) parts.push(`T=${p.temperature}`)
+  if (p.top_p !== null && p.top_p !== undefined) parts.push(`top_p=${p.top_p}`)
+  if (p.top_k !== null && p.top_k !== undefined) parts.push(`top_k=${p.top_k}`)
+  if (p.seed !== null && p.seed !== undefined) parts.push(`seed=${p.seed}`)
+  if (p.candidate_count !== null && p.candidate_count !== undefined && p.candidate_count > 1) {
+    parts.push(`n=${p.candidate_count}`)
+  }
+  if (p.presence_penalty !== null && p.presence_penalty !== undefined) parts.push(`pres=${p.presence_penalty}`)
+  if (p.frequency_penalty !== null && p.frequency_penalty !== undefined) parts.push(`freq=${p.frequency_penalty}`)
+  if (p.stop_count) parts.push(`stop×${p.stop_count}`)
+  if (p.response_format) parts.push(p.response_format)
+  return parts.length ? parts.join(' · ') : '默认采样'
+}
+
+const outputToolCallCount = (r) => {
+  const raw = r?.output_tool_calls
+  if (Array.isArray(raw)) return raw.length
+  const num = Number(raw || 0)
+  return Number.isFinite(num) ? num : 0
+}
+
+const contextSummary = (r) => {
+  const p = r?.params
+  if (!p) return '未记录'
+  const parts = []
+  if (p.message_count !== null && p.message_count !== undefined) parts.push(`${p.message_count} 条消息`)
+  if (p.has_system_prompt) parts.push('含 System')
+  if (p.image_count > 0) parts.push(`${p.image_count} 图`)
+  if (p.tools_count > 0) {
+    let toolText = `${p.tools_count} 工具`
+    if (p.tool_choice) toolText += ` (${p.tool_choice})`
+    if (p.parallel_tool_calls === false) toolText += ' [串行]'
+    parts.push(toolText)
+  }
+  const calledTools = outputToolCallCount(r)
+  if (calledTools > 0) parts.push(`触发 ${calledTools} 次调用`)
+  if (p.search_enabled) parts.push('联网搜索')
+  if (p.prefill_fixed) parts.push('Prefill 修复')
+  if (p.api_version) parts.push(`API ${p.api_version}`)
+  if (p.cache_key_prefix) parts.push(`Cache #${p.cache_key_prefix}`)
+  return parts.length ? parts.join(' · ') : '标准文本对话'
+}
+
+const paramSummaryLine = (r) => {
+  const parts = []
+  const thinking = thinkingLabelText(r)
+  if (thinking) parts.push(`思考 ${thinking}`)
+  const maxOut = maxOutputTokensVal(r)
+  if (maxOut !== null) parts.push(`上限 ${formatParamNum(maxOut)}`)
+  if (r?.params?.tools_count > 0) parts.push(`工具 ${r.params.tools_count}`)
+  if (r?.params?.search_enabled) parts.push('联网')
+  if (r?.params?.prefill_fixed) parts.push('Prefill')
+  return parts.join(' · ')
+}
+
 const filtered = computed(() =>
   (store.monitor.requests || []).filter(
     (r) =>
       (!query.value ||
-        [r.request_id, r.model, r.requested_model, r.path]
+        [
+          r.request_id,
+          r.model,
+          r.requested_model,
+          r.path,
+          r.protocol,
+          r.finish_reason,
+          r.thinking_label,
+          r.params?.thinking_label,
+          r.params?.protocol,
+          r.params?.effective_thinking?.source,
+          r.params?.max_output_tokens,
+        ]
+          .filter((v) => v !== null && v !== undefined && v !== '')
           .join(' ')
           .toLowerCase()
           .includes(query.value.toLowerCase())) &&
@@ -251,7 +380,23 @@ async function downloadDebug(requestId, format = 'json') {
               </td>
               <td class="req-col-model">
                 <div class="cell-main">{{ r.model || r.requested_model || '待识别' }}</div>
-                <div class="cell-sub">{{ r.backend }} · {{ r.source }} · {{ requestTypeLabel(r.request_type) }}</div>
+                <div class="cell-sub">
+                  {{ r.backend }} · {{ r.source }} · {{ requestTypeLabel(r.request_type) }}<template v-if="props.compact && paramSummaryLine(r)"> · {{ paramSummaryLine(r) }}</template>
+                </div>
+                <div
+                  v-if="!props.compact && (thinkingLabelText(r) || maxOutputTokensVal(r) !== null || r.params?.tools_count > 0 || r.params?.search_enabled || r.params?.prefill_fixed || isTruncatedFinish(r))"
+                  class="param-chips"
+                >
+                  <span v-if="thinkingLabelText(r)" class="param-chip param-chip--accent" :title="thinkingSourceText(r) ? `来源: ${thinkingSourceText(r)}` : '思考强度'">
+                    思考 {{ thinkingLabelText(r) }}
+                  </span>
+                  <span v-if="maxOutputTokensVal(r) !== null" class="param-chip mono" :class="{ 'param-chip--warn': isTruncatedFinish(r) }">
+                    上限 {{ formatParamNum(maxOutputTokensVal(r)) }}<template v-if="isTruncatedFinish(r)"> · 已截断</template>
+                  </span>
+                  <span v-if="r.params?.tools_count > 0" class="param-chip">工具 {{ r.params.tools_count }}</span>
+                  <span v-if="r.params?.search_enabled" class="param-chip">联网</span>
+                  <span v-if="r.params?.prefill_fixed" class="param-chip">Prefill</span>
+                </div>
               </td>
               <td class="req-col-stage">
                 <span class="pill" :class="stageTone(r)">
@@ -380,6 +525,45 @@ async function downloadDebug(requestId, format = 'json') {
           </ol>
         </div>
 
+        <div class="inspector-block">
+          <h4 class="inspector-block__title">生成参数与输入上下文</h4>
+          <div class="inspector-meta">
+            <div class="meta-tile">
+              <span>思考强度 · {{ thinkingSourceText(selectedRequest) || '未标注来源' }}</span>
+              <strong>
+                {{ effectiveThinkingText(selectedRequest) }}
+                <template v-if="selectedRequest.params?.requested_thinking">
+                  <small class="tile-sub">（请求: {{ requestedThinkingText(selectedRequest.params.requested_thinking) }}）</small>
+                </template>
+              </strong>
+            </div>
+            <div class="meta-tile" :class="{ 'meta-tile--warn': isTruncatedFinish(selectedRequest) }">
+              <span>最大输出 Token</span>
+              <strong class="mono tabular">
+                <template v-if="maxOutputTokensVal(selectedRequest) !== null">
+                  {{ formatParamNum(maxOutputTokensVal(selectedRequest)) }}
+                  <small
+                    v-if="requestedMaxOutputTokensVal(selectedRequest) !== null && requestedMaxOutputTokensVal(selectedRequest) !== maxOutputTokensVal(selectedRequest)"
+                    class="tile-sub"
+                  >
+                    （请求 {{ formatParamNum(requestedMaxOutputTokensVal(selectedRequest)) }}）
+                  </small>
+                </template>
+                <template v-else>模型默认</template>
+                <small v-if="isTruncatedFinish(selectedRequest)" class="tile-warn"> · 已达上限截断</small>
+              </strong>
+            </div>
+            <div class="meta-tile">
+              <span>采样与输出格式</span>
+              <strong class="mono">{{ samplingSummary(selectedRequest.params) }}</strong>
+            </div>
+            <div class="meta-tile">
+              <span>输入形态与能力</span>
+              <strong>{{ contextSummary(selectedRequest) }}</strong>
+            </div>
+          </div>
+        </div>
+
         <div v-if="selectedRequest.attempts?.length" class="inspector-block">
           <h4 class="inspector-block__title">上游尝试记录（{{ selectedRequest.attempts.length }}）</h4>
           <div class="attempt-list">
@@ -391,7 +575,7 @@ async function downloadDebug(requestId, format = 'json') {
                 </span>
               </div>
               <div class="attempt-card__meta mono">
-                {{ a.backend }} · {{ a.key }} · {{ a.model }} · {{ duration(a.ended_ms == null ? null : a.ended_ms - a.started_ms) }} · Token {{ exact(a.usage?.total_tokens) }}
+                {{ a.backend }} · {{ a.key }} · {{ a.model }} · {{ duration(a.ended_ms == null ? null : a.ended_ms - a.started_ms) }} · Token {{ exact(a.usage?.total_tokens) }}<template v-if="a.params?.thinking_label"> · 思考 {{ a.params.thinking_label }}<template v-if="a.params.thinking_source"> ({{ a.params.thinking_source }})</template></template><template v-if="a.params?.max_output_tokens != null"> · 上限 {{ formatParamNum(a.params.max_output_tokens) }}</template><template v-if="a.params?.search_enabled"> · 联网</template><template v-if="a.params?.prefill_fixed"> · Prefill</template>
               </div>
               <div v-if="a.error || a.reason || a.observation_incomplete" class="attempt-card__reason">
                 {{ [a.error, a.reason, a.observation_incomplete ? '观测信息不完整' : ''].filter(Boolean).join(' · ') }}
@@ -750,6 +934,56 @@ async function downloadDebug(requestId, format = 'json') {
   overflow-wrap: anywhere;
   max-height: 220px;
   overflow-y: auto;
+}
+
+.param-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.param-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-sm, 4px);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.param-chip--accent {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent-strong);
+  font-weight: var(--fw-medium);
+}
+
+.param-chip--warn {
+  background: color-mix(in srgb, var(--warning-strong) 12%, transparent);
+  border-color: color-mix(in srgb, var(--warning-strong) 32%, transparent);
+  color: var(--warning-strong);
+  font-weight: var(--fw-medium);
+}
+
+.meta-tile--warn {
+  border-color: color-mix(in srgb, var(--warning-strong) 38%, transparent);
+  background: color-mix(in srgb, var(--warning-strong) 6%, var(--bg));
+}
+
+.tile-sub {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-normal, 400);
+  color: var(--text-muted);
+}
+
+.tile-warn {
+  font-size: var(--fs-xs);
+  color: var(--warning-strong);
 }
 
 @media (max-width: 768px) {
