@@ -18,6 +18,16 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+# 部署标识：镜像里没有 .git，面板要显示"当前跑哪个分支/提交"只能靠构建期
+# 注入。构建时请传 --build-arg BUILD_COMMIT=$(git rev-parse HEAD)。
+# 不传也不影响启动：本地跑源码时自动读 .git，镜像里则回退到 main / 未知。
+ARG BUILD_BRANCH=main
+ARG BUILD_COMMIT=
+ARG BUILD_REPO=zhu748/lajdnsma
+ENV DEPLOY_BRANCH=${BUILD_BRANCH} \
+    DEPLOY_COMMIT=${BUILD_COMMIT} \
+    DEPLOY_REPO=${BUILD_REPO}
+
 # 依赖层：只在依赖声明或锁文件变化时重建，避免部署时自动升级框架。
 COPY pyproject.toml uv.lock ./
 RUN pip install uv \

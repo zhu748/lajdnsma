@@ -3,7 +3,7 @@ import { useDashboardStore } from '../../stores/dashboard'
 import { ref, computed } from 'vue'
 import BasicConfig from './config/BasicConfig.vue'
 import FeaturesConfig from './config/FeaturesConfig.vue'
-import VersionInfo from './config/VersionInfo.vue'
+import DeploymentInfo from './config/DeploymentInfo.vue'
 import VertexConfig from './config/VertexConfig.vue'
 import AppIcon from '../ui/AppIcon.vue'
 import { useConfigSaveGuard } from '../../composables/configSaveGuard'
@@ -118,7 +118,7 @@ async function handleSaveAll(group = 'all') {
     <!-- Vertex 模式 -->
     <template v-if="enableVertex">
       <VertexConfig />
-      <VersionInfo />
+      <DeploymentInfo />
     </template>
 
     <!-- AI Studio 模式 -->
@@ -216,7 +216,7 @@ async function handleSaveAll(group = 'all') {
         </div>
       </div>
 
-      <VersionInfo />
+      <DeploymentInfo />
     </template>
   </section>
 </template>

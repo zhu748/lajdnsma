@@ -81,6 +81,50 @@ const successRateText = computed(() => {
   return `${((ok / finished) * 100).toFixed(1)}%`
 })
 
+// ---------- 部署信息（分支 / 提交 / 上游比对） ----------
+const deploy = computed(() => dashboardStore.deploy)
+const deployBranchLabel = computed(() => {
+  const branch = deploy.value.branch
+  if (!branch) return '检查分支'
+  return deploy.value.commitShort ? `${branch} · ${deploy.value.commitShort}` : branch
+})
+const deployStatusText = computed(() => {
+  if (deploy.value.loading) return '检查中…'
+  if (deploy.value.error) return '无法检查'
+  const upstream = deploy.value.upstream
+  if (!upstream) return ''
+  if (upstream.status === 'identical') return '已是最新'
+  if (upstream.status === 'behind') return `落后 ${upstream.behind_by} 个提交`
+  if (upstream.status === 'ahead') return `领先 ${upstream.ahead_by} 个提交`
+  if (upstream.status === 'diverged') return '与上游不一致'
+  return upstream.error ? '无法比对' : ''
+})
+const deployTone = computed(() => {
+  const status = deploy.value.upstream?.status
+  if (deploy.value.loading) return 'muted'
+  if (deploy.value.error) return 'warn'
+  if (status === 'identical') return 'ok'
+  if (status === 'behind' || status === 'diverged') return 'warn'
+  return 'muted'
+})
+const deployTitle = computed(() => {
+  const upstream = deploy.value.upstream
+  const lines = []
+  if (deploy.value.repo) lines.push(`仓库：${deploy.value.repo}`)
+  if (deploy.value.branch) lines.push(`分支：${deploy.value.branch}`)
+  if (deploy.value.commitShort) lines.push(`本地提交：${deploy.value.commitShort}`)
+  if (upstream?.commit_short) lines.push(`上游提交：${upstream.commit_short}`)
+  if (upstream?.message) lines.push(`上游最新：${upstream.message}`)
+  if (upstream?.error) lines.push(upstream.error)
+  if (deploy.value.error) lines.push(deploy.value.error)
+  lines.push('点击检查是否最新')
+  return lines.join('\n')
+})
+
+function checkDeploy() {
+  dashboardStore.loadDeployInfo(true)
+}
+
 function applyHash(rawHash = window.location.hash) {
   const cleaned = String(rawHash || '').replace(/^#\/?/, '').trim()
   if (!cleaned) return
@@ -174,6 +218,8 @@ function startPolling() {
   dashboardStore.fetchDashboardData()
   liveTimer = setInterval(() => dashboardStore.fetchLiveData(), 2000)
   dashboardStore.fetchLiveData()
+  // 部署信息只在首次进入时拉一次（服务端有 60 秒缓存，不必跟随 5 秒轮询）。
+  if (!dashboardStore.deploy.branch) dashboardStore.loadDeployInfo()
 }
 
 function stopPolling() {
@@ -468,7 +514,23 @@ function formatTime(t) {
         </div>
         <div class="sidebar-status__meta">
           <span>{{ dashboardStore.lastUpdated ? `同步于 ${formatTime(dashboardStore.lastUpdated)}` : '等待首次同步' }}</span>
-          <span v-if="dashboardStore.config.localVersion" class="mono">v{{ dashboardStore.config.localVersion }}</span>
+        </div>
+        <div class="sidebar-status__deploy">
+          <button
+            type="button"
+            class="sidebar-status__branch"
+            :title="deployTitle"
+            :disabled="deploy.loading"
+            @click="checkDeploy"
+          >
+            <AppIcon name="git-branch" :size="11" />
+            <span class="mono">{{ deployBranchLabel }}</span>
+          </button>
+          <span
+            v-if="deployStatusText"
+            class="sidebar-status__deploy-state"
+            :class="`sidebar-status__deploy-state--${deployTone}`"
+          >{{ deployStatusText }}</span>
         </div>
       </div>
     </aside>
@@ -1357,6 +1419,68 @@ function formatTime(t) {
   font-size: 11px;
   color: var(--text-subtle);
   padding-left: 22px;
+}
+
+.sidebar-status__deploy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-left: 22px;
+  min-width: 0;
+}
+
+.sidebar-status__branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.sidebar-status__branch span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-status__branch:hover:not(:disabled) {
+  color: var(--text-strong);
+  border-color: var(--border);
+  background: var(--bg-elevated);
+}
+
+.sidebar-status__branch:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.sidebar-status__deploy-state {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-status__deploy-state--ok {
+  color: var(--success-strong);
+}
+
+.sidebar-status__deploy-state--warn {
+  color: var(--danger-strong);
+}
+
+.sidebar-status__deploy-state--muted {
+  color: var(--text-subtle);
 }
 
 /* ==================== Topbar & Main Canvas ==================== */

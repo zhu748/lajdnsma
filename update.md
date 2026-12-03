@@ -1,4 +1,12 @@
 # 更新日志
+* v1.0.20（面板改为展示部署分支与提交，可一键比对 GitHub 上游是否最新）
+   * **版本号显示下线**——侧栏的 `v1.0.19` 徽标与配置页「版本信息」卡片一并移除：语义版本对使用者没有信息量，无法回答「我现在跑的是哪个分支、是不是最新」；`/dashboard-data` 也不再下发 `local_version / remote_version / has_update`，面板侧的 `localVersion / remoteVersion / hasUpdate` 状态同步删除（`version.txt` 保留给镜像与发布流程，启动日志照旧打印）
+   * **新增 `app/utils/deploy_info.py`**——分支/提交按「构建期环境变量 → `.git` → 默认 `main`」取值（`DEPLOY_BRANCH / DEPLOY_COMMIT / DEPLOY_REPO`），`source` 字段标明来源（`build` / `git` / `default`），方便在容器里核对镜像是否真的带了构建参数；上游仓库默认从 `git remote get-url origin` 解析出 `owner/repo`
+   * **上游比对**——`/repos/{repo}/commits/{branch}` 取上游头提交，与本地提交不同时再查 `/compare/{local}...{branch}` 得到 `ahead_by / behind_by` 与 `identical / ahead / behind / diverged`；结果缓存 60 秒（显式检查受 10 秒最小间隔约束），网络不可达、404、代理配置异常一律降级为 `status: unknown` + `error` 文案，绝不 500；可选 `GITHUB_TOKEN` / `GITHUB_READ_TOKEN` 提高限流额度，日志只记分支与短提交，不打印 token
+   * **新增 `GET /api/deploy-info`**——返回 `{repo, branch, commit, commit_short, commit_time, source, upstream:{...}}`，鉴权与其它 GET 面板接口一致（Bearer / 会话 Cookie），`?check=1` 绕过 60 秒缓存强制比对
+   * **面板两处展示**——侧栏状态区新增分支徽标 `main · fc9d112`（点击即检查，悬停给出仓库、本地与上游提交、上游提交信息或错误原因）与状态文案「已是最新 / 落后 N 个提交 / 领先 N 个提交 / 与上游不一致 / 无法比对」；配置页「版本信息」卡片替换为「部署信息」卡片（分支、本地提交、上游最新提交、上游仓库 + 「检查更新」按钮）
+   * **镜像带上真实标识**——`Dockerfile` 新增 `ARG BUILD_BRANCH / BUILD_COMMIT / BUILD_REPO` 并转成 `ENV DEPLOY_*`（镜像内没有 `.git`）：构建时传 `--build-arg BUILD_COMMIT=$(git rev-parse HEAD)` 即可让容器内的面板显示真实提交，不传则回退 `main` / 未知，不影响启动
+   * 测试：后端新增 2 项（端点鉴权 401、构建期变量优先且 `source=build`、上游失败降级 unknown、一致时 identical；缓存 TTL 与强制检查最小间隔只打一次 GitHub），前端新增 1 项（侧栏分支徽标与「已是最新」、点击发出 `?check=1`、页面不再出现 `vX.Y.Z`），全套前端 74 项、后端 654 项通过
 * v1.0.19（401/403 自动禁用：上游拒绝即标注并摘出轮换，面板可一键启用）
    * **401/403 自动禁用并落盘**——上游返回 401/403 时，除原有的冷却表（`PERMANENT_BLOCK_TS`，仅内存、重启即失效）外，另在 `app/utils/api_key.py` 登记一条持久化禁用记录（`record_key_block` / `is_key_blocked` / `clear_key_block` / `clear_all_key_blocks`），写入 `settings.DISABLED_API_KEYS`（JSON：`{"<api_key>": {"status": 403, "at": ISO, "reason": 上游 message 摘要}}`，随 `save_settings()` 落盘），进程重启后依然生效；`is_key_cooled_down` 与 PVP 的 `is_pvp_key_dead` 都会先看这条登记，被禁用的 key 不再参与轮换
    * **禁用原因取自上游**——`schedule_key_cooldown` 对 401/403 用 `summarize_upstream_error()` 抽取并脱敏上游 message，作为 `reason` 一并登记，面板上能直接区分「密钥无效」与「权限/开通状态」问题；日志仍只记 `key#` 哈希 id，绝不记录明文

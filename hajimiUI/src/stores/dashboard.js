@@ -201,6 +201,20 @@ export const useDashboardStore = defineStore('dashboard', () => {
     tokens: [],
   })
 
+  // 部署信息：当前分支 / 提交，以及与 GitHub 上游的比对结果。
+  // 面板不再显示 version.txt 的语义版本号，改看"跑的是哪个分支、是不是最新"。
+  const deploy = ref({
+    repo: '',
+    branch: '',
+    commit: '',
+    commitShort: '',
+    commitTime: '',
+    source: '',
+    upstream: null,
+    loading: false,
+    error: '',
+  })
+
   const config = ref({
     maxRequestsPerMinute: 0,
     maxRequestsPerDayPerIp: 0,
@@ -214,9 +228,6 @@ export const useDashboardStore = defineStore('dashboard', () => {
     enableThinking: true,
     maxThinking: true,
     maxThinkingModelLevels: {},
-    localVersion: '',
-    remoteVersion: '',
-    hasUpdate: false,
     concurrentRequests: 0,
     increaseConcurrentOnFailure: 0,
     maxConcurrentRequests: 0,
@@ -479,9 +490,6 @@ export const useDashboardStore = defineStore('dashboard', () => {
       enableThinking: data.enable_thinking || false,
       maxThinking: data.max_thinking || false,
       maxThinkingModelLevels: data.max_thinking_model_levels || {},
-      localVersion: data.local_version || '',
-      remoteVersion: data.remote_version || '',
-      hasUpdate: data.has_update || false,
       concurrentRequests: data.concurrent_requests || 0,
       increaseConcurrentOnFailure: data.increase_concurrent_on_failure || 0,
       maxConcurrentRequests: data.max_concurrent_requests || 0,
@@ -544,6 +552,46 @@ export const useDashboardStore = defineStore('dashboard', () => {
 
   function setSelectedModel(model) {
     selectedModel.value = model
+  }
+
+  // ---------- Deploy info (branch / commit / upstream check) ----------
+  // force=true 走 ?check=1 绕过服务端 60 秒缓存；服务端另有 10 秒最小间隔，
+  // 连点也只会真正访问 GitHub 一次，不会撞未登录 60 次/小时的限流。
+  async function loadDeployInfo(force = false) {
+    if (!isUnlocked.value) return null
+    deploy.value = { ...deploy.value, loading: true, error: '' }
+    try {
+      const response = await fetch(`/api/deploy-info${force ? '?check=1' : ''}`, {
+        headers: authHeaders(),
+        credentials: 'same-origin',
+      })
+      if (response.status === 401) {
+        setSessionPassword('')
+        lastError.value = 'AUTH_FAILED'
+        return null
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const data = await response.json()
+      deploy.value = {
+        repo: data.repo || '',
+        branch: data.branch || '',
+        commit: data.commit || '',
+        commitShort: data.commit_short || '',
+        commitTime: data.commit_time || '',
+        source: data.source || '',
+        upstream: data.upstream || null,
+        loading: false,
+        error: '',
+      }
+      return deploy.value
+    } catch (error) {
+      deploy.value = {
+        ...deploy.value,
+        loading: false,
+        error: error.message || '获取部署信息失败',
+      }
+      return null
+    }
   }
 
   // 手动清空运行日志：后端清空缓冲并轮换 feed 实例 ID，随后拉一次
@@ -711,6 +759,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     status,
     monitor, liveError, logRetention, statsPeriodStartedAt, debugCapture, fetchLiveData, stopLiveData, invalidateDashboardFetch,
     config,
+    deploy,
     apiKeyStats,
     logs,
     timeSeriesData,
@@ -730,6 +779,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     login,
     logout,
     fetchDashboardData,
+    loadDeployInfo,
     setSelectedModel,
     toggleDarkMode,
     notify,

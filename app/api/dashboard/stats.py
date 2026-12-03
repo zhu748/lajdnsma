@@ -101,10 +101,8 @@ async def get_dashboard_data(summary: bool = Query(False), _: None = Depends(req
         # 配置信息
         "max_requests_per_minute": settings.MAX_REQUESTS_PER_MINUTE,
         "max_requests_per_day_per_ip": settings.MAX_REQUESTS_PER_DAY_PER_IP,
-        # 版本信息
-        "local_version": settings.version["local_version"],
-        "remote_version": settings.version["remote_version"],
-        "has_update": settings.version["has_update"],
+        # 版本号不再下发给面板：面板改为展示部署分支/提交并比对 GitHub 上游
+        # （见 app/api/dashboard/deploy.py），语义版本对使用者没有意义。
         # 流式响应配置
         "fake_streaming": settings.FAKE_STREAMING,
         "fake_streaming_interval": settings.FAKE_STREAMING_INTERVAL,

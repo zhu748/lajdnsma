@@ -158,6 +158,13 @@ defineProps({
       <circle cx="6" cy="6" r="3" />
       <path d="M6 21V9a9 9 0 0 0 9 9" />
     </template>
+    <template v-else-if="name === 'git-branch'">
+      <circle cx="6" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="18" cy="8" r="3" />
+      <path d="M6 9v6" />
+      <path d="M18 11a6 6 0 0 1-6 6H9" />
+    </template>
     <template v-else-if="name === 'info'">
       <circle cx="12" cy="12" r="9" />
       <line x1="12" y1="16" x2="12" y2="12" />
