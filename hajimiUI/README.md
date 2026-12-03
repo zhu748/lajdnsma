@@ -1,43 +1,45 @@
 # hajimiUI
 
-This template should help get you started developing with Vue 3 in Vite.
+Hajimi 网关的 Web 控制台前端，基于 **Vue 3 + Pinia + Vite 6 + ECharts (tree-shaken)** 构建。
 
-## Recommended IDE Setup
+## 目录结构
 
-[VSCode](https://code.visualstudio.com/) + [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
+```text
+src/
+├── assets/styles/       # 拆分式样式表（tokens / reset / primitives / surfaces / utilities）
+├── components/
+│   ├── layout/          # 壳层导航（BrandLockup / AppSidebar / AppTopbar / MobileTabbar）
+│   ├── ui/              # 通用无业务原语（AppDialog / AppDrawer / AppIcon / PaginationBar / SearchInput / ToggleRow / ModelChipList / ToastHost）
+│   └── dashboard/       # 业务面板（概览、请求追踪与抽屉、日志流、调试抓包、密钥池与配置子表单）
+├── composables/         # 复用组合函数（导航、轮询、剪贴板、二次确认、按需时钟、配置草稿校验与防并发守卫）
+├── services/            # HTTP 鉴权封装、下载导出、数字/时间格式化、生成参数摘要
+├── stores/              # Pinia 组合切片（dashboard 门面 + defaults / ui / deploy / telemetry / debugCapture）
+└── views/               # LoginView 与 DashboardView
+```
 
-## Customize configuration
-
-See [Vite Configuration Reference](https://vite.dev/config/).
-
-## Project Setup
+## 常用命令
 
 ```sh
+# 安装依赖
 npm install
-```
 
-### Compile and Hot-Reload for Development
-
-```sh
+# 本地开发服务器（热更新）
 npm run dev
-```
 
-### Build for Production (serves the backend)
+# 运行前端单测（Vitest + jsdom）
+npm test
 
-```sh
+# 构建生产包并同步至 ../app/templates/
 npm run build
 ```
 
-`build` runs `build.js`, which:
+## 生产构建说明
 
-1. runs `vite build` with `outDir` pointing at `../app/templates/assets`;
-2. deletes the stray `index.html` vite emits into the assets dir;
-3. renames every asset to a random 32-hex name (anti-fingerprint);
-4. writes a hand-rolled `../app/templates/index.html` referencing the new names.
+`npm run build` 会执行 `build.js`：
 
-**The served UI is the committed build output in `app/templates/`** — after
-changing anything in `src/`, you MUST run `npm run build` and commit the
-updated `app/templates/` files, otherwise the deployment keeps serving the
-old UI. (`npm run build:app` is an alias kept for backwards compatibility;
-never run bare `vite build` — it wipes the assets dir with fixed-name output
-and leaves `index.html` pointing at deleted hashed files.)
+1. 使用 `vite build` 以 `production` 模式输出到临时目录；
+2. 校验产物无开发警告且未破坏线上资源，再原子同步至 `../app/templates/assets/`；
+3. 自动清理过期旧哈希文件（除非显式传入 `--keep-old`）；
+4. 生成新的 `../app/templates/index.html` 引用最新构建资源。
+
+> **注意**：后端默认直接提供仓库内已提交的 `app/templates/` 静态构建产物。修改 `hajimiUI/src/` 后，请务必执行 `npm run build` 并提交更新后的 `app/templates/`；请勿直接运行裸 `vite build`。

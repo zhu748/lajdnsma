@@ -27,7 +27,7 @@ async def create_embeddings_with_key(request, key_manager, embedding_client_cls)
 
 
 async def handle_vector_query(request, key_manager, embedding_request_cls, embedding_client_cls, log):
-    log("INFO", f"收到向量查询请求")
+    log("INFO", "收到向量查询请求")
     body = await _vector_body(request)
     search_text = body.get("searchText")
     model = body.get("model")
@@ -57,7 +57,7 @@ async def handle_vector_query(request, key_manager, embedding_request_cls, embed
 
 
 async def handle_vector_insert(request, key_manager, embedding_request_cls, embedding_client_cls, log):
-    log("INFO", f"收到向量写入请求")
+    log("INFO", "收到向量写入请求")
     body = await _vector_body(request)
     items = body.get("items", [])
     model = body.get("model")

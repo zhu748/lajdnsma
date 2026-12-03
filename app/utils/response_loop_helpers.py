@@ -105,7 +105,7 @@ def log_all_keys_failed(*, request_type: str, model: str, key: str | None = None
     extra = {"request_type": request_type, "model": model, "terminal_failure": True}
     if key is not None:
         extra["key"] = key
-    log("error", f"密钥轮换失败：所有可用密钥均已尝试", extra=extra)
+    log("error", "密钥轮换失败：所有可用密钥均已尝试", extra=extra)
 
 
 def build_all_keys_failed_response(*, is_gemini: bool, model: str, stream: bool):

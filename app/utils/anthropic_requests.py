@@ -140,14 +140,14 @@ def claude_request_to_chat_request(payload: Dict[str, Any]) -> ChatCompletionReq
         content_parts = []
         tool_calls = []
 
-        def append_content_message():
+        def append_content_message(message_role=role):
             nonlocal content_parts
             if not content_parts:
                 return
             if len(content_parts) == 1 and content_parts[0].get("type") == "text":
-                messages.append({"role": role, "content": content_parts[0]["text"]})
+                messages.append({"role": message_role, "content": content_parts[0]["text"]})
             else:
-                messages.append({"role": role, "content": content_parts})
+                messages.append({"role": message_role, "content": content_parts})
             content_parts = []
 
         def build_tool_result_message(item):

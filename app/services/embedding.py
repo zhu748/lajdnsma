@@ -41,7 +41,7 @@ class EmbeddingClient:
             "key": format_key_id(self.api_key),
             "model": model_name,
         }
-        log("INFO", f"向量生成请求开始", extra=extra_log)
+        log("INFO", "向量生成请求开始", extra=extra_log)
 
         from app.utils.debug_capture import (
             record_http_response_error,

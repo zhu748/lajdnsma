@@ -121,6 +121,34 @@ describe('per-key detail dialog', () => {
     expect(wrapper.text()).toContain('未找到该密钥')
     expect(wrapper.text()).toContain('••••')
   })
+
+  it('clears the revealed plaintext key when the detail dialog is closed and reopened', async () => {
+    const store = useDashboardStore()
+    seedKey(store)
+    fetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'success', key_id: 'key#123456', key: 'AIzaSySecretOnceOnly' }),
+    })
+
+    wrapper = mount(ApiKeyStats)
+    await wrapper.get('.key-name__view').trigger('click')
+    await nextTick()
+
+    await wrapper.get('#key-detail-password').setValue('admin-pw')
+    await wrapper.findAll('button').find((b) => b.text() === '显示').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('AIzaSySecretOnceOnly')
+
+    await wrapper.get('[aria-label="关闭密钥详情窗口"]').trigger('click')
+    await nextTick()
+
+    await wrapper.get('.key-name__view').trigger('click')
+    await nextTick()
+    expect(wrapper.text()).not.toContain('AIzaSySecretOnceOnly')
+    expect(wrapper.text()).toContain('••••')
+    expect(wrapper.get('#key-detail-password').element.value).toBe('')
+  })
 })
 
 function seedDisabledKey(store) {

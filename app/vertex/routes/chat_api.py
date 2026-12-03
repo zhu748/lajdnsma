@@ -100,7 +100,10 @@ def _resolve_express_client(request_model: str, base_model_name: str):
     client_to_use = None
     for original_idx, key_val in indexed_keys:
         try:
-            client_to_use = client_pool.get_client(("express", key_val), lambda: genai.Client(vertexai=True, api_key=key_val))
+            client_to_use = client_pool.get_client(
+                ("express", key_val),
+                lambda k=key_val: genai.Client(vertexai=True, api_key=k),
+            )
             vertex_log(
                 "info",
                 f"模型 {request_model} 使用 Vertex Express 模式，基础模型={base_model_name}，密钥序号={original_idx}",
@@ -237,7 +240,7 @@ async def _handle_auto_model(
                 vertex_log('info', f'重试退避 {delay:.3f} 秒', extra={'event': 'retry_wait', 'retry_delay': delay})
                 await asyncio.sleep(delay)
 
-    vertex_log("info", f"自动路由的所有尝试均失败")
+    vertex_log("info", "自动路由的所有尝试均失败")
     # Hardening: previously returned `str(last_err)` directly to
     # the client.  Upstream error messages often contain
     # "Gemini API", "Vertex", "generativelanguage.googleapis.com",

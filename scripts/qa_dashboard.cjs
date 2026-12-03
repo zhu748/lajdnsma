@@ -13,7 +13,7 @@ const fixture = {
   max_requests_per_minute: 60, concurrent_requests: 3, max_concurrent_requests: 8,
   max_retry_num: 3, max_empty_responses: 3, max_requests_per_day_per_ip: 1000,
   enable_thinking: true, max_thinking: true, fake_streaming: false,
-  local_version: '2026.10', remote_version: '2026.10', current_time: '2026-10-26 12:30',
+  current_time: '2026-10-26 12:30',
   available_models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-search'],
   api_key_stats: Array.from({length: 3}, (_, i) => ({ api_key: `key#demo-${i+1}`, calls_24h: 1400-i*210, total_tokens: 240000-i*20000, usage_percent: 28-i*7, limit: 5000,
     model_stats: { 'gemini-2.5-flash': { calls: 1400-i*210, tokens: 240000 } } })),
@@ -98,6 +98,8 @@ fixture.monitor.requests.push({
         const pathname = new URL(route.request().url()).pathname;
         if (pathname === '/api/runtime-data') return route.fulfill({json:data.monitor});
         if (pathname === '/api/logs') return route.fulfill({json:{instance_id:'qa-logs',cursor:2,capacity:1000,logs:data.logs.map((l,i)=>({...l,log_id:`qa-log-${i}`}))}});
+        if (pathname === '/api/deploy-info') return route.fulfill({json:{repo:'zhu748/lajdnsma',branch:'main',commit:'abcdef1234567890',commit_short:'abcdef1',source:'git',upstream:{status:'identical',commit_short:'abcdef1',message:'qa preview'}}});
+        if (pathname === '/api/debug/records') return route.fulfill({json:{enabled:false,count:0,total_bytes:0,max_records:100,max_total_mb:200,records:[]}});
         return route.fulfill({ json: data });
       });
       if (process.env.QA_FONT_DIR) {

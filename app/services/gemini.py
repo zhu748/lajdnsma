@@ -13,15 +13,15 @@ import app.config.settings as settings
 from app.models.schemas import ChatCompletionRequest
 from app.observability.redaction import format_key_id
 from app.services.gemini_messages import (
-    _generate_thought_signature,
+    _generate_thought_signature as _generate_thought_signature,
     apply_prefill_fix,
     convert_openai_messages,
-    generate_secure_random_string,
+    generate_secure_random_string as generate_secure_random_string,
 )
 from app.services.gemini_payload import (
-    GEMINI_MAX_THINKING_BUDGET,
+    GEMINI_MAX_THINKING_BUDGET as GEMINI_MAX_THINKING_BUDGET,
     _clamp_thinking_budget,
-    _guess_mime_type_from_url,
+    _guess_mime_type_from_url as _guess_mime_type_from_url,
     sanitize_gemini_payload,
     sanitize_gemini_schema,
 )

@@ -46,11 +46,11 @@ def get_credential_manager(fastapi_request) -> "CredentialManager":
     """
     try:
         credential_manager_instance = fastapi_request.app.state.credential_manager
-        vertex_log("info", f"使用应用状态中的凭证管理器")
+        vertex_log("info", "使用应用状态中的凭证管理器")
     except AttributeError:
         vertex_log(
             "warning",
-            f"应用状态中没有凭证管理器，正在新建",
+            "应用状态中没有凭证管理器，正在新建",
         )
         credential_manager_instance = CredentialManager()
     return credential_manager_instance

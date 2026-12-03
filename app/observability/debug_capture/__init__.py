@@ -9,16 +9,16 @@ from app.observability.debug_capture.collector import (
     set_store_provider,
 )
 from app.observability.debug_capture.serializer import (
-    _PayloadAssembler,
-    _assemble_payload,
-    _assemble_sse_text,
+    _PayloadAssembler as _PayloadAssembler,
+    _assemble_payload as _assemble_payload,
+    _assemble_sse_text as _assemble_sse_text,
     is_valid_request_id,
     sanitize_filename_segment,
     to_jsonable,
 )
 from app.observability.debug_capture.store import (
     DebugCaptureStore,
-    _META_KEYS,
+    _META_KEYS as _META_KEYS,
     debug_capture_store,
     get_capture_dir,
     is_debug_mode_enabled,

@@ -49,10 +49,10 @@ async def init_vertex_ai(credential_manager=None) -> bool:  # Made async
     """
     # 如果未传入credential_manager，则创建一个新的实例
     if credential_manager is None:
-        vertex_log("info", f"正在创建凭证管理器")
+        vertex_log("info", "正在创建凭证管理器")
         credential_manager = CredentialManager()
     else:
-        vertex_log("info", f"使用传入的凭证管理器")
+        vertex_log("info", "使用传入的凭证管理器")
 
     try:
         credentials_json_str = app_config.GOOGLE_CREDENTIALS_JSON
@@ -65,15 +65,15 @@ async def init_vertex_ai(credential_manager=None) -> bool:  # Made async
 
         # Attempt to pre-warm the model configuration cache
         vertex_log(
-            "info", f"启动时预热模型配置缓存"
+            "info", "启动时预热模型配置缓存"
         )
         models_loaded_successfully = await refresh_models_config_cache()
         if models_loaded_successfully:
-            vertex_log("info", f"模型配置缓存预热成功")
+            vertex_log("info", "模型配置缓存预热成功")
         else:
             vertex_log(
                 "warning",
-                f"启动预热模型配置失败，将在首次请求时延迟加载",
+                "启动预热模型配置失败，将在首次请求时延迟加载",
             )
             # We don't necessarily fail the entire init_vertex_ai if model list fetching fails,
             # as credential validation might still be important, and model list can be fetched later.
@@ -92,7 +92,7 @@ async def init_vertex_ai(credential_manager=None) -> bool:  # Made async
             # This adds a check that at least one credential is functional.
             vertex_log(
                 "info",
-                f"正在通过临时客户端验证一个凭证",
+                "正在通过临时客户端验证一个凭证",
             )
             temp_creds_val, temp_project_id_val = (
                 credential_manager.get_random_credentials()
@@ -136,13 +136,13 @@ async def init_vertex_ai(credential_manager=None) -> bool:  # Made async
             else:  # No creds from get_random_credentials and total_creds is 0
                 vertex_log(
                     "error",
-                    f"已尝试全部凭证来源，仍无可用凭证",
+                    "已尝试全部凭证来源，仍无可用凭证",
                 )
                 return False  # No credentials reported by manager and get_random_credentials gave none.
         else:
             vertex_log(
                 "error",
-                f"处理完全部来源后仍无可用凭证",
+                "处理完全部来源后仍无可用凭证",
             )
             return False
 

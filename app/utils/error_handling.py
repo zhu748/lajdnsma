@@ -1,10 +1,8 @@
 """上游错误处理：失败分类（quota/dead/transient）、冷却调度、
 错误脱敏与客户端消息翻译。"""
-import json
 import httpx
 import logging
 import asyncio
-import re
 from app.observability.redaction import format_key_id, sanitize_key_string
 from app.utils.logging import log
 
