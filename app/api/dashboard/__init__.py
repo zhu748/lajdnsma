@@ -16,7 +16,9 @@ from app.api.dashboard.runtime import dashboard_router, init_dashboard_router
 from app.api.dashboard import (  # noqa: F401  (side-effect: route registration)
     api_keys,
     config_updates,
+    debug,
     model_mapping,
+    session,
     stats,
 )
 

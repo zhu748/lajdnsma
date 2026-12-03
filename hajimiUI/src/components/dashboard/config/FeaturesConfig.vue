@@ -160,7 +160,7 @@ function validateDraft(draft = localConfig) {
 }
 
 async function saveComponentConfigs(passwordFromParent) {
-  if (!passwordFromParent) {
+  if (!passwordFromParent && !dashboardStore.isUnlocked) {
     return { success: false, message: '功能配置：缺少密码' }
   }
   const submitted = JSON.parse(JSON.stringify(localConfig))

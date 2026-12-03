@@ -93,6 +93,34 @@ PRECISE_CACHE = os.environ.get("PRECISE_CACHE", "false").lower() in [
 # 与每日 15:00 的整体清空，不按时间清理。
 LOG_RETENTION_HOURS = float(os.environ.get("LOG_RETENTION_HOURS", "24"))
 
+# ---------- 面板持久登录会话 ----------
+# 勾选「在此浏览器保持登录」后，服务端签发 HttpOnly 签名会话 Cookie 的
+# 有效天数（默认 30 天）；修改 WEB_PASSWORD 会自动令既有会话失效。
+try:
+    DASHBOARD_SESSION_TTL_DAYS = max(
+        1, int(os.environ.get("DASHBOARD_SESSION_TTL_DAYS", "30"))
+    )
+except ValueError:
+    DASHBOARD_SESSION_TTL_DAYS = 30
+
+# ---------- 调试模式（完整无截断抓包，仅支持下载导出与清理） ----------
+# 开启后在本地临时/存储目录记录每次推理请求的完整上游请求与模型回复
+# （不截断），网页端仅展示记录元数据与下载/清理按钮，不可直接在网页预览。
+DEBUG_MODE = os.environ.get("DEBUG_MODE", "false").lower() in [
+    "true",
+    "1",
+    "yes",
+]
+try:
+    DEBUG_MAX_RECORDS = max(1, int(os.environ.get("DEBUG_MAX_RECORDS", "100")))
+except ValueError:
+    DEBUG_MAX_RECORDS = 100
+try:
+    DEBUG_MAX_TOTAL_MB = max(10, int(os.environ.get("DEBUG_MAX_TOTAL_MB", "200")))
+except ValueError:
+    DEBUG_MAX_TOTAL_MB = 200
+DEBUG_CAPTURE_DIR = os.environ.get("DEBUG_CAPTURE_DIR", "").strip()
+
 # 是否启用 Vertex AI
 ENABLE_VERTEX = os.environ.get("ENABLE_VERTEX", "false").lower() in ["true", "1", "yes"]
 GOOGLE_CREDENTIALS_JSON = os.environ.get("GOOGLE_CREDENTIALS_JSON", "")

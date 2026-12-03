@@ -92,7 +92,7 @@ onUnmounted(() => { disposed = true; stopPolling() })
 
 async function startTest() {
   testError.value = ''
-  if (!testPassword.value) {
+  if (!testPassword.value && !dashboardStore.isUnlocked) {
     testError.value = '请输入密码'
     return
   }
@@ -103,7 +103,11 @@ async function startTest() {
   isTesting.value = true
   testProgress.value = { completed: 0, total: 0, valid: 0, invalid: 0, is_completed: false }
   try {
-    await managementRequest('/api/test-api-keys', { password: testPassword.value }, { signal: actionController.signal })
+    const payload = testPassword.value ? { password: testPassword.value } : {}
+    await managementRequest('/api/test-api-keys', payload, {
+      signal: actionController.signal,
+      headers: dashboardStore.authHeaders(),
+    })
     if (disposed || version !== pollVersion) return
     testPollTimer = setTimeout(pollTestProgress, 1500)
   } catch (e) {
@@ -120,6 +124,7 @@ async function pollTestProgress() {
   try {
     const r = await fetch('/api/test-api-keys/progress', {
       headers: dashboardStore.authHeaders(),
+      credentials: 'same-origin',
       signal: controller.signal,
     })
     if (disposed || version !== pollVersion) return
@@ -165,14 +170,18 @@ async function submitClear() {
   if (isClearing.value) return
   clearError.value = ''
   clearSuccess.value = ''
-  if (!clearPassword.value) {
+  if (!clearPassword.value && !dashboardStore.isUnlocked) {
     clearError.value = '请输入密码'
     return
   }
   const assertCurrent = dashboardStore.captureSession()
   isClearing.value = true
   try {
-    const data = await managementRequest('/api/clear-invalid-api-keys', { password: clearPassword.value }, { signal: actionController.signal })
+    const payload = clearPassword.value ? { password: clearPassword.value } : {}
+    const data = await managementRequest('/api/clear-invalid-api-keys', payload, {
+      signal: actionController.signal,
+      headers: dashboardStore.authHeaders(),
+    })
     if (disposed) return
     assertCurrent()
     clearSuccess.value = data.message || '已清除'
@@ -195,14 +204,18 @@ async function submitExport() {
   if (isExporting.value) return
   exportError.value = ''
   exportedKeys.value = []
-  if (!exportPassword.value) {
+  if (!exportPassword.value && !dashboardStore.isUnlocked) {
     exportError.value = '请输入密码'
     return
   }
   const assertCurrent = dashboardStore.captureSession()
   isExporting.value = true
   try {
-    const data = await managementRequest('/api/export-valid-api-keys', { password: exportPassword.value }, { signal: actionController.signal })
+    const payload = exportPassword.value ? { password: exportPassword.value } : {}
+    const data = await managementRequest('/api/export-valid-api-keys', payload, {
+      signal: actionController.signal,
+      headers: dashboardStore.authHeaders(),
+    })
     if (disposed) return
     assertCurrent()
     exportedKeys.value = data.keys || []
@@ -436,7 +449,7 @@ function toggleModels(keyId) {
         </p>
         <div class="field mb-4">
           <label class="field__label">管理密码</label>
-          <input v-model="testPassword" type="password" class="input" autocomplete="current-password">
+          <input v-model="testPassword" type="password" class="input" autocomplete="current-password" :placeholder="dashboardStore.isUnlocked ? '已登录当前会话，可留空直接操作' : '请输入密码'">
         </div>
         <div v-if="testError" class="banner banner--danger">{{ testError }}</div>
         <div v-if="testProgress.total > 0" class="mt-4">
@@ -476,7 +489,7 @@ function toggleModels(keyId) {
         </p>
         <div class="field">
           <label class="field__label">管理密码</label>
-          <input v-model="clearPassword" type="password" class="input" autocomplete="current-password">
+          <input v-model="clearPassword" type="password" class="input" autocomplete="current-password" :placeholder="dashboardStore.isUnlocked ? '已登录当前会话，可留空直接操作' : '请输入密码'">
         </div>
         <div v-if="clearError" class="banner banner--danger mt-4">{{ clearError }}</div>
         <div v-if="clearSuccess" class="banner banner--success mt-4">{{ clearSuccess }}</div>
@@ -498,7 +511,7 @@ function toggleModels(keyId) {
       <div class="modal__body">
         <div class="field mb-4">
           <label class="field__label">管理密码</label>
-          <input v-model="exportPassword" type="password" class="input" autocomplete="current-password">
+          <input v-model="exportPassword" type="password" class="input" autocomplete="current-password" :placeholder="dashboardStore.isUnlocked ? '已登录当前会话，可留空直接操作' : '请输入密码'">
         </div>
         <div v-if="exportError" class="banner banner--danger">{{ exportError }}</div>
         <div v-if="exportedKeys.length">

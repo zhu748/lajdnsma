@@ -9,6 +9,7 @@ from app.api.dashboard import runtime
 from app.api.dashboard.auth import require_body_password, require_dashboard_token
 from app.services import GeminiClient
 from app.utils import log_manager
+from app.utils.debug_capture import debug_capture_store
 from app.utils.logging import vertex_log_manager
 from app.utils.pvp import sanitize_pvp_selector
 from app.utils.stats import api_stats_manager
@@ -129,11 +130,19 @@ async def get_dashboard_data(summary: bool = Query(False), _: None = Depends(req
         # 不经由本接口泄露（与 GEMINI_API_KEYS 不回传同一安全决策）。
         "pvp_key": sanitize_pvp_selector(getattr(settings, "PVP_KEY", "")),
         "pvp_max_retries": getattr(settings, "PVP_MAX_RETRIES", 50),
+        # 调试模式（完整无截断抓包；此处仅回传开关状态与计数元数据）
+        "debug_mode": bool(getattr(settings, "DEBUG_MODE", False)),
+        "debug_max_records": int(getattr(settings, "DEBUG_MAX_RECORDS", 100)),
+        "debug_max_total_mb": int(getattr(settings, "DEBUG_MAX_TOTAL_MB", 200)),
+        "debug_capture_count": debug_capture_store.count(),
+        "debug_capture_bytes": debug_capture_store.total_bytes(),
     }
     if summary:
         fields = {'key_count', 'model_count', 'available_models', 'credentials_count',
                   'last_24h_calls', 'hourly_calls', 'minute_calls', 'last_24h_tokens', 'hourly_tokens', 'minute_tokens',
-                  'calls_time_series', 'tokens_time_series', 'api_key_stats', 'enable_vertex', 'cache_entries', 'stats_period_started_at'}
+                  'calls_time_series', 'tokens_time_series', 'api_key_stats', 'enable_vertex', 'cache_entries',
+                  'stats_period_started_at', 'debug_mode', 'debug_max_records', 'debug_max_total_mb',
+                  'debug_capture_count', 'debug_capture_bytes'}
         return {key: value for key, value in data.items() if key in fields}
     return data
 

@@ -28,7 +28,7 @@ function closeResetDialog() {
 
 async function resetStats() {
   if (isResetting.value) return
-  if (!resetPassword.value) {
+  if (!resetPassword.value && !dashboardStore.isUnlocked) {
     resetError.value = '请输入密码'
     return
   }
@@ -39,7 +39,11 @@ async function resetStats() {
   resetController = new AbortController()
   resetError.value = ''
   try {
-    await managementRequest('/api/reset-stats', { password: resetPassword.value }, { signal: resetController.signal })
+    const payload = resetPassword.value ? { password: resetPassword.value } : {}
+    await managementRequest('/api/reset-stats', payload, {
+      signal: resetController.signal,
+      headers: dashboardStore.authHeaders(),
+    })
     assertCurrent()
     dashboardStore.invalidateDashboardFetch()
     dashboardStore.stopLiveData()
@@ -92,7 +96,7 @@ async function resetStats() {
               v-model="resetPassword"
               type="password"
               class="input"
-              placeholder="输入密码确认"
+              :placeholder="dashboardStore.isUnlocked ? '已登录当前会话，可留空直接确认' : '输入密码确认'"
               autocomplete="current-password"
               @keyup.enter="resetStats"
             >

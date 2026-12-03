@@ -32,7 +32,7 @@ function toggleExpand() {
 
 async function handleSaveAll(group = 'all') {
   if (isOverallSaving.value) return
-  if (!sharedPassword.value) {
+  if (!sharedPassword.value && !dashboardStore.isUnlocked) {
     overallError.value = '请输入管理密码'
     overallSuccess.value = ''
     return
@@ -133,7 +133,7 @@ async function handleSaveAll(group = 'all') {
                 type="password"
                 class="input"
                 autocomplete="current-password"
-                placeholder="保存时必填"
+                :placeholder="dashboardStore.isUnlocked ? '已登录当前会话，可留空直接保存' : '保存时必填'"
               >
             </div>
             <div class="row save-row__btns">

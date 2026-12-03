@@ -9,6 +9,11 @@ import uuid
 import math
 from app.utils.request_registry import request_registry, utc_now
 
+from app.utils.debug_capture import (
+    RequestDebugCapture,
+    debug_capture_store,
+    is_debug_mode_enabled,
+)
 from app.utils.logging import _current_request_report, log, redact_log_text
 
 
@@ -82,6 +87,11 @@ class RequestReport:
         self.buffer = ""
         self.capture_truncated = False
         self.decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8-sig")("replace"), True)
+        self.debug_capture = (
+            RequestDebugCapture(self.request_id, scope)
+            if is_debug_mode_enabled() and scope.get("type") == "http"
+            else None
+        )
 
     def elapsed(self):
         return round((time.perf_counter() - self.started) * 1000, 2)
@@ -131,6 +141,7 @@ class RequestReport:
             "finish_reason": self.finished_reason,
             "response_preview": redact_log_text(self.text_preview), "reasoning_preview": redact_log_text(self.thinking_preview),
             "response_chars": self.text_chars, "reasoning_chars": self.thinking_chars,
+            "has_debug_capture": bool(self.debug_capture is not None and debug_capture_store.has_record(self.request_id)),
         }
 
     def begin_attempt(self, backend, model, key, streaming):
@@ -148,6 +159,8 @@ class RequestReport:
                   "usage": dict.fromkeys(self.tokens), "content_seen": False,
                   "response_seen": False, "finish_seen": False}
         self.attempts.append(record)
+        if self.debug_capture is not None:
+            self.debug_capture.ensure_attempt(record)
         # Keep live attempts and a bounded completed history.
         if len(self.attempts) > 100:
             old = next((a for a in self.attempts if a['ended_ms'] is not None), None)
@@ -224,6 +237,8 @@ class RequestReport:
         self.upstream_active = max(0, self.upstream_active - 1)
         if not self.upstream_active:
             request_registry.upstream_reports.pop(self.request_id, None)
+        if self.debug_capture is not None:
+            self.debug_capture.finish_attempt(record, error)
         self.event("上游调用结束", attempt_id=record['attempt_id'], outcome=record['outcome'],
                    reason=record['reason'], status_code=record['status_code'], key=record['key'])
         if record['outcome'] != '完成' and not self.upstream_active and self.first_output_ms is None:
@@ -441,6 +456,12 @@ class RequestReport:
             f"工具调用 {len(self.tool_ids)} 次｜结束原因 {reason}"
         )
         level = "error" if outcome == "失败" else "warning" if outcome != "成功" else "info"
+        if self.debug_capture is not None:
+            try:
+                if self.debug_capture.finalize_and_save(record):
+                    record["has_debug_capture"] = True
+            except Exception:
+                pass
         request_registry.finish(self, record)
         log(level, message, extra={
             "event": "request_completed", "request_id": self.request_id, "path": self.path,
@@ -472,8 +493,11 @@ class RequestReportingMiddleware:
             if message['type'] == 'http.disconnect':
                 report.disconnected = True
             elif message['type'] == 'http.request':
+                body_chunk = message.get('body', b'')
+                if report.debug_capture is not None and body_chunk:
+                    report.debug_capture.append_client_request_bytes(body_chunk)
                 if len(inbound) < 262144:
-                    inbound.extend(message.get('body', b'')[:262144 - len(inbound)])
+                    inbound.extend(body_chunk[:262144 - len(inbound)])
                 if not message.get('more_body'):
                     try:
                         body = json.loads(inbound)
@@ -493,9 +517,16 @@ class RequestReportingMiddleware:
                 message['headers'] = [(k, v) for k, v in message.get('headers', []) if k.lower() != b'x-request-id'] + [(b'x-request-id', report.request_id.encode())]
                 headers = dict(message.get("headers") or [])
                 report.media_type = headers.get(b"content-type", b"").decode("latin-1").split(";", 1)[0]
+                if report.debug_capture is not None:
+                    report.debug_capture.set_client_response_start(
+                        report.status, message.get("headers") or [], report.media_type
+                    )
             elif message["type"] == "http.response.body":
+                chunk_bytes = message.get("body", b"")
+                if report.debug_capture is not None and chunk_bytes:
+                    report.debug_capture.append_client_response_bytes(chunk_bytes)
                 try:
-                    report.capture(message.get("body", b""), not message.get("more_body", False))
+                    report.capture(chunk_bytes, not message.get("more_body", False))
                 except Exception:
                     report.capture_truncated = True
             if report.tool_ids and report.first_output_ms is None:

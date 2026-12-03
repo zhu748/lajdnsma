@@ -543,14 +543,25 @@ class GeminiClient:
         headers = build_gemini_headers(self.api_key, streaming=True)
         headers["x-goog-api-key"] = self.api_key
 
+        from app.utils.debug_capture import (
+            record_http_response_error,
+            record_http_response_meta,
+            record_upstream_request,
+            record_upstream_response_body,
+        )
+
+        record_upstream_request(method="POST", url=url, headers=headers, body=data)
+
         client = await get_async_client()
         async with client.stream(
             "POST", url, headers=headers, json=data, timeout=UPSTREAM_TIMEOUT
         ) as response:
             try:
+                record_http_response_meta(response)
                 # 检查响应状态码，如果不是成功，则先消费响应体再抛出异常
                 if response.status_code != 200:
                     await response.aread()
+                    record_http_response_error(response)
                     # 非 200 时记录脱敏上游错误摘要（冷却时长已按 429
                     # retryDelay 调整，见 error_handling.schedule_key_cooldown）。
                     _log_upstream_error_summary(
@@ -559,6 +570,8 @@ class GeminiClient:
                     response.raise_for_status()
 
                 async for data in iter_sse_json(response):
+                    # 在回显过滤器原地改写前记录上游原始分片（关闭调试模式时为空操作）
+                    record_upstream_response_body(data, is_stream=True)
                     # 原地改写本 chunk 的普通文本 part（thought/工具/媒体
                     # 不动）；遇真实 finishReason 帧时在同一 chunk 内释放
                     # 未决暂存，不产生额外帧。
@@ -592,22 +605,33 @@ class GeminiClient:
         headers = build_gemini_headers(self.api_key, streaming=False)
         headers["x-goog-api-key"] = self.api_key
 
+        from app.utils.debug_capture import (
+            record_http_response_error,
+            record_http_response_meta,
+            record_upstream_request,
+            record_upstream_response_body,
+        )
+
+        record_upstream_request(method="POST", url=url, headers=headers, body=data)
+
         client = await get_async_client()
         response = await client.post(url, headers=headers, json=data, timeout=UPSTREAM_TIMEOUT)
+        record_http_response_meta(response)
         if response.status_code != 200:
+            record_http_response_error(response)
             # 非 200 时记录脱敏上游错误摘要（与 stream 路径对齐）
             _log_upstream_error_summary(
                 response, _key_log_id(self.api_key), "non-stream", request.model
             )
         response.raise_for_status()  # 检查 HTTP 错误状态
 
+        _data = response.json()
+        record_upstream_response_body(_data, is_stream=False)
         # Prefill 回显剥离（非流式）：一次性过滤完整响应（含最终释放），
         # 语义与流式路径完全一致；未命中补丁时为 no-op。
         if getattr(settings, "PREFILL_FIX_STRIP_ECHO", True):
-            _data = response.json()
             PrefillEchoStreamFilter(get_current_prefill_echo()).filter_complete_response(_data)
-            return GeminiResponseWrapper(_data)
-        return GeminiResponseWrapper(response.json())
+        return GeminiResponseWrapper(_data)
 
     # OpenAI 格式请求转换为 gemini 格式请求
     def convert_messages(

@@ -88,16 +88,35 @@ def observe_upstream(backend, *, streaming=False):
 
 
 async def tracked_sdk_call(method, *, backend='Vertex AI', **kwargs):
+    from app.utils.debug_capture import (
+        record_upstream_error,
+        record_upstream_request,
+        record_upstream_response_body,
+    )
+
     streaming = bool(kwargs.get('stream')) or getattr(method, '__name__', '') == 'generate_content_stream'
     attempt = Attempt(backend, kwargs.get('model', ''), streaming=streaming)
     token = _current_attempt.set(attempt.record)
+    method_label = getattr(method, '__qualname__', None) or getattr(method, '__name__', 'sdk_call')
+    record_upstream_request(method='SDK', url=f'{backend}:{method_label}', body=kwargs)
     try:
         result = await method(**kwargs)
         if not streaming:
+            record_upstream_response_body(result, is_stream=False)
             attempt.observe(result)
             attempt.finish()
             return result
     except BaseException as exc:
+        resp = getattr(exc, 'response', None)
+        status = getattr(resp, 'status_code', None) or getattr(exc, 'status_code', None) or getattr(exc, 'code', None)
+        raw_err = getattr(resp, 'text', None) if resp is not None else None
+        record_upstream_error(
+            status_code=status if isinstance(status, int) else None,
+            headers=dict(resp.headers) if resp is not None and getattr(resp, 'headers', None) else None,
+            error_type=type(exc).__name__,
+            error_message=str(exc),
+            raw_body=raw_err if raw_err is not None else str(exc),
+        )
         attempt.finish(exc)
         raise
     finally:
@@ -108,10 +127,21 @@ async def tracked_sdk_call(method, *, backend='Vertex AI', **kwargs):
         error = None
         try:
             async for chunk in result:
+                record_upstream_response_body(chunk, is_stream=True)
                 attempt.observe(chunk)
                 yield chunk
         except BaseException as exc:
             error = exc
+            resp = getattr(exc, 'response', None)
+            status = getattr(resp, 'status_code', None) or getattr(exc, 'status_code', None) or getattr(exc, 'code', None)
+            raw_err = getattr(resp, 'text', None) if resp is not None else None
+            record_upstream_error(
+                status_code=status if isinstance(status, int) else None,
+                headers=dict(resp.headers) if resp is not None and getattr(resp, 'headers', None) else None,
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+                raw_body=raw_err if raw_err is not None else str(exc),
+            )
             raise
         finally:
             try:

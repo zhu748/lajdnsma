@@ -41,7 +41,7 @@ function validateDraft(draft = localConfig) {
 }
 
 async function saveComponentConfigs(passwordFromParent) {
-  if (!passwordFromParent) return { success: false, message: '基础配置：缺少密码' }
+  if (!passwordFromParent && !dashboardStore.isUnlocked) return { success: false, message: '基础配置：缺少密码' }
   const submitted = JSON.parse(JSON.stringify(localConfig))
   try { validateDraft(submitted) } catch (e) {
     return { success: false, message: `基础配置：${e.message}` }

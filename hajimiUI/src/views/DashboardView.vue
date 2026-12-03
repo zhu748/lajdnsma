@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import TrafficTrends from '../components/dashboard/TrafficTrends.vue'
 import RuntimeOverview from '../components/dashboard/RuntimeOverview.vue'
 import RequestActivity from '../components/dashboard/RequestActivity.vue'
+import DebugCaptureSection from '../components/dashboard/DebugCaptureSection.vue'
 import StatusSection from '../components/dashboard/StatusSection.vue'
 import ConfigSection from '../components/dashboard/ConfigSection.vue'
 import ProtocolEndpoints from '../components/dashboard/ProtocolEndpoints.vue'
@@ -16,10 +17,13 @@ let summaryTicks = 0
 const activeSection = ref('overview')
 let sectionObserver = null
 const pw = ref('')
+const rememberBrowser = ref(true)
+const restoringSession = ref(false)
 const pwError = ref('')
 const pwLoading = ref(false)
 const modeError = ref('')
 const modeSaving = ref(false)
+const debugSaving = ref(false)
 const navigation = [
   { id: 'overview', number: '01', label: '运行概览' },
   { id: 'activity', number: '02', label: '请求与日志' },
@@ -30,11 +34,19 @@ const navigation = [
 const isUnlocked = computed(() => dashboardStore.isUnlocked)
 const isDarkMode = computed(() => dashboardStore.isDarkMode)
 const enableVertex = computed(() => dashboardStore.config.enableVertex)
+const debugMode = computed(() => Boolean(dashboardStore.config.debugMode || dashboardStore.debugCapture.enabled))
 const lastError = computed(() => dashboardStore.lastError)
 const isRefreshing = computed(() => dashboardStore.isRefreshing)
 
-onMounted(() => {
-  if (dashboardStore.sessionPassword) dashboardStore.fetchDashboardData()
+onMounted(async () => {
+  if (dashboardStore.hasSavedSession) {
+    restoringSession.value = true
+    try {
+      await dashboardStore.fetchDashboardData()
+    } finally {
+      restoringSession.value = false
+    }
+  }
   // Perf(round4): 标签页隐藏时暂停 5s 轮询（后台标签里的仪表盘刷新
   // 没有意义，只会持续消耗服务端 /api/dashboard-data 与日志聚合开销；
   // 回到前台时立即拉一次最新数据再恢复轮询。
@@ -55,7 +67,7 @@ function handleVisibilityChange() {
   }
 }
 
-// 会话失效（401 时 store 清空密码回到锁屏）也要停掉轮询——
+// 会话失效（401 时 store 清空凭证回到锁屏）也要停掉轮询——
 // 此前只有手动 Lock / 卸载会停，401 后定时器继续空转打 401。
 watch(isUnlocked, (unlocked) => {
   if (!unlocked) stopPolling()
@@ -97,18 +109,12 @@ async function unlock() {
   }
   pwLoading.value = true
   pwError.value = ''
-  dashboardStore.setSessionPassword(pw.value)
   try {
-    await dashboardStore.fetchDashboardData()
-    if (dashboardStore.lastError) {
-      pwError.value = dashboardStore.lastError === 'AUTH_FAILED' ? '密码验证失败' : dashboardStore.lastError
-      dashboardStore.setSessionPassword('')
-    } else {
-      startPolling()
-    }
+    await dashboardStore.login(pw.value, { remember: rememberBrowser.value })
+    pw.value = ''
+    startPolling()
   } catch (e) {
     pwError.value = e.message || '密码验证失败'
-    dashboardStore.setSessionPassword('')
   } finally {
     pwLoading.value = false
   }
@@ -116,7 +122,7 @@ async function unlock() {
 
 function lock() {
   stopPolling()
-  dashboardStore.setSessionPassword('')
+  dashboardStore.logout()
   pw.value = ''
 }
 
@@ -142,6 +148,19 @@ async function toggleVertex() {
     modeError.value = e.message || '切换 Vertex 模式失败'
   } finally {
     modeSaving.value = false
+  }
+}
+
+async function toggleDebugMode() {
+  if (debugSaving.value) return
+  debugSaving.value = true
+  modeError.value = ''
+  try {
+    await dashboardStore.setDebugMode(!debugMode.value)
+  } catch (e) {
+    modeError.value = e.message || '切换调试模式失败'
+  } finally {
+    debugSaving.value = false
   }
 }
 
@@ -176,6 +195,22 @@ function formatTime(t) {
           <span class="pill__dot pill__dot--pulse" />
           {{ lastError ? '连接异常' : '在线' }}
         </span>
+        <button
+          v-if="isUnlocked"
+          class="btn btn--secondary btn--sm"
+          @click="toggleDebugMode"
+          :disabled="debugSaving"
+          :title="debugMode ? '关闭调试模式' : '开启调试模式（完整抓取上游请求与模型回复，仅支持下载导出）'"
+        >
+          调试
+          <span
+            class="pill"
+            :class="debugMode ? 'pill--warning' : ''"
+            style="height:18px;padding:0 6px;font-size:10px;"
+          >
+            {{ debugMode ? '开' : '关' }}
+          </span>
+        </button>
         <button
           v-if="isUnlocked"
           class="btn btn--secondary btn--sm"
@@ -216,7 +251,7 @@ function formatTime(t) {
           v-if="isUnlocked"
           class="btn btn--ghost btn--sm"
           @click="lock"
-          title="锁定会话"
+          title="锁定并清除此浏览器登录状态"
         >
           锁定
         </button>
@@ -237,7 +272,9 @@ function formatTime(t) {
             </div>
             <div class="lock-card__eyebrow">WELCOME TO HAJIMI</div>
             <h1 class="lock-card__title">欢迎回到控制台</h1>
-            <div class="lock-card__subtitle">输入管理密码以访问控制台</div>
+            <div class="lock-card__subtitle">
+              {{ restoringSession ? '正在恢复此浏览器的登录状态…' : '输入管理密码以访问控制台' }}
+            </div>
           </div>
           <div class="lock-card__body">
             <form @submit.prevent="unlock" class="col" style="gap:14px;">
@@ -251,13 +288,23 @@ function formatTime(t) {
                   placeholder="请输入密码"
                   autofocus
                   autocomplete="current-password"
+                  :disabled="restoringSession"
                 >
                 <div v-if="pwError" role="alert" class="field__hint" style="color:var(--danger-strong);">
                   {{ pwError }}
                 </div>
               </div>
-              <button type="submit" class="btn btn--primary btn--lg" :disabled="pwLoading">
-                {{ pwLoading ? '验证中…' : '解锁' }}
+              <label class="remember-option" for="remember-browser">
+                <input
+                  id="remember-browser"
+                  v-model="rememberBrowser"
+                  type="checkbox"
+                  :disabled="pwLoading || restoringSession"
+                >
+                <span>在此浏览器保持登录（关闭浏览器后无需重输密码）</span>
+              </label>
+              <button type="submit" class="btn btn--primary btn--lg" :disabled="pwLoading || restoringSession">
+                {{ restoringSession ? '恢复会话中…' : pwLoading ? '验证中…' : '解锁' }}
               </button>
             </form>
           </div>
@@ -284,7 +331,7 @@ function formatTime(t) {
             </div>
             <div v-if="lastError" class="banner banner--warning" role="alert">数据暂时无法更新：{{ lastError }}。当前显示上次成功同步的结果。<button class="btn btn--ghost btn--sm" @click="handleRefresh">重试</button></div>
             <div id="overview" class="console-section"><RuntimeOverview /></div>
-            <div id="activity" class="console-section"><RequestActivity /><LogSection /></div>
+            <div id="activity" class="console-section"><RequestActivity /><DebugCaptureSection /><LogSection /></div>
             <div class="console-section"><TrafficTrends /><StatusSection /></div>
             <div id="connections" class="console-section">
               <details class="connection-details">
@@ -355,6 +402,21 @@ function formatTime(t) {
 }
 .lock-card__body {
   padding: 0 var(--sp-6) var(--sp-6);
+}
+.remember-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.remember-option input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
 .banner {

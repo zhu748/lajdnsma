@@ -25,6 +25,7 @@ from app.api.dashboard.model_mapping import (
 )
 from app.config.persistence import save_settings
 from app.services import GeminiClient
+from app.utils.debug_capture import debug_capture_store
 from app.utils.logging import log
 from app.utils.pvp import resolve_pvp_key, sanitize_pvp_selector
 from app.vertex.credentials_manager import prepare_json_credentials
@@ -522,6 +523,47 @@ async def _update_claude_model_aliases(config_value):
     log("info", f"Claude 模型别名已更新，共 {len(aliases)} 条")
 
 
+async def _update_debug_mode(config_value):
+    config_value = _bool_setting(config_value)
+    settings.DEBUG_MODE = config_value
+    if config_value:
+        log("info", "调试模式已开启：将完整记录上游请求与模型回复（仅支持下载导出）")
+    else:
+        log("info", "调试模式已关闭")
+
+
+async def _update_debug_max_records(config_value):
+    value = _int_setting(
+        config_value,
+        err_msg="调试会话保存数量必须为大于 0 的整数",
+        min_allowed=1,
+    )
+    if value > 10000:
+        raise HTTPException(status_code=422, detail="参数超出范围：调试会话保存数量不能超过 10000")
+    settings.DEBUG_MAX_RECORDS = value
+    removed = await asyncio.to_thread(debug_capture_store.apply_retention_limits)
+    if removed:
+        log("info", f"调试会话保存数量上限已更新为：{value} 条（已按新上限清理 {removed} 条旧记录）")
+    else:
+        log("info", f"调试会话保存数量上限已更新为：{value} 条")
+
+
+async def _update_debug_max_total_mb(config_value):
+    value = _int_setting(
+        config_value,
+        err_msg="调试抓包容量上限必须为不小于 10 的整数（MB）",
+        min_allowed=10,
+    )
+    if value > 10240:
+        raise HTTPException(status_code=422, detail="参数超出范围：调试抓包容量上限不能超过 10240 MB")
+    settings.DEBUG_MAX_TOTAL_MB = value
+    removed = await asyncio.to_thread(debug_capture_store.apply_retention_limits)
+    if removed:
+        log("info", f"调试抓包容量上限已更新为：{value} MB（已按新上限清理 {removed} 条旧记录）")
+    else:
+        log("info", f"调试抓包容量上限已更新为：{value} MB")
+
+
 # ---------------------------------------------------------------------------
 # 注册表与端点
 # ---------------------------------------------------------------------------
@@ -535,13 +577,16 @@ CONFIG_HANDLERS = {
     "max_concurrent_requests": _update_max_concurrent_requests,
     "max_retry_num": _update_max_retry_num,
     "max_empty_responses": _update_max_empty_responses,
-    # 流式 / 随机字符串 / 联网搜索
+    # 流式 / 随机字符串 / 联网搜索 / 调试模式
     "fake_streaming": _update_fake_streaming,
     "fake_streaming_interval": _update_fake_streaming_interval,
     "random_string": _update_random_string,
     "random_string_length": _update_random_string_length,
     "search_mode": _update_search_mode,
     "search_prompt": _update_search_prompt,
+    "debug_mode": _update_debug_mode,
+    "debug_max_records": _update_debug_max_records,
+    "debug_max_total_mb": _update_debug_max_total_mb,
     # Vertex
     "enable_vertex": _update_enable_vertex,
     "enable_vertex_express": _update_enable_vertex_express,

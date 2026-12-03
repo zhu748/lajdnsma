@@ -25,7 +25,7 @@ const isSaving = ref(false)
 async function saveAll() {
   if (isSaving.value) return
   if (!dashboardStore.isConfigLoaded) { errorMsg.value = '配置尚未加载，请稍后重试'; return }
-  if (!password.value) { errorMsg.value = '请输入管理密码'; return }
+  if (!password.value && !dashboardStore.isUnlocked) { errorMsg.value = '请输入管理密码'; return }
   const submitted = { ...localConfig }
   const submittedPassword = password.value
   const assertCurrent = beginSave()
@@ -130,7 +130,7 @@ async function saveAll() {
             type="password"
             class="input"
             autocomplete="current-password"
-            placeholder="保存时必填"
+            :placeholder="dashboardStore.isUnlocked ? '已登录当前会话，可留空直接保存' : '保存时必填'"
           >
         </div>
         <button class="btn btn--primary btn--sm" @click="saveAll" :disabled="isSaving">

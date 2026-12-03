@@ -1,13 +1,34 @@
 import { defineStore } from 'pinia'
 import { ref, watch, computed } from 'vue'
-import { errorMessage, managementRequest } from '../services/http'
+import { downloadAuthorizedFile, errorMessage, managementRequest } from '../services/http'
+
+const PERSIST_HINT_KEY = 'gw_session_remember'
+const TAB_HINT_KEY = 'gw_session_tab'
+const FALLBACK_TOKEN_KEY = 'gw_session_token'
+
+function defaultDebugCaptureState() {
+  return {
+    enabled: false,
+    count: 0,
+    total_bytes: 0,
+    max_records: 100,
+    max_total_mb: 200,
+    records: [],
+  }
+}
 
 export const useDashboardStore = defineStore('dashboard', () => {
-  // ---------- Session password (post-hardening: every dashboard-data
-  // fetch now requires the operator password, so we keep it in memory
-  // for the lifetime of the tab and persist it in sessionStorage to
-  // survive a page reload). ----------
+  // ---------- 持久登录会话 ----------
+  // 优先使用服务端签发的 HttpOnly 签名 Cookie（跨关闭浏览器自动保留，不落明文密码）；
+  // 若运行在拦截 Cookie 的第三方 iframe 中，自动回退为限时签名会话令牌。
+  // 同时兼容旧版 sessionStorage('gw_pw') 路径与既有单测。
   const sessionPassword = ref(sessionStorage.getItem('gw_pw') || '')
+  const fallbackToken = ref(
+    localStorage.getItem(FALLBACK_TOKEN_KEY) || sessionStorage.getItem(FALLBACK_TOKEN_KEY) || ''
+  )
+  const hasCookieHint = ref(
+    localStorage.getItem(PERSIST_HINT_KEY) === '1' || sessionStorage.getItem(TAB_HINT_KEY) === '1'
+  )
   const isAuthenticated = ref(false)
   let sessionVersion = 0
   let activeFetch = null
@@ -21,6 +42,15 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const liveError = ref('')
   const logRetention = ref({ capacity: 1000, gap: false, retention_hours: 24 })
   const statsPeriodStartedAt = ref('')
+  const debugCapture = ref(defaultDebugCaptureState())
+
+  function clearStoredSessionHints() {
+    sessionStorage.removeItem('gw_pw')
+    sessionStorage.removeItem(TAB_HINT_KEY)
+    sessionStorage.removeItem(FALLBACK_TOKEN_KEY)
+    localStorage.removeItem(PERSIST_HINT_KEY)
+    localStorage.removeItem(FALLBACK_TOKEN_KEY)
+  }
 
   function applyMonitor(data) {
     if (!data?.instance_id) return
@@ -34,6 +64,23 @@ export const useDashboardStore = defineStore('dashboard', () => {
     runtimeCursor = data.cursor || 0
   }
 
+  function applyDebugMetadata(data) {
+    if (!data || !Array.isArray(data.records)) return
+    const maxRecords = Number(data.max_records || 100)
+    const maxTotalMb = Number(data.max_total_mb || 200)
+    debugCapture.value = {
+      enabled: Boolean(data.enabled),
+      count: Number(data.count || 0),
+      total_bytes: Number(data.total_bytes || 0),
+      max_records: maxRecords,
+      max_total_mb: maxTotalMb,
+      records: data.records,
+    }
+    config.value.debugMode = Boolean(data.enabled)
+    config.value.debugMaxRecords = maxRecords
+    config.value.debugMaxTotalMb = maxTotalMb
+  }
+
   async function fetchLiveData() {
     if (!isUnlocked.value || liveOperation) return liveOperation
     const version = sessionVersion
@@ -43,13 +90,15 @@ export const useDashboardStore = defineStore('dashboard', () => {
     const operation = (async () => {
       try {
         const responses = await Promise.all([
-          fetch(`/api/runtime-data?after=${runtimeCursor}`, { headers: authHeaders(), signal: controller.signal }),
-          fetch(`/api/logs?after=${logCursor}`, { headers: authHeaders(), signal: controller.signal }),
+          fetch(`/api/runtime-data?after=${runtimeCursor}`, { headers: authHeaders(), credentials: 'same-origin', signal: controller.signal }),
+          fetch(`/api/logs?after=${logCursor}`, { headers: authHeaders(), credentials: 'same-origin', signal: controller.signal }),
+          fetch('/api/debug/records', { headers: authHeaders(), credentials: 'same-origin', signal: controller.signal }),
         ])
         if (version !== sessionVersion) return
         if (responses.some(r => r.status === 401)) { setSessionPassword(''); lastError.value = 'AUTH_FAILED'; return }
-        if (responses.some(r => !r.ok)) throw new Error('实时数据更新失败')
-        const [runtime, feed] = await Promise.all(responses.map(r => r.json()))
+        if (responses[0].ok === false || responses[1].ok === false) throw new Error('实时数据更新失败')
+        const [runtime, feed] = await Promise.all([responses[0].json(), responses[1].json()])
+        const debugFeed = responses[2].ok ? await responses[2].json().catch(() => null) : null
         if (version !== sessionVersion) return
         applyMonitor(runtime)
         if (feed.instance_id) {
@@ -72,6 +121,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
           logCursor = feed.cursor || 0
           logInstance = feed.instance_id
         }
+        applyDebugMetadata(debugFeed)
         liveError.value = ''
       } catch (error) {
         if (version === sessionVersion && liveController === controller && !controller.signal.aborted) liveError.value = error.message
@@ -91,7 +141,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     liveOperation = null
   }
 
-  function setSessionPassword(pw) {
+  function resetStateForSessionChange() {
     sessionVersion += 1
     stopLiveData()
     monitor.value = { requests: [], counts: {}, tokens: {}, time_series: [] }
@@ -100,6 +150,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     runtimeCursor = 0
     logInstance = ''
     logRetention.value = { capacity: 1000, gap: false, retention_hours: 24 }
+    debugCapture.value = defaultDebugCaptureState()
     activeFetch?.controller.abort()
     activeFetch = null
     isRefreshing.value = false
@@ -113,15 +164,23 @@ export const useDashboardStore = defineStore('dashboard', () => {
     apiKeyStats.value = []
     availableModels.value = []
     timeSeriesData.value = { calls: [], tokens: [] }
+  }
+
+  function setSessionPassword(pw) {
+    resetStateForSessionChange()
+    clearStoredSessionHints()
+    fallbackToken.value = ''
+    hasCookieHint.value = false
     sessionPassword.value = pw || ''
     if (pw) {
       sessionStorage.setItem('gw_pw', pw)
-    } else {
-      sessionStorage.removeItem('gw_pw')
     }
   }
 
-  const isUnlocked = computed(() => Boolean(sessionPassword.value) && isAuthenticated.value)
+  const hasSavedSession = computed(() =>
+    Boolean(sessionPassword.value || fallbackToken.value || hasCookieHint.value)
+  )
+  const isUnlocked = computed(() => hasSavedSession.value && isAuthenticated.value)
 
   // ---------- Stats ----------
   const status = ref({
@@ -175,6 +234,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
     vertexExpressApiKey: false,
     googleCredentialsJson: false,
     keyRotationStrategy: 'fill',
+    debugMode: false,
+    debugMaxRecords: 100,
+    debugMaxTotalMb: 200,
   })
 
   const defaultStatus = JSON.parse(JSON.stringify(status.value))
@@ -211,20 +273,109 @@ export const useDashboardStore = defineStore('dashboard', () => {
   applyDarkMode(isDarkMode.value)
 
   // ---------- Auth helper ----------
-  // 凭证只通过 Authorization 头传递。曾有一个 authQuery() 把密码拼进
-  // ?password=... 查询串（与 Header 双重发送）——查询串会完整落入
-  // uvicorn access log 与反向代理日志，已删除；后端两种方式都接受。
+  // 凭证优先通过 HttpOnly Cookie 传递，回退路径使用 Authorization Bearer 头；
+  // 绝不将凭据拼接到 ?password= 查询串中。
   function authHeaders(extra = {}) {
     const h = { ...extra }
-    if (sessionPassword.value) {
-      h['Authorization'] = `Bearer ${sessionPassword.value}`
+    const credential = sessionPassword.value || fallbackToken.value
+    if (credential) {
+      h['Authorization'] = `Bearer ${credential}`
     }
     return h
   }
 
+  async function login(password, { remember = true } = {}) {
+    if (!password) {
+      throw new Error('请输入密码')
+    }
+    resetStateForSessionChange()
+    clearStoredSessionHints()
+    sessionPassword.value = ''
+    fallbackToken.value = ''
+    hasCookieHint.value = false
+    lastError.value = ''
+
+    const version = sessionVersion
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15000)
+    let loginData = {}
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password, remember: Boolean(remember) }),
+        signal: controller.signal,
+      })
+      if (version !== sessionVersion) throw new Error('会话已变更，请重试')
+      if (typeof response.json === 'function') {
+        loginData = await response.json().catch(() => ({}))
+      }
+      if (response.status === 401) {
+        throw new Error(errorMessage(loginData, '密码验证失败'))
+      }
+      if (!response.ok) {
+        throw new Error(errorMessage(loginData, `HTTP ${response.status}`))
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') throw new Error('请求超时，请重试')
+      throw err
+    } finally {
+      clearTimeout(timer)
+    }
+
+    if (version !== sessionVersion) throw new Error('会话已变更，请重试')
+    hasCookieHint.value = true
+    if (remember) {
+      localStorage.setItem(PERSIST_HINT_KEY, '1')
+    } else {
+      sessionStorage.setItem(TAB_HINT_KEY, '1')
+    }
+
+    await fetchDashboardData()
+
+    // 若浏览器（如第三方 iframe）拦截了 Set-Cookie，但后端签发了限时签名令牌，
+    // fetchDashboardData 收到 401 会把 sessionVersion 推进 1 并置 AUTH_FAILED；
+    // 此时自动回退到 Bearer 签名令牌（仍不保存明文密码）再验证一次。
+    let expectedVersion = version
+    if (lastError.value === 'AUTH_FAILED' && loginData?.session_token && sessionVersion === version + 1) {
+      expectedVersion = sessionVersion
+      fallbackToken.value = loginData.session_token
+      hasCookieHint.value = false
+      clearStoredSessionHints()
+      if (remember) {
+        localStorage.setItem(FALLBACK_TOKEN_KEY, loginData.session_token)
+      } else {
+        sessionStorage.setItem(FALLBACK_TOKEN_KEY, loginData.session_token)
+      }
+      await fetchDashboardData()
+    }
+
+    if (lastError.value === 'AUTH_FAILED' && sessionVersion === expectedVersion + 1) {
+      throw new Error('密码验证失败')
+    }
+    if (sessionVersion !== expectedVersion) {
+      throw new Error('会话已变更，请重试')
+    }
+    if (lastError.value) {
+      const msg = lastError.value
+      setSessionPassword('')
+      throw new Error(msg)
+    }
+    return true
+  }
+
+  function logout() {
+    setSessionPassword('')
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    }).catch(() => {})
+  }
+
   // ---------- Data fetching ----------
   async function fetchDashboardData(summary = false) {
-    if (!sessionPassword.value) {
+    if (!hasSavedSession.value) {
       lastError.value = 'PASSWORD_REQUIRED'
       return
     }
@@ -240,11 +391,12 @@ export const useDashboardStore = defineStore('dashboard', () => {
     operation.promise = (async () => { try {
       const response = await fetch(summary ? '/api/dashboard-data?summary=true' : '/api/dashboard-data', {
         headers: authHeaders(),
+        credentials: 'same-origin',
         signal: controller.signal,
       })
       if (version !== sessionVersion) return
       if (response.status === 401) {
-        // Session password is wrong/expired — drop it so the lock
+        // Session credential is wrong/expired — drop it so the lock
         // screen reappears.
         setSessionPassword('')
         lastError.value = 'AUTH_FAILED'
@@ -290,6 +442,26 @@ export const useDashboardStore = defineStore('dashboard', () => {
     }
 
     if (data.enable_vertex != null) config.value.enableVertex = data.enable_vertex
+    if (data.debug_mode != null) {
+      config.value.debugMode = Boolean(data.debug_mode)
+      debugCapture.value.enabled = Boolean(data.debug_mode)
+    }
+    if (data.debug_max_records != null) {
+      const maxRecords = Number(data.debug_max_records || 100)
+      config.value.debugMaxRecords = maxRecords
+      debugCapture.value.max_records = maxRecords
+    }
+    if (data.debug_max_total_mb != null) {
+      const maxTotalMb = Number(data.debug_max_total_mb || 200)
+      config.value.debugMaxTotalMb = maxTotalMb
+      debugCapture.value.max_total_mb = maxTotalMb
+    }
+    if (data.debug_capture_count != null) {
+      debugCapture.value.count = Number(data.debug_capture_count || 0)
+    }
+    if (data.debug_capture_bytes != null) {
+      debugCapture.value.total_bytes = Number(data.debug_capture_bytes || 0)
+    }
     if (data.calls_time_series) timeSeriesData.value.calls = data.calls_time_series
     if (data.tokens_time_series) timeSeriesData.value.tokens = data.tokens_time_series
 
@@ -327,6 +499,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
       claudeDefaultModel: data.claude_default_model || '',
       claudeModelAliases: data.claude_model_aliases || {},
       keyRotationStrategy: data.key_rotation_strategy || 'fill',
+      debugMode: Boolean(data.debug_mode),
+      debugMaxRecords: Number(data.debug_max_records ?? config.value.debugMaxRecords ?? 100),
+      debugMaxTotalMb: Number(data.debug_max_total_mb ?? config.value.debugMaxTotalMb ?? 200),
     }
 
     if (data.api_key_stats) {
@@ -374,9 +549,95 @@ export const useDashboardStore = defineStore('dashboard', () => {
   // 手动清空运行日志：后端清空缓冲并轮换 feed 实例 ID，随后拉一次
   // 实时数据让本地列表随 instance_id 变化同步清空（含清空后的审计日志）。
   async function clearLogs() {
-    await managementRequest('/api/clear-logs', { password: sessionPassword.value })
+    const payload = sessionPassword.value ? { password: sessionPassword.value } : {}
+    await managementRequest('/api/clear-logs', payload, { headers: authHeaders() })
     await fetchLiveData()
     return true
+  }
+
+  // ---------- Debug capture actions (metadata-only UI; download-only payloads) ----------
+  async function fetchDebugRecords() {
+    if (!hasSavedSession.value) return null
+    const response = await fetch('/api/debug/records', {
+      headers: authHeaders(),
+      credentials: 'same-origin',
+    })
+    if (response.status === 401) {
+      setSessionPassword('')
+      lastError.value = 'AUTH_FAILED'
+      return null
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}))
+      throw new Error(errorMessage(data, `HTTP ${response.status}`))
+    }
+    const data = await response.json()
+    applyDebugMetadata(data)
+    return data
+  }
+
+  async function setDebugMode(enabled) {
+    const next = Boolean(enabled)
+    await updateConfig('debugMode', next)
+    config.value.debugMode = next
+    debugCapture.value.enabled = next
+    await fetchDebugRecords().catch(() => {})
+    return next
+  }
+
+  async function updateDebugRetention({ maxRecords, maxTotalMb } = {}) {
+    const updated = {}
+    if (maxRecords != null) {
+      const nextCount = Number(maxRecords)
+      await updateConfig('debugMaxRecords', nextCount)
+      config.value.debugMaxRecords = nextCount
+      debugCapture.value.max_records = nextCount
+      updated.maxRecords = nextCount
+    }
+    if (maxTotalMb != null) {
+      const nextMb = Number(maxTotalMb)
+      await updateConfig('debugMaxTotalMb', nextMb)
+      config.value.debugMaxTotalMb = nextMb
+      debugCapture.value.max_total_mb = nextMb
+      updated.maxTotalMb = nextMb
+    }
+    await fetchDebugRecords().catch(() => {})
+    return updated
+  }
+
+  async function downloadDebugRecord(requestId, format = 'json') {
+    const safeFormat = format === 'txt' ? 'txt' : 'json'
+    const url = `/api/debug/records/${encodeURIComponent(requestId)}/download?format=${safeFormat}`
+    return downloadAuthorizedFile(url, `debug-${requestId}.${safeFormat}`, { headers: authHeaders() })
+  }
+
+  async function downloadAllDebugRecords(format = 'json') {
+    const safeFormat = ['json', 'txt', 'both'].includes(format) ? format : 'json'
+    const url = `/api/debug/download-all?format=${safeFormat}`
+    return downloadAuthorizedFile(url, 'hajimi-debug-captures.zip', { headers: authHeaders() })
+  }
+
+  async function deleteDebugRecord(requestId) {
+    const payload = {
+      request_id: requestId,
+      ...(sessionPassword.value ? { password: sessionPassword.value } : {}),
+    }
+    const res = await managementRequest('/api/debug/delete', payload, { headers: authHeaders() })
+    await fetchDebugRecords().catch(() => {})
+    return res
+  }
+
+  async function clearDebugRecords() {
+    const payload = sessionPassword.value ? { password: sessionPassword.value } : {}
+    const res = await managementRequest('/api/debug/clear', payload, { headers: authHeaders() })
+    debugCapture.value = {
+      ...debugCapture.value,
+      count: 0,
+      total_bytes: 0,
+      records: [],
+    }
+    await fetchLiveData().catch(() => {})
+    return res
   }
 
   function toggleDarkMode() {
@@ -403,12 +664,18 @@ export const useDashboardStore = defineStore('dashboard', () => {
     invalidateDashboardFetch()
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15000)
+    const body = { ...payload }
+    const effectivePassword = password || sessionPassword.value
+    if (effectivePassword) {
+      body.password = effectivePassword
+    }
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         signal: controller.signal,
-        body: JSON.stringify({ ...payload, password: password || sessionPassword.value }),
+        body: JSON.stringify(body),
       })
       const data = await response.json().catch(() => ({}))
       if (version !== sessionVersion) throw new Error('会话已变更，请重新登录')
@@ -431,7 +698,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
   return {
     // state
     status,
-    monitor, liveError, logRetention, statsPeriodStartedAt, fetchLiveData, stopLiveData, invalidateDashboardFetch,
+    monitor, liveError, logRetention, statsPeriodStartedAt, debugCapture, fetchLiveData, stopLiveData, invalidateDashboardFetch,
     config,
     apiKeyStats,
     logs,
@@ -441,12 +708,15 @@ export const useDashboardStore = defineStore('dashboard', () => {
     isRefreshing,
     isConfigLoaded,
     isDarkMode,
+    hasSavedSession,
     isUnlocked,
     sessionPassword,
     lastError,
     lastUpdated,
     // actions
     setSessionPassword,
+    login,
+    logout,
     fetchDashboardData,
     setSelectedModel,
     toggleDarkMode,
@@ -455,5 +725,12 @@ export const useDashboardStore = defineStore('dashboard', () => {
     captureSession,
     authHeaders,
     clearLogs,
+    fetchDebugRecords,
+    setDebugMode,
+    updateDebugRetention,
+    downloadDebugRecord,
+    downloadAllDebugRecords,
+    deleteDebugRecord,
+    clearDebugRecords,
   }
 })

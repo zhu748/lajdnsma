@@ -42,11 +42,25 @@ class EmbeddingClient:
         }
         log("INFO", f"向量生成请求开始", extra=extra_log)
 
+        from app.utils.debug_capture import (
+            record_http_response_error,
+            record_http_response_meta,
+            record_upstream_request,
+            record_upstream_response_body,
+        )
+
+        record_upstream_request(method="POST", url=url, headers=headers, body=data)
+
         client = await get_async_client()
         response = await client.post(url, headers=headers, json=data, timeout=60)
+        record_http_response_meta(response)
+        status_code = getattr(response, "status_code", 200)
+        if isinstance(status_code, int) and status_code != 200:
+            record_http_response_error(response)
         response.raise_for_status()
 
         response_json = response.json()
+        record_upstream_response_body(response_json, is_stream=False)
 
         # The response is a JSON object with an "embeddings" key.
         # Each item in the list is an object with a "values" key.
