@@ -1,6 +1,6 @@
 <script setup>
 import { useDashboardStore } from '../../../stores/dashboard'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import AppIcon from '../../ui/AppIcon.vue'
 
 const dashboardStore = useDashboardStore()
@@ -45,6 +45,68 @@ const detail = computed(() => {
 function refresh() {
   dashboardStore.loadDeployInfo(true)
 }
+
+// ---------- GitHub Token（匿名调用被限流时的出口） ----------
+const tokenInput = ref('')
+const tokenBusy = ref(false)
+const tokenError = ref('')
+
+const tokenStateText = computed(() => {
+  if (!deploy.value.githubTokenSet) return '未配置'
+  const source = deploy.value.githubTokenSource
+  const where =
+    source === 'env' ? '环境变量' : source === 'file' ? '已保存到本机' : '仅本次运行有效'
+  return `已配置 ${deploy.value.githubTokenHint || '****'} · ${where}`
+})
+
+const tokenStateClass = computed(() =>
+  deploy.value.githubTokenSet ? 'deploy-token__state--ok' : 'deploy-token__state--muted',
+)
+
+const tokenPlaceholder = computed(() =>
+  deploy.value.githubTokenSet
+    ? '粘贴新的 token 可覆盖'
+    : '粘贴 GitHub Token（ghp_… 或 github_pat_…）',
+)
+
+const tokenHint = computed(() => {
+  if (deploy.value.githubTokenSource === 'env') {
+    return '当前生效的是环境变量 GITHUB_TOKEN；面板保存的值会被环境变量覆盖。'
+  }
+  return '只用于比对上游提交，匿名调用每小时仅 60 次；完整 token 不会回显。开启 ENABLE_STORAGE 时保存在本机（权限 0600），否则仅本次运行有效。'
+})
+
+async function saveToken() {
+  const value = tokenInput.value.trim()
+  if (!value || tokenBusy.value) return
+  tokenBusy.value = true
+  tokenError.value = ''
+  try {
+    await dashboardStore.updateConfig('githubToken', value)
+    tokenInput.value = ''
+    dashboardStore.notify('GitHub Token 已保存，正在重新比对上游', 2600)
+    await dashboardStore.loadDeployInfo(true)
+  } catch (error) {
+    tokenError.value = error.message || '保存失败'
+  } finally {
+    tokenBusy.value = false
+  }
+}
+
+async function clearToken() {
+  if (tokenBusy.value) return
+  tokenBusy.value = true
+  tokenError.value = ''
+  try {
+    await dashboardStore.updateConfig('githubToken', '')
+    dashboardStore.notify('GitHub Token 已清除', 2600)
+    await dashboardStore.loadDeployInfo(true)
+  } catch (error) {
+    tokenError.value = error.message || '清除失败'
+  } finally {
+    tokenBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -87,6 +149,44 @@ function refresh() {
         <div class="deploy-cell__label">上游仓库</div>
         <div class="deploy-cell__value mono">{{ deploy.repo || '—' }}</div>
       </div>
+    </div>
+    <div class="deploy-token">
+      <div class="deploy-token__head">
+        <div class="deploy-token__title">
+          <AppIcon name="keys" :size="12" />
+          <span>GitHub Token</span>
+          <span class="deploy-token__state" :class="tokenStateClass">{{ tokenStateText }}</span>
+        </div>
+        <button
+          v-if="deploy.githubTokenSet"
+          type="button"
+          class="btn btn--ghost btn--sm"
+          :disabled="tokenBusy"
+          @click="clearToken"
+        >清除</button>
+      </div>
+      <div class="deploy-token__row">
+        <input
+          v-model="tokenInput"
+          type="password"
+          class="deploy-token__input"
+          :placeholder="tokenPlaceholder"
+          autocomplete="off"
+          spellcheck="false"
+          @keyup.enter="saveToken"
+        />
+        <button
+          type="button"
+          class="btn btn--primary btn--sm"
+          :disabled="tokenBusy || !tokenInput.trim()"
+          @click="saveToken"
+        >
+          <AppIcon name="check" :size="13" />
+          <span>{{ tokenBusy ? '保存中…' : '保存' }}</span>
+        </button>
+      </div>
+      <div v-if="tokenError" class="deploy-token__error">{{ tokenError }}</div>
+      <div class="deploy-token__hint">{{ tokenHint }}</div>
     </div>
     <div v-if="detail" class="deploy-detail">{{ detail }}</div>
   </div>
@@ -139,6 +239,83 @@ function refresh() {
   color: var(--text-subtle);
   border-bottom: none;
   word-break: break-word;
+}
+
+.deploy-token {
+  padding: 14px 20px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deploy-token__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.deploy-token__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--text-strong);
+  flex-wrap: wrap;
+}
+
+.deploy-token__state {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+}
+
+.deploy-token__state--ok {
+  color: var(--success-strong);
+  border-color: var(--success-strong);
+}
+
+.deploy-token__state--muted {
+  color: var(--text-muted);
+}
+
+.deploy-token__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.deploy-token__input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+}
+
+.deploy-token__input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.deploy-token__error {
+  font-size: var(--fs-xs);
+  color: var(--danger-strong);
+}
+
+.deploy-token__hint {
+  font-size: var(--fs-xs);
+  color: var(--text-subtle);
+  line-height: 1.5;
 }
 
 @media (max-width: 540px) {

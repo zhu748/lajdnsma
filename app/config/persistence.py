@@ -27,6 +27,9 @@ EXCLUDED_SETTINGS = [
     "GEMINI_API_KEYS",
     "GOOGLE_CREDENTIALS_JSON",
     "VERTEX_EXPRESS_API_KEY",
+    # GitHub Token 只用于比对上游分支，面板写入时落在独立的 0600 文件里
+    # （见 app/utils/deploy_info.py），不允许混进 settings.json 的明文配置。
+    "GITHUB_TOKEN",
     # Hardening: INVALID_API_KEYS previously was persisted to disk
     # in plaintext.  The list of failed/invalid Gemini API keys is
     # just as sensitive as the working key list — anyone with read

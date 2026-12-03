@@ -14,6 +14,7 @@ handler 约定：
 """
 import asyncio
 import math
+import re
 
 from fastapi import Depends, HTTPException
 
@@ -25,6 +26,7 @@ from app.api.dashboard.model_mapping import (
 )
 from app.config.persistence import save_settings
 from app.services import GeminiClient
+from app.utils import deploy_info
 from app.utils.debug_capture import debug_capture_store
 from app.utils.logging import log
 from app.utils.pvp import resolve_pvp_key, sanitize_pvp_selector
@@ -568,6 +570,53 @@ async def _update_debug_max_total_mb(config_value):
 # 注册表与端点
 # ---------------------------------------------------------------------------
 
+async def _update_github_token(config_value):
+    """面板「部署信息」里填写的 GitHub Token（只用于比对上游分支）。
+
+    - 空字符串 = 清除；
+    - 完整 token 不回显、不写日志，接口只返回 `ghp_…abcd` 形式的提示；
+    - 环境变量 GITHUB_TOKEN 优先，此时面板保存的值不会生效（仍会落盘，
+      便于之后把环境变量去掉）。
+    """
+    token = _str_setting(config_value, err_msg="参数类型错误：GitHub Token 应为字符串")
+    token = token.strip()
+    if token:
+        if any(ch.isspace() for ch in token):
+            raise HTTPException(
+                status_code=422, detail="参数格式错误：GitHub Token 不能包含空格或换行"
+            )
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+            raise HTTPException(
+                status_code=422,
+                detail="参数格式错误：GitHub Token 只能包含字母、数字、下划线和连字符",
+            )
+        if not 20 <= len(token) <= 255:
+            raise HTTPException(
+                status_code=422, detail="参数格式错误：GitHub Token 长度应在 20 到 255 之间"
+            )
+
+    source = deploy_info.save_github_token(token)
+    hint = deploy_info.mask_token(deploy_info.github_token())
+
+    if not token:
+        log("info", "GitHub Token 已清除（上游比对将退回匿名调用，可能被限流）")
+        message = "GitHub Token 已清除"
+    elif source == "env":
+        log("info", f"GitHub Token 已保存（{hint}），但环境变量优先，当前生效的是环境变量里的值")
+        message = "GitHub Token 已保存；当前生效的是环境变量中的 token"
+    else:
+        log("info", f"GitHub Token 已保存（{hint}，来源 {source}）")
+        message = "GitHub Token 已保存"
+
+    return {
+        "status": "success",
+        "message": message,
+        "github_token_set": bool(deploy_info.github_token()),
+        "github_token_hint": hint,
+        "github_token_source": source,
+    }
+
+
 CONFIG_HANDLERS = {
     # 限流 / 并发 / 重试
     "max_requests_per_minute": _update_max_requests_per_minute,
@@ -607,6 +656,8 @@ CONFIG_HANDLERS = {
     "responses_model_aliases": _update_responses_model_aliases,
     "claude_default_model": _update_claude_default_model,
     "claude_model_aliases": _update_claude_model_aliases,
+    # 部署信息（GitHub 上游比对）
+    "github_token": _update_github_token,
 }
 
 

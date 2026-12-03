@@ -301,6 +301,15 @@ PUBLIC_MODE = os.environ.get("PUBLIC_MODE", "false").lower() in ["true", "1", "y
 # 前端地址
 DASHBOARD_URL = os.environ.get("DASHBOARD_URL", "")
 
+# GitHub Token：仅用于面板「部署信息」比对上游分支是否最新。
+# 匿名调用按出口 IP 限流（60 次/小时），填一个只读 token 即可恢复。
+# 面板里填写的值走 deploy_info 的独立文件（权限 0600），不进 settings.json；
+# 因此 GITHUB_TOKEN 在 persistence.EXCLUDED_SETTINGS 中。
+GITHUB_TOKEN = (
+    os.environ.get("GITHUB_TOKEN", "").strip()
+    or os.environ.get("GITHUB_READ_TOKEN", "").strip()
+)
+
 # 模型屏蔽白名单
 WHITELIST_MODELS = {
     x.strip() for x in os.environ.get("WHITELIST_MODELS", "").split(",") if x.strip()

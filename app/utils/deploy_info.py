@@ -9,6 +9,15 @@
 
 上游比对走 GitHub REST API：未登录只有 60 次/小时，所以结果缓存 60 秒，
 只有面板上显式「检查」才绕过缓存，并保留 10 秒最小间隔防连点。
+
+匿名调用很容易被出口 IP 的限流打中（HTTP 403），因此面板「部署信息」卡片
+可以直接填写 GitHub Token：
+
+* 优先级：环境变量 GITHUB_TOKEN / GITHUB_READ_TOKEN > 面板本次运行填写的值
+  > 面板保存到存储目录的文件；
+* 开启 ENABLE_STORAGE 时写入 `<STORAGE_DIR>/github_token`（权限 0600），
+  不写进 settings.json；关闭时只在本次运行内有效；
+* 完整 token 永不回显，接口只返回 `ghp_…abcd` 形式的提示。
 """
 
 from __future__ import annotations
@@ -38,6 +47,11 @@ _local_cache: dict | None = None
 _upstream_cache: dict | None = None
 _upstream_at = 0.0
 _last_error = ""
+
+# 面板本次运行内填写的 token（未开启持久化存储时唯一存放处）。
+_runtime_token = ""
+
+_TOKEN_FILE_NAME = "github_token"
 
 
 def _git(*args: str) -> str:
@@ -116,12 +130,118 @@ def _github_headers() -> dict:
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "hajimi-gateway",
     }
-    token = os.environ.get("GITHUB_TOKEN", "").strip() or os.environ.get(
-        "GITHUB_READ_TOKEN", ""
-    ).strip()
+    token = github_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
+
+
+# ---------------------------------------------------------------------------
+# GitHub Token（面板可填写，环境变量优先）
+# ---------------------------------------------------------------------------
+
+
+def _token_file() -> Path | None:
+    """面板填写的 token 的落盘位置；未开启 ENABLE_STORAGE 时返回 None。"""
+    from app.config import settings as _settings
+
+    if not getattr(_settings, "ENABLE_STORAGE", False):
+        return None
+    storage_dir = str(getattr(_settings, "STORAGE_DIR", "") or "").strip()
+    if not storage_dir:
+        return None
+    return Path(storage_dir) / _TOKEN_FILE_NAME
+
+
+def _read_token_file() -> str:
+    path = _token_file()
+    if path is None:
+        return ""
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def env_token() -> str:
+    """环境变量里的 token（GITHUB_TOKEN，兼容 GITHUB_READ_TOKEN）。"""
+    from app.config import settings as _settings
+
+    return (
+        (getattr(_settings, "GITHUB_TOKEN", "") or "").strip()
+        or os.environ.get("GITHUB_TOKEN", "").strip()
+        or os.environ.get("GITHUB_READ_TOKEN", "").strip()
+    )
+
+
+def github_token() -> str:
+    """当前生效的 token：环境变量 > 面板本次运行 > 面板保存的文件。"""
+    return env_token() or _runtime_token or _read_token_file()
+
+
+def github_token_source() -> str:
+    """token 来源，供面板提示（env / runtime / file / none）。"""
+    if env_token():
+        return "env"
+    if _runtime_token:
+        return "runtime"
+    if _read_token_file():
+        return "file"
+    return "none"
+
+
+def mask_token(token: str) -> str:
+    """只暴露首尾各 4 位，用于面板回显。"""
+    token = (token or "").strip()
+    if not token:
+        return ""
+    if len(token) <= 12:
+        return "*" * len(token)
+    return f"{token[:4]}…{token[-4:]}"
+
+
+def invalidate_upstream_cache() -> None:
+    """清掉比对缓存，让下一次检查立刻使用新的 token / 凭据。"""
+    global _upstream_cache, _upstream_at, _last_error
+    _upstream_cache = None
+    _upstream_at = 0.0
+    _last_error = ""
+
+
+def save_github_token(token: str) -> str:
+    """保存面板填写的 token，返回它当前实际生效的来源。
+
+    空字符串表示清除。开启 ENABLE_STORAGE 时同时落盘（0600），否则只保留
+    在本次运行内。
+    """
+    global _runtime_token
+    token = (token or "").strip()
+    _runtime_token = token
+    invalidate_upstream_cache()
+
+    path = _token_file()
+    written = False
+    if path is not None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f"{path.name}.tmp")
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(f"{token}\n" if token else "")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+            written = True
+        except OSError as exc:
+            log("warning", f"部署信息: GitHub Token 写入文件失败: {exc}")
+
+    if written:
+        # 已经落盘：来源交给文件判断，面板才能提示「已保存到本机」，
+        # 而不是永远显示「仅本次运行有效」。
+        _runtime_token = ""
+
+    return github_token_source()
 
 
 async def _github_get(path: str) -> dict | None:
@@ -160,7 +280,11 @@ async def _github_get(path: str) -> dict | None:
         # 匿名调用按出口 IP 限流，共享 IP 很容易被拒；配 token 即可恢复。
         _last_error = (
             f"GitHub API 返回 HTTP {response.status_code}（匿名调用被限流），"
-            "配置 GITHUB_TOKEN 可提高额度"
+            "在「部署信息」卡片里填入 GitHub Token 即可恢复"
+        )
+    elif response.status_code == 401:
+        _last_error = (
+            "GitHub Token 无效或已过期（HTTP 401），请在「部署信息」卡片中重新设置"
         )
     else:
         _last_error = f"GitHub API 返回 HTTP {response.status_code}"
@@ -259,4 +383,12 @@ async def deploy_payload(force: bool = False) -> dict:
     """Local build info merged with (cached) upstream comparison."""
     local = local_build_info()
     upstream = await check_upstream(force=force)
-    return {**local, "upstream": upstream}
+    token = github_token()
+    return {
+        **local,
+        # 只回传"是否配置 + 首尾提示"，完整 token 永不出后端。
+        "github_token_set": bool(token),
+        "github_token_hint": mask_token(token),
+        "github_token_source": github_token_source(),
+        "upstream": upstream,
+    }
