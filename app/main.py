@@ -23,6 +23,7 @@ from app.api import router, init_router, dashboard_router, init_dashboard_router
 from app.api.exception_handlers import handle_request_validation_error
 from app.vertex.vertex_ai_init import init_vertex_ai
 from app.vertex.credentials_manager import CredentialManager
+from app.observability.redaction import format_key_hex_id
 from app.utils.http_client import close_async_client
 from app.utils.maintenance import install_async_exception_handler
 from app.utils.request_reporting import RequestReportingMiddleware
@@ -125,7 +126,7 @@ async def check_remaining_keys_async(keys_to_check: list, initial_invalid_keys: 
                 found_valid_keys = True
         else:
             local_invalid_keys.append(key)
-            log("warning", f"API Key key#{hash(key) & 0xFFFFFF:06x} 无效")
+            log("warning", f"API Key {format_key_hex_id(key)} 无效")
 
         if idx < len(keys_to_check) - 1:
             await asyncio.sleep(_random.uniform(2.0, 5.0))
@@ -173,14 +174,14 @@ async def _startup():
                 await asyncio.sleep(_random.uniform(0.3, 0.8))
             is_valid = await test_api_key(key)
             if is_valid:
-                log("info", f"找到第一个有效密钥: key#{hash(key) & 0xFFFFFF:06x}")
+                log("info", f"找到第一个有效密钥: {format_key_hex_id(key)}")
                 first_valid_key = key
                 key_manager.api_keys.append(key)
                 key_manager._reset_key_stack()
                 keys_to_check_later = initial_keys[index + 1 :]
                 break
             else:
-                log("warning", f"密钥 key#{hash(key) & 0xFFFFFF:06x} 无效")
+                log("warning", f"密钥 {format_key_hex_id(key)} 无效")
                 initial_invalid_keys.append(key)
 
     if not first_valid_key:
@@ -192,11 +193,11 @@ async def _startup():
             GeminiClient.AVAILABLE_MODELS = [
                 model.replace("models/", "") for model in all_models
             ]
-            log("info", f"使用密钥 key#{hash(first_valid_key) & 0xFFFFFF:06x} 加载可用模型成功")
+            log("info", f"使用密钥 {format_key_hex_id(first_valid_key)} 加载可用模型成功")
         except Exception as e:
             log(
                 "warning",
-                f"使用密钥 key#{hash(first_valid_key) & 0xFFFFFF:06x} 加载可用模型失败",
+                f"使用密钥 {format_key_hex_id(first_valid_key)} 加载可用模型失败",
                 extra={"error_message": str(e)},
             )
 

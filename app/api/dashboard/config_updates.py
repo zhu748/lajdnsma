@@ -25,6 +25,7 @@ from app.api.dashboard.model_mapping import (
     _validate_responses_model_mapping,
 )
 from app.config.persistence import save_settings
+from app.observability.redaction import format_key_hex_id
 from app.services import GeminiClient
 from app.utils import deploy_info
 from app.utils.debug_capture import debug_capture_store
@@ -94,7 +95,7 @@ async def _refresh_available_models(
     历史行为一致：某 key 拉取抛错时不再尝试后续 key。"""
     try:
         for key in keys:
-            key_id = f"{hash(key) & 0xFFFFFF:06x}"
+            key_id = format_key_hex_id(key).removeprefix("key#")
             log("info", probe_msg.format(key_id=key_id))
             all_models = await GeminiClient.list_available_models(key)
             GeminiClient.AVAILABLE_MODELS = [
@@ -471,7 +472,7 @@ async def _update_pvp_key(config_value):
         if resolved:
             log(
                 "info",
-                f"PVP 指定密钥已设置，匹配到 key#{hash(resolved) & 0xFFFFFF:06x}",
+                f"PVP 指定密钥已设置，匹配到 {format_key_hex_id(resolved)}",
             )
         else:
             log(

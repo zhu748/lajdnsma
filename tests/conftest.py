@@ -25,6 +25,12 @@ import types
 
 import pytest
 
+# Pre-load pure-stdlib observability primitives before legacy unit tests
+# temporarily replace sys.modules["app"] with empty stub packages.
+import app.observability.context  # noqa: F401
+import app.observability.payload_inspector  # noqa: F401
+import app.observability.redaction  # noqa: F401
+
 
 @pytest.fixture(autouse=True)
 def _isolate_sys_modules():

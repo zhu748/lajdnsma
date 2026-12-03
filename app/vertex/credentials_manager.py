@@ -174,45 +174,20 @@ def _refresh_auth(credentials):
 
 # Credential Manager for handling multiple service accounts
 class CredentialManager:
-    def __init__(self):  # default_credentials_dir is now handled by config
-        # Use CREDENTIALS_DIR from config
+    def __init__(self):
         self.credentials_dir = app_config.CREDENTIALS_DIR
-        self.credentials_files = []
-        # Cleanup: removed unused `self.current_index` — rotation is done by
-        # random.shuffle in get_random_credentials(), this attribute was
-        # written once at init and never read anywhere.
-        self.credentials = None
-        self.project_id = None
-        # New: Store credentials loaded directly from JSON objects
+        self.credentials_files: List[str] = []
         self.in_memory_credentials: List[Dict[str, Any]] = []
-        self.load_credentials_list()  # Load file-based credentials initially
-
-    def clear_json_string_credentials(self) -> int:
-        """
-        清除所有通过JSON字符串加载的内存凭证。
-        返回清除的凭证数量。
-        """
-        count_before = len(self.in_memory_credentials)
-        # 只保留不是从json字符串加载的凭证
-        self.in_memory_credentials = [
-            cred
-            for cred in self.in_memory_credentials
-            if cred.get("source") != "json_string"
-        ]
-        count_after = len(self.in_memory_credentials)
-        removed_count = count_before - count_after
-        vertex_log(
-            "debug",
-            f"从CredentialManager中清除了{removed_count}个由JSON字符串加载的凭证",
-        )
-        return removed_count
+        # 文件凭证按 (mtime_ns, size) 缓存解析结果，避免每次请求重复读盘和解析 RSA PEM。
+        self._file_cred_cache: Dict[str, tuple[int, int, Any, str]] = {}
+        self.load_credentials_list()
 
     def replace_json_string_credentials(self, prepared: List[Dict[str, Any]]) -> None:
         """Install an already validated batch in one assignment; preserve other sources."""
-        retained = [item for item in self.in_memory_credentials if item.get("source") != "json_string"]
+        retained = [
+            item for item in self.in_memory_credentials if item.get("source") != "json_string"
+        ]
         self.in_memory_credentials = retained + prepared
-        self.credentials = None
-        self.project_id = None
 
     def add_credential_from_json(self, credentials_info: Dict[str, Any]) -> bool:
         try:
@@ -221,142 +196,121 @@ class CredentialManager:
             vertex_log("warning", str(exc))
             return False
         identity = credential_identity(entry["credentials"])
-        if any(credential_identity(item["credentials"]) == identity for item in self.in_memory_credentials):
+        if any(
+            credential_identity(item["credentials"]) == identity
+            for item in self.in_memory_credentials
+        ):
             return False
         self.in_memory_credentials.append(entry)
         return True
 
     def load_credentials_from_json_list(self, json_list: List[Dict[str, Any]]) -> int:
-        # Project IDs do not identify a principal. Keep distinct accounts and
-        # rotated signing keys even when they belong to the same project.
         count = sum(self.add_credential_from_json(info) for info in json_list)
         if count:
             vertex_log("info", f"已从 JSON 列表新增 {count} 个内存凭证")
         return count
 
     def load_credentials_list(self):
-        """Load the list of available credential files"""
-        # Look for all .json files in the credentials directory
+        """Load the list of available credential files."""
         pattern = os.path.join(self.credentials_dir, "*.json")
         self.credentials_files = glob.glob(pattern)
+        valid_paths = set(self.credentials_files)
+        for stale in [p for p in self._file_cred_cache if p not in valid_paths]:
+            self._file_cred_cache.pop(stale, None)
 
-        if not self.credentials_files:
-            # vertex_log('info', f"No credential files found in {self.credentials_dir}")
-            pass  # Don't return False yet, might have in-memory creds
-        else:
+        if self.credentials_files:
             vertex_log(
                 "info",
                 f"发现 {len(self.credentials_files)} 个凭证文件：{[os.path.basename(f) for f in self.credentials_files]}",
             )
-
-        # Check total credentials
         return self.get_total_credentials() > 0
 
     def refresh_credentials_list(self):
-        """Refresh the list of credential files and return if any credentials exist"""
+        """Refresh the list of credential files and return if any credentials exist."""
         old_file_count = len(self.credentials_files)
-        self.load_credentials_list()  # Reloads file list
+        self.load_credentials_list()
         new_file_count = len(self.credentials_files)
 
         if old_file_count != new_file_count:
-            vertex_log(
-                "info",
-                f"凭证文件数量已更新：{old_file_count} → {new_file_count}",
-            )
+            vertex_log("info", f"凭证文件数量已更新：{old_file_count} → {new_file_count}")
 
-        # Total credentials = files + in-memory
         total_credentials = self.get_total_credentials()
-        vertex_log(
-            "debug", f"凭证刷新检查：当前共 {total_credentials} 个可用凭证"
-        )
+        vertex_log("debug", f"凭证刷新检查：当前共 {total_credentials} 个可用凭证")
         return total_credentials > 0
 
     def get_total_credentials(self):
         """Returns the total number of credentials (file + in-memory)."""
         return len(self.credentials_files) + len(self.in_memory_credentials)
 
-    def get_random_credentials(self):
-        """
-        Get a random credential (file or in-memory) and load it.
-        Tries each available credential source at most once in a random order.
-        """
-        all_sources = []
-        # Add file paths (as type 'file')
-        for file_path in self.credentials_files:
-            all_sources.append({"type": "file", "value": file_path})
+    def _load_file_credential(self, file_path: str):
+        stat = os.stat(file_path)
+        cached = self._file_cred_cache.get(file_path)
+        if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+            return cached[2], cached[3]
+        credentials = service_account.Credentials.from_service_account_file(
+            file_path,
+            scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        )
+        project_id = credentials.project_id
+        self._file_cred_cache[file_path] = (
+            stat.st_mtime_ns,
+            stat.st_size,
+            credentials,
+            project_id,
+        )
+        return credentials, project_id
 
-        # Add in-memory credentials (as type 'memory_object')
-        # Assuming self.in_memory_credentials stores dicts like {'credentials': cred_obj, 'project_id': pid, 'source': 'json_string'}
+    def get_random_credentials(self):
+        """随机选取并加载一个可用凭证（文件凭证走 mtime 缓存，内存凭证直接复用）。"""
+        all_sources = [
+            {"type": "file", "value": file_path} for file_path in self.credentials_files
+        ]
         for idx, mem_cred_info in enumerate(self.in_memory_credentials):
             all_sources.append(
                 {"type": "memory_object", "value": mem_cred_info, "original_index": idx}
             )
 
         if not all_sources:
-            vertex_log(
-                "warning",
-                f"无可供选择的凭证：文件和内存凭证均为空",
-            )
+            vertex_log("warning", "无可供选择的凭证：文件和内存凭证均为空")
             return None, None
 
-        random.shuffle(all_sources)  # Shuffle to try in a random order
+        random.shuffle(all_sources)
 
         for source_info in all_sources:
             source_type = source_info["type"]
 
             if source_type == "file":
                 file_path = source_info["value"]
-                vertex_log(
-                    "debug",
-                    f"正在加载凭证文件：{os.path.basename(file_path)}",
-                )
+                vertex_log("debug", f"正在加载凭证文件：{os.path.basename(file_path)}")
                 try:
-                    credentials = service_account.Credentials.from_service_account_file(
-                        file_path,
-                        scopes=["https://www.googleapis.com/auth/cloud-platform"],
-                    )
-                    project_id = credentials.project_id
+                    credentials, project_id = self._load_file_credential(file_path)
                     vertex_log(
                         "info",
                         f"凭证文件 {os.path.basename(file_path)} 加载成功，项目={project_id}",
                     )
-                    self.credentials = credentials  # Cache last successfully loaded
-                    self.project_id = project_id
                     return credentials, project_id
                 except Exception as e:
+                    self._file_cred_cache.pop(file_path, None)
                     vertex_log(
                         "error",
                         f"凭证文件 {os.path.basename(file_path)} 加载失败：{e}；尝试下一个来源",
                     )
-                    continue  # Try next source
+                    continue
 
             elif source_type == "memory_object":
                 mem_cred_detail = source_info["value"]
-                # The 'credentials' object is already a service_account.Credentials instance
                 credentials = mem_cred_detail.get("credentials")
                 project_id = mem_cred_detail.get("project_id")
-
                 if credentials and project_id:
                     vertex_log(
                         "info",
                         f"使用项目 {project_id} 的内存凭证，来源={mem_cred_detail.get('source', '未知')}",
                     )
-                    # Here, we might want to ensure the credential object is still valid if it can expire
-                    # For service_account.Credentials from_service_account_info, they typically don't self-refresh
-                    # in the same way as ADC, but are long-lived based on the private key.
-                    # If validation/refresh were needed, it would be complex here.
-                    # For now, assume it's usable if present.
-                    self.credentials = (
-                        credentials  # Cache last successfully loaded/used
-                    )
-                    self.project_id = project_id
                     return credentials, project_id
-                else:
-                    vertex_log(
-                        "warning",
-                        f"第 {source_info.get('original_index', '未知')} 个内存凭证缺少凭证对象或项目编号，已跳过",
-                    )
-                    continue  # Try next source
+                vertex_log(
+                    "warning",
+                    f"第 {source_info.get('original_index', '未知')} 个内存凭证缺少凭证对象或项目编号，已跳过",
+                )
 
-        vertex_log("warning", f"所有凭证来源均加载失败")
+        vertex_log("warning", "所有凭证来源均加载失败")
         return None, None

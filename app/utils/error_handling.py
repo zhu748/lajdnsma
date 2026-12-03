@@ -5,6 +5,7 @@ import httpx
 import logging
 import asyncio
 import re
+from app.observability.redaction import format_key_id, sanitize_key_string
 from app.utils.logging import log
 
 # Cleanup: `requests` 依赖已移除 —— 全部出站请求已统一走共享的 httpx
@@ -301,23 +302,12 @@ def schedule_key_cooldown(
 
 def _key_id(api_key: str) -> str:
     """Return a hash-based key identifier for logging."""
-    if not api_key:
-        return "key#unknown"
-    return "key#" + str(hash(api_key) & 0xFFFFFF)
-
-
-_API_KEY_PATTERN = re.compile(
-    r"(AIza[A-Za-z0-9\-_]{35})|(AQ\.[A-Za-z0-9_-]{20,})"
-)
+    return format_key_id(api_key) or "key#unknown"
 
 
 def sanitize_string(text: str) -> str:
     """Redact suspected API keys embedded in upstream error strings."""
-    def redact_key(match):
-        key = match.group(1) or match.group(2)
-        return f"key#{hash(key) & 0xFFFFFF:06x}"
-
-    return _API_KEY_PATTERN.sub(redact_key, text)
+    return sanitize_key_string(text)
 
 
 def handle_gemini_error(error, current_api_key) -> str:

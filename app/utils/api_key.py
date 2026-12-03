@@ -8,6 +8,7 @@ import time
 import json
 from datetime import datetime
 import httpx
+from app.observability.redaction import format_key_hex_id
 from app.utils.http_client import get_async_client
 from app.utils.logging import format_log_message
 from app.utils.stealth import build_key_probe_headers
@@ -124,7 +125,7 @@ async def mark_key_failure(
         record_key_block(api_key, status_code, reason=reason)
         log_msg = format_log_message(
             "WARNING",
-            f"key#{hash(api_key) & 0xFFFFFF:06x} -> permanently blocked due to {status_code}",
+            f"{format_key_hex_id(api_key)} -> permanently blocked due to {status_code}",
         )
         logger.warning(log_msg)
         return cooldown
@@ -148,7 +149,7 @@ async def mark_key_failure(
         _key_cooldowns[api_key] = available_at
     log_msg = format_log_message(
         "WARNING",
-        f"key#{hash(api_key) & 0xFFFFFF:06x} -> cooldown {cooldown}s due to {status_code}",
+        f"{format_key_hex_id(api_key)} -> cooldown {cooldown}s due to {status_code}",
     )
     logger.warning(log_msg)
     return cooldown
@@ -567,7 +568,7 @@ class APIKeyManager:
                     # reset).  Uses the module's own logger style instead.
                     log_msg = format_log_message(
                         "INFO",
-                        f"key#{hash(candidate) & 0xFFFFFF:06x} reached daily limit "
+                        f"{format_key_hex_id(candidate)} reached daily limit "
                         f"({usage}/{settings.API_KEY_DAILY_LIMIT}), advancing to next key (fill mode)",
                     )
                     logger.info(log_msg)
@@ -599,7 +600,7 @@ class APIKeyManager:
             # Don't log raw key prefix (AIzaSy12 is a recognisable Gemini
             # key prefix).  Use an index + a stable short hash.
             log_msg = format_log_message(
-                "INFO", f"API Key#{i}: hash={hash(api_key) & 0xFFFFFF:06x}"
+                "INFO", f"API Key#{i}: hash={format_key_hex_id(api_key).removeprefix('key#')}"
             )
             logger.info(log_msg)
 
@@ -633,20 +634,20 @@ async def test_api_key(api_key: str) -> bool:
         if status in (401, 403):
             log_msg = format_log_message(
                 "INFO",
-                f"key#{hash(api_key) & 0xFFFFFF:06x} 探测失败: HTTP {status}（密钥无效或无权限）",
+                f"{format_key_hex_id(api_key)} 探测失败: HTTP {status}（密钥无效或无权限）",
             )
             logger.info(log_msg)
         else:
             log_msg = format_log_message(
                 "WARNING",
-                f"key#{hash(api_key) & 0xFFFFFF:06x} 探测失败: HTTP {status}",
+                f"{format_key_hex_id(api_key)} 探测失败: HTTP {status}",
             )
             logger.warning(log_msg)
         return False
     except Exception as e:
         log_msg = format_log_message(
             "WARNING",
-            f"key#{hash(api_key) & 0xFFFFFF:06x} 探测失败（网络异常）: {type(e).__name__}",
+            f"{format_key_hex_id(api_key)} 探测失败（网络异常）: {type(e).__name__}",
         )
         logger.warning(log_msg)
         return False

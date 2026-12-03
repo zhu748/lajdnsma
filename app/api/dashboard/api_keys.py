@@ -11,11 +11,12 @@ from fastapi import Depends, HTTPException
 from app.api.dashboard import runtime
 from app.api.dashboard.auth import require_body_password, require_dashboard_token
 from app.config.persistence import save_settings
-from app.services import GeminiClient
+from app.observability.redaction import format_key_hex_id
 from app.utils.api_key import (
     clear_all_cooldowns,
     clear_key_block,
     clear_key_cooldown,
+    test_api_key as probe_api_key,
 )
 from app.utils.logging import log
 import app.config.settings as settings
@@ -36,13 +37,8 @@ _dashboard_bg_tasks: set = set()
 
 
 async def test_api_key(key):
-    """测试单个API密钥是否有效（以能否列出模型为准）。"""
-    try:
-        all_models = await GeminiClient.list_available_models(key)
-        return len(all_models) > 0
-    except Exception as e:
-        log("error", f"测试API密钥 key#{hash(key) & 0xFFFFFF:06x} 时出错: {str(e)}")
-        return False
+    """测试单个API密钥是否有效（统一复用 app.utils.api_key.test_api_key）。"""
+    return await probe_api_key(key)
 
 
 async def run_api_key_test(keys):
@@ -100,9 +96,9 @@ async def run_api_key_test(keys):
             # 检查密钥（直接在主循环上 await，安全共享全局 httpx 客户端）
             is_valid = await test_api_key(key)
             if is_valid:
-                log("info", f"API密钥 key#{hash(key) & 0xFFFFFF:06x} 有效")
+                log("info", f"API密钥 {format_key_hex_id(key)} 有效")
             else:
-                log("warning", f"API密钥 key#{hash(key) & 0xFFFFFF:06x} 无效")
+                log("warning", f"API密钥 {format_key_hex_id(key)} 无效")
 
             # 更新进度
             api_key_test_progress["completed"] += 1
@@ -362,5 +358,5 @@ async def enable_api_key(password_data: dict = Depends(require_body_password)):
     except Exception as e:  # pragma: no cover - 防御性
         log("warning", f"清理密钥失败类别记录时出错: {str(e)}")
 
-    log("info", f"用户启用了密钥 key#{hash(matched) & 0xFFFFFF:06x}（此前被禁用={was_disabled}）")
+    log("info", f"用户启用了密钥 {format_key_hex_id(matched)}（此前被禁用={was_disabled}）")
     return {"status": "success", "key_id": key_id, "was_disabled": was_disabled}

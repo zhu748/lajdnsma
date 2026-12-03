@@ -140,6 +140,11 @@ def gen_responses_function_call_id() -> str:
     return f"fc_{_rand_str(24)}"
 
 
+def gen_responses_reasoning_id() -> str:
+    """Responses `reasoning` id: `rs_` + 30 alphanumeric chars."""
+    return f"rs_{_rand_str(30)}"
+
+
 def gen_gemini_response_id() -> str:
     """Gemini responseId real format: 32-char base64-like string.
     Replaces `resp_{int(time.time())}`."""

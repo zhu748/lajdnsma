@@ -30,8 +30,13 @@ def compute_inter_batch_backoff(
     """
     if failed_batches <= 0:
         return 0.0
-    expo = min(base * (2 ** (failed_batches - 1)), cap)
-    return random.uniform(0.0, expo)
+    try:
+        from app.utils.stealth import full_jitter_backoff
+
+        return full_jitter_backoff(failed_batches - 1, base=base, cap=cap)
+    except Exception:
+        expo = min(base * (2 ** (failed_batches - 1)), cap)
+        return random.uniform(0.0, expo)
 
 
 async def elevate_pvp_backoff(base: float) -> float:

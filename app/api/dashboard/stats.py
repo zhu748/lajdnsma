@@ -11,6 +11,7 @@ from app.services import GeminiClient
 from app.utils import log_manager
 from app.utils.debug_capture import debug_capture_store
 from app.utils.logging import vertex_log_manager
+from app.observability.redaction import format_key_id
 from app.utils.api_key import get_key_block
 from app.utils.pvp import sanitize_pvp_selector
 from app.utils.stats import api_stats_manager
@@ -46,7 +47,7 @@ async def get_dashboard_data(summary: bool = Query(False), _: None = Depends(req
     for api_key in runtime.key_manager.api_keys:
         block = get_key_block(api_key)
         if block:
-            block_map["key#" + str(hash(api_key) & 0xFFFFFF)] = block
+            block_map[format_key_id(api_key)] = block
     for entry in api_key_stats:
         block = block_map.get(entry.get("api_key"))
         entry["disabled"] = bool(block)

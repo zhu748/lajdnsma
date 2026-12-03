@@ -2,17 +2,17 @@
 import logging
 import json
 import os
-import re
 import time
 import uuid
-import sys
-from contextvars import ContextVar
 from datetime import datetime
 from collections import deque
 from threading import Lock
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-_current_request_report = ContextVar("current_request_report", default=None)
+from app.observability.context import current_request_report, get_current_attempt
+from app.observability.redaction import redact_log_text
+
+_current_request_report = current_request_report
 LEVEL_LABELS = {"DEBUG": "调试", "INFO": "信息", "WARNING": "警告", "ERROR": "错误", "CRITICAL": "严重错误"}
 TYPE_LABELS = {"stream": "流式", "non-stream": "非流式", "fake-stream": "伪流式", "switch_key": "密钥切换", "vertex": "Vertex"}
 REPORT_FIELDS = (
@@ -27,27 +27,6 @@ try:
     LOG_TIMEZONE = ZoneInfo(os.environ.get("TZ", "Asia/Shanghai"))
 except (ZoneInfoNotFoundError, ValueError):
     LOG_TIMEZONE = ZoneInfo("Asia/Shanghai")
-
-
-_RE_AUTH_HEADER = re.compile(r"(?i)((?:Bearer|Basic)\s+)[^\s\"'<>]+")
-_RE_SECRET_KEYS = re.compile(
-    r"(?:AIza[A-Za-z0-9_-]{30,}|AQ\.[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})"
-)
-_RE_QUERY_SECRET = re.compile(r"(?i)([?&](?:key|api_key|token|password)=)[^&\s]+")
-_RE_PRIVATE_KEY = re.compile(
-    r"-----BEGIN (?:RSA )?PRIVATE KEY-----.*?(?:-----END (?:RSA )?PRIVATE KEY-----|$)",
-    flags=re.DOTALL,
-)
-
-
-def redact_log_text(value):
-    text = str(value)
-    text = _RE_AUTH_HEADER.sub(r"\1[已隐藏]", text)
-    text = _RE_SECRET_KEYS.sub("[密钥已隐藏]", text)
-    text = _RE_QUERY_SECRET.sub(r"\1[已隐藏]", text)
-    text = _RE_PRIVATE_KEY.sub("[私钥已隐藏]", text)
-    return text
-
 
 LOG_FORMAT_NORMAL = "[%(asctime)s] [%(levelname)s] [%(key)s]-%(request_type)s-[%(model)s]-%(status_code)s: %(message)s"
 VERTEX_LOG_FORMAT_NORMAL = "[%(asctime)s] [%(levelname)s] [%(vertex_id)s]-%(operation)s-[%(status)s]: %(message)s"
@@ -297,8 +276,7 @@ def _merge_extra(extra: dict = None, **kwargs) -> dict:
         final_extra.setdefault('request_id', report.request_id)
         final_extra.setdefault('path', report.path)
         final_extra.setdefault('model', report.model)
-    module = sys.modules.get('app.utils.upstream_reporting')
-    attempt = module._current_attempt.get() if module else None
+    attempt = get_current_attempt()
     if attempt:
         final_extra.setdefault('attempt_id', attempt['attempt_id'])
     return final_extra

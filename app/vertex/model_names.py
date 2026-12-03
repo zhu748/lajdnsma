@@ -72,14 +72,7 @@ def parse_model_request(model: str) -> ModelRequestFlags:
     # 后缀剥离（作用于已去前缀的名称）。
     # 注意：-encrypt-full 必须在 -encrypt 之前判定。
     if is_openai_direct_model:
-        # OpenAI Direct 模型的基础名 = 原名去掉 -openai 后缀，
-        # 还需剥掉其内部可能存在的 [EXPRESS] / [PAY] 前缀。
-        temp_base_for_openai = model[: -len(OPENAI_DIRECT_SUFFIX)]
-        if temp_base_for_openai.startswith(EXPRESS_PREFIX):
-            temp_base_for_openai = temp_base_for_openai[len(EXPRESS_PREFIX):]
-        if temp_base_for_openai.startswith(PAY_PREFIX):
-            temp_base_for_openai = temp_base_for_openai[len(PAY_PREFIX):]
-        base_model_name = temp_base_for_openai
+        base_model_name = base_model_name[: -len(OPENAI_DIRECT_SUFFIX)]
     elif is_auto_model:
         base_model_name = base_model_name[: -len("-auto")]
     elif is_grounded_search:

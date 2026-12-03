@@ -1,5 +1,6 @@
 """Gemini 响应收尾：安全设置选择、空响应判定、缓存与统计。"""
 import app.config.settings as settings
+from app.observability.redaction import format_key_id
 from app.utils import update_api_call_stats
 from app.utils.empty_response import is_empty_gemini_response
 from app.utils.logging import log
@@ -42,7 +43,7 @@ async def finalize_gemini_response(
 ):
     """Return (status, response); cache retention never owns delivery of a result."""
     response_content.set_model(model)
-    key_id = "key#" + str(hash(api_key) & 0xFFFFFF)
+    key_id = format_key_id(api_key)
 
     if is_empty_gemini_response(response_content):
         log(

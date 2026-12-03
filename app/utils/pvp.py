@@ -33,6 +33,7 @@ retry_state / 重试循环）都以"延迟导入 + 异常回退"方式使用本�
 from typing import Optional
 
 import app.config.settings as settings
+from app.observability.redaction import format_key_hex_id
 from app.utils.logging import log
 
 # PVP 模式下批间退避的抬高上限（秒）。与 compute_inter_batch_backoff
@@ -60,7 +61,7 @@ _last_logged_pin: Optional[str] = None
 
 
 def _key_id(api_key: str) -> str:
-    return f"key#{hash(api_key) & 0xFFFFFF:06x}"
+    return format_key_hex_id(api_key)
 
 
 def _pvp_key_selector() -> str:

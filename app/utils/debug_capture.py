@@ -14,37 +14,26 @@
 """
 import base64
 from dataclasses import asdict, is_dataclass
-from datetime import datetime, timezone
 from enum import Enum
 import json
 import math
 import os
 import pathlib
 import re
-import sys
 import tempfile
 from threading import Lock
 import zipfile
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import app.config.settings as settings
+from app.observability.context import get_current_attempt, get_current_request_report
+from app.observability.redaction import (
+    SENSITIVE_HEADERS,
+    SENSITIVE_QUERY_KEYS,
+    sanitize_headers,
+    sanitize_url,
+)
+from app.utils.request_registry import utc_now as _utc_now
 
-SENSITIVE_HEADERS = {
-    "authorization",
-    "proxy-authorization",
-    "x-api-key",
-    "x-goog-api-key",
-    "cookie",
-    "set-cookie",
-}
-SENSITIVE_QUERY_KEYS = {
-    "key",
-    "api_key",
-    "apikey",
-    "token",
-    "access_token",
-    "password",
-}
 _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _META_KEYS = (
     "request_id",
@@ -72,10 +61,6 @@ _META_KEYS = (
     "upstream_request_bytes",
     "size_bytes",
 )
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
 def is_debug_mode_enabled() -> bool:
@@ -118,40 +103,6 @@ def is_valid_request_id(request_id: str) -> bool:
 def sanitize_filename_segment(value: str, fallback: str = "unknown") -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value or "").strip()).strip("._-")
     return (cleaned[:48] or fallback)
-
-
-def sanitize_headers(headers) -> dict[str, str]:
-    """保留全部非敏感头，敏感凭据头统一脱敏。"""
-    if not headers:
-        return {}
-    items = headers.items() if isinstance(headers, dict) else headers
-    result: dict[str, str] = {}
-    for raw_k, raw_v in items:
-        key = raw_k.decode("latin-1") if isinstance(raw_k, (bytes, bytearray)) else str(raw_k)
-        val = raw_v.decode("latin-1") if isinstance(raw_v, (bytes, bytearray)) else str(raw_v)
-        if key.lower() in SENSITIVE_HEADERS:
-            result[key] = "[REDACTED]"
-        else:
-            result[key] = val
-    return result
-
-
-def sanitize_url(url: str) -> str:
-    """仅对 URL 查询串中的敏感参数脱敏，不截断路径或其它参数。"""
-    if not isinstance(url, str) or not url:
-        return ""
-    try:
-        parts = urlsplit(url)
-        if not parts.query:
-            return url
-        pairs = parse_qsl(parts.query, keep_blank_values=True)
-        redacted = [
-            (k, "[REDACTED]" if k.lower() in SENSITIVE_QUERY_KEYS else v)
-            for k, v in pairs
-        ]
-        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(redacted), parts.fragment))
-    except Exception:
-        return url
 
 
 def to_jsonable(value, _seen: set[int] | None = None):
@@ -221,16 +172,7 @@ def to_jsonable(value, _seen: set[int] | None = None):
         return f"<{type(value).__name__}>"
 
 
-def _protocol_label(path: str) -> str:
-    if "/responses" in path:
-        return "Responses"
-    if "/messages" in path:
-        return "Claude"
-    if "/models/" in path:
-        return "Gemini"
-    if "embedding" in path or "/vector/" in path:
-        return "Embedding"
-    return "Chat"
+from app.utils.request_params import protocol_label_from_path as _protocol_label
 
 
 class _PayloadAssembler:
@@ -251,182 +193,64 @@ class _PayloadAssembler:
     def _replace_reasoning(self, value: str):
         self.reasoning_parts = [value] if value else []
 
-    def _append_content(self, content, *, replace: bool):
-        if isinstance(content, str):
-            if replace:
-                self._replace_text(content)
-            elif content:
-                self.text_parts.append(content)
-        elif isinstance(content, list):
-            texts: list[str] = []
-            thinkings: list[str] = []
-            for part in content:
-                if not isinstance(part, dict):
-                    continue
-                ptype = part.get("type")
-                if ptype in {"text", "output_text"} and isinstance(part.get("text"), str):
-                    texts.append(part["text"])
-                elif ptype == "thinking" and isinstance(part.get("thinking"), str):
-                    thinkings.append(part["thinking"])
-                elif ptype in {"tool_use", "function_call"}:
-                    self.tool_calls.append(part)
-            if replace:
-                self._replace_text("".join(texts))
-                if thinkings:
-                    self._replace_reasoning("".join(thinkings))
-            else:
-                if texts:
-                    self.text_parts.append("".join(texts))
-                if thinkings:
-                    self.reasoning_parts.append("".join(thinkings))
-
     def observe(self, payload, *, stream: bool = False):
-        if not isinstance(payload, dict):
-            return
-        if isinstance(payload.get("usage"), dict):
-            self.usage = payload["usage"]
-        elif isinstance(payload.get("usageMetadata"), dict):
-            self.usage = payload["usageMetadata"]
-        elif isinstance(payload.get("usage_metadata"), dict):
-            self.usage = payload["usage_metadata"]
+        from app.observability.payload_inspector import inspect_payload
 
-        # 1. Gemini / Vertex GenAI candidates
-        for candidate in payload.get("candidates") or []:
-            if not isinstance(candidate, dict):
-                continue
-            parts = (candidate.get("content") or {}).get("parts") or []
-            for part in parts:
-                if not isinstance(part, dict):
-                    continue
-                text = part.get("text")
-                if isinstance(text, str) and text:
-                    if part.get("thought"):
-                        self.reasoning_parts.append(text)
-                    else:
-                        self.text_parts.append(text)
-                fc = part.get("functionCall") or part.get("function_call")
-                if isinstance(fc, dict):
-                    self.tool_calls.append(fc)
-            finish = candidate.get("finishReason") or candidate.get("finish_reason")
-            if finish:
-                self.finish_reason = str(finish)
+        obs = inspect_payload(payload, stream=stream)
+        if obs.raw_usage is not None:
+            self.usage = obs.raw_usage
 
-        # 2. OpenAI Chat Completions (stream delta or non-stream message)
-        for choice in payload.get("choices") or []:
-            if not isinstance(choice, dict):
-                continue
-            choice_idx = choice.get("index", 0)
-            is_delta = "delta" in choice
-            msg = choice.get("delta") if is_delta else choice.get("message")
-            if isinstance(msg, dict):
-                extra_google = (msg.get("extra_content") or {}).get("google") or {}
-                is_extra_thought = isinstance(extra_google, dict) and extra_google.get("thought") is True
-                if is_extra_thought and isinstance(msg.get("content"), str):
-                    if is_delta or stream:
-                        self.reasoning_parts.append(msg["content"])
-                    else:
-                        self._replace_reasoning(msg["content"])
-                else:
-                    self._append_content(msg.get("content"), replace=not (is_delta or stream))
-                reasoning_text = msg.get("reasoning_content")
-                if isinstance(reasoning_text, str):
-                    if is_delta or stream:
-                        self.reasoning_parts.append(reasoning_text)
-                    else:
-                        self._replace_reasoning(reasoning_text)
-                for pos, call in enumerate(msg.get("tool_calls") or []):
-                    if not isinstance(call, dict):
-                        continue
-                    if is_delta or stream:
-                        key = (choice_idx, call.get("index", pos))
-                        slot = self._openai_stream_tools.setdefault(
-                            key,
-                            {"id": "", "type": call.get("type", "function"), "function": {"name": "", "arguments": ""}},
-                        )
-                        if call.get("id"):
-                            slot["id"] = call["id"]
-                        if call.get("type"):
-                            slot["type"] = call["type"]
-                        fn = call.get("function") or {}
-                        if isinstance(fn, dict):
-                            if fn.get("name"):
-                                slot["function"]["name"] += str(fn["name"])
-                            if fn.get("arguments"):
-                                slot["function"]["arguments"] += str(fn["arguments"])
-                    else:
-                        self.tool_calls.append(call)
-            if choice.get("finish_reason"):
-                self.finish_reason = str(choice["finish_reason"])
+        for text, is_thinking, replace in obs.text_ops:
+            if is_thinking:
+                if replace:
+                    if text:
+                        self._replace_reasoning(text)
+                elif text:
+                    self.reasoning_parts.append(text)
+            else:
+                if replace:
+                    if text or not obs.preserve_thinking_if_empty:
+                        self._replace_text(text)
+                elif text:
+                    self.text_parts.append(text)
 
-        # 3. OpenAI Responses API & Anthropic Messages API
-        kind = payload.get("type", "")
-        if kind == "response.output_text.delta":
-            if isinstance(payload.get("delta"), str):
-                self.text_parts.append(payload["delta"])
-        elif kind == "response.reasoning_summary_text.delta":
-            if isinstance(payload.get("delta"), str):
-                self.reasoning_parts.append(payload["delta"])
-        elif kind in {"response.completed", "response.incomplete", "response.failed"}:
-            self.observe(payload.get("response"), stream=False)
-        elif kind == "content_block_start":
-            block = payload.get("content_block") or {}
-            if isinstance(block, dict) and block.get("type") == "tool_use":
-                idx = payload.get("index", len(self._anthropic_stream_tools))
-                self._anthropic_stream_tools[idx] = {
-                    "type": "tool_use",
-                    "id": block.get("id", ""),
-                    "name": block.get("name", ""),
-                    "input_raw": "",
-                    "input": block.get("input"),
-                }
-        elif kind == "content_block_delta":
-            delta = payload.get("delta") or {}
-            if isinstance(delta, dict):
-                if isinstance(delta.get("text"), str):
-                    self.text_parts.append(delta["text"])
-                if isinstance(delta.get("thinking"), str):
-                    self.reasoning_parts.append(delta["thinking"])
-                if isinstance(delta.get("partial_json"), str):
-                    idx = payload.get("index")
-                    if idx in self._anthropic_stream_tools:
-                        self._anthropic_stream_tools[idx]["input_raw"] += delta["partial_json"]
-        elif kind == "message_start":
-            self.observe(payload.get("message"), stream=False)
-        elif kind == "message_delta":
-            delta = payload.get("delta") or {}
-            if isinstance(delta, dict) and delta.get("stop_reason"):
-                self.finish_reason = str(delta["stop_reason"])
-        elif kind == "message":
-            self._append_content(payload.get("content"), replace=True)
-            if payload.get("stop_reason"):
-                self.finish_reason = str(payload["stop_reason"])
+        if obs.complete_tools:
+            if obs.preserve_thinking_if_empty:
+                self.tool_calls = list(obs.complete_tools)
+            else:
+                self.tool_calls.extend(obs.complete_tools)
 
-        if payload.get("object") == "response":
-            texts: list[str] = []
-            reasonings: list[str] = []
-            tools: list[dict] = []
-            for item in payload.get("output") or []:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("type") == "message":
-                    for part in item.get("content") or []:
-                        if isinstance(part, dict) and part.get("type") in {"text", "output_text"}:
-                            texts.append(str(part.get("text", "")))
-                elif item.get("type") == "reasoning":
-                    for part in item.get("summary") or []:
-                        if isinstance(part, dict) and part.get("text"):
-                            reasonings.append(str(part["text"]))
-                elif item.get("type") == "function_call":
-                    tools.append(item)
-            if texts:
-                self._replace_text("".join(texts))
-            if reasonings:
-                self._replace_reasoning("".join(reasonings))
-            if tools:
-                self.tool_calls = tools
-            finish = (payload.get("incomplete_details") or {}).get("reason") or payload.get("status")
-            if finish:
-                self.finish_reason = str(finish)
+        for choice_idx, call_idx, call in obs.openai_tool_deltas:
+            slot = self._openai_stream_tools.setdefault(
+                (choice_idx, call_idx),
+                {"id": "", "type": call.get("type", "function"), "function": {"name": "", "arguments": ""}},
+            )
+            if call.get("id"):
+                slot["id"] = call["id"]
+            if call.get("type"):
+                slot["type"] = call["type"]
+            fn = call.get("function") or {}
+            if isinstance(fn, dict):
+                if fn.get("name"):
+                    slot["function"]["name"] += str(fn["name"])
+                if fn.get("arguments"):
+                    slot["function"]["arguments"] += str(fn["arguments"])
+
+        for idx, block in obs.anthropic_tool_starts:
+            self._anthropic_stream_tools[idx] = {
+                "type": "tool_use",
+                "id": block.get("id", ""),
+                "name": block.get("name", ""),
+                "input_raw": "",
+                "input": block.get("input"),
+            }
+
+        for idx, partial_json in obs.anthropic_tool_deltas:
+            if idx in self._anthropic_stream_tools:
+                self._anthropic_stream_tools[idx]["input_raw"] += partial_json
+
+        if obs.finish_reason:
+            self.finish_reason = obs.finish_reason
 
     def build(self) -> dict:
         tools = list(self.tool_calls)
@@ -1219,15 +1043,11 @@ debug_capture_store = DebugCaptureStore()
 
 
 def _active_capture_and_attempt() -> tuple[RequestDebugCapture | None, str]:
-    log_mod = sys.modules.get("app.utils.logging")
-    ctx_report = getattr(log_mod, "_current_request_report", None)
-    report = ctx_report.get() if ctx_report is not None else None
+    report = get_current_request_report()
     capture = getattr(report, "debug_capture", None) if report is not None else None
     if capture is None:
         return None, ""
-    up_mod = sys.modules.get("app.utils.upstream_reporting")
-    ctx_attempt = getattr(up_mod, "_current_attempt", None)
-    attempt = ctx_attempt.get() if ctx_attempt is not None else None
+    attempt = get_current_attempt()
     attempt_id = attempt.get("attempt_id", "") if isinstance(attempt, dict) else ""
     if not attempt_id:
         attempt_id = f"{capture.request_id}-upstream"
@@ -1240,16 +1060,6 @@ def record_upstream_request(*, method: str, url: str, headers=None, body=None):
         return
     try:
         capture.record_upstream_request(attempt_id, method=method, url=url, headers=headers, body=body)
-    except Exception:
-        pass
-
-
-def record_upstream_response_meta(*, status_code=None, headers=None):
-    capture, attempt_id = _active_capture_and_attempt()
-    if capture is None:
-        return
-    try:
-        capture.record_upstream_response_meta(attempt_id, status_code=status_code, headers=headers)
     except Exception:
         pass
 

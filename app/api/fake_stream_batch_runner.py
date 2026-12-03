@@ -41,14 +41,8 @@ def _fake_stream_keepalive_chunk(*, chat_request, is_gemini: bool):
     return openAI_from_text(model=chat_request.model, content="", stream=True)
 
 
-async def _jittered_keepalive_interval(base: float) -> float:
-    """Return a jittered keepalive interval.
-
-    Previous code used a fixed `settings.FAKE_STREAMING_INTERVAL` (1s
-    default).  A 1Hz signal in SSE timing is trivially detectable as
-    "this is a proxy".  We add ±25% jitter so the interval distribution
-    looks more like real network-induced variance.
-    """
+def _jittered_keepalive_interval(base: float) -> float:
+    """Return a jittered keepalive interval (±25% to avoid fixed 1Hz cadence)."""
     if base <= 0:
         return base
     return base * random.uniform(0.75, 1.25)
@@ -59,26 +53,21 @@ async def run_fake_stream_batch_until_success(
     tasks,
     tasks_map,
     chat_request,
-    response_cache_manager,
-    cache_key: str,
     is_gemini: bool,
     empty_response_count: int,
     settings,
+    response_cache_manager=None,
+    cache_key: str = "",
 ):
     """Run a fake-stream batch and yield keepalive/final chunks plus a summary."""
-    # Resource fix: this is an async generator — when the client disconnects
-    # mid-stream the generator is closed at a `yield` and every keyed
-    # upstream task still in flight became an orphan (the success-path
-    # cancel at the bottom never runs).  Cancel the batch on ANY abnormal
-    # exit (CancelledError / GeneratorExit) before re-raising.
+    del response_cache_manager, cache_key  # 保留参数签名兼容既有调用方与单测
     try:
         yield "chunk", _fake_stream_keepalive_chunk(
             chat_request=chat_request, is_gemini=is_gemini
         )
 
         while tasks:
-            # Jittered interval to avoid 1Hz fixed-pattern detection.
-            wait_interval = await _jittered_keepalive_interval(
+            wait_interval = _jittered_keepalive_interval(
                 settings.FAKE_STREAMING_INTERVAL
             )
             done, _ = await asyncio.wait(

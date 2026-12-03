@@ -1,6 +1,5 @@
 """非流式协议转换：chat 响应 → Responses / Claude 响应。"""
 import json
-from uuid import uuid4
 from typing import Any, Dict, List
 
 from app.utils.protocol_common import (
@@ -12,9 +11,11 @@ from app.utils.protocol_common import (
 )
 from app.utils.stealth import (
     gen_anthropic_message_id,
+    gen_anthropic_tool_use_id,
     gen_openai_message_id,
     gen_openai_response_id,
     gen_responses_function_call_id,
+    gen_responses_reasoning_id,
 )
 
 
@@ -44,7 +45,7 @@ def openai_chat_to_response_api(
 
     if message.get("reasoning_content"):
         output_items.append({
-            "id": "rs_" + uuid4().hex, "type": "reasoning", "status": status,
+            "id": gen_responses_reasoning_id(), "type": "reasoning", "status": status,
             "summary": [{"type": "summary_text", "text": message["reasoning_content"]}],
         })
 
@@ -158,7 +159,7 @@ def openai_chat_to_claude_response(chat_response: Dict[str, Any]) -> Dict[str, A
         content.append(
             {
                 "type": "tool_use",
-                "id": tool_call.get("id", f"toolu_{_now_ts()}"),
+                "id": tool_call.get("id") or gen_anthropic_tool_use_id(),
                 "name": function_data.get("name"),
                 "input": tool_input,
             }

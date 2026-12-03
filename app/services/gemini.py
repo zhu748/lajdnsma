@@ -18,6 +18,7 @@ from app.services.gemini_payload import (
     sanitize_gemini_schema,
 )
 
+from app.observability.redaction import format_key_id
 from app.utils.http_client import get_async_client, UPSTREAM_TIMEOUT
 from app.utils.logging import log
 from app.utils.model_mapping import (
@@ -35,6 +36,7 @@ from app.utils.prefill_echo import (
 )
 from app.utils.sse import iter_sse_json
 from app.utils.thinking import (
+    REASONING_EFFORT_BUDGETS,
     apply_thinking_override,
     sanitize_thinking_for_model,
 )
@@ -142,7 +144,7 @@ def _key_log_id(api_key: str) -> str:
     # Don't log raw key prefix (AIzaSy12 is a recognisable Gemini
     # key prefix).  Use a stable hash so the same key still shows
     # up as the same identifier in the dashboard.
-    return "key#" + str(hash(api_key) & 0xFFFFFF)
+    return format_key_id(api_key)
 
 
 class GeminiResponseWrapper:
@@ -321,7 +323,7 @@ class GeminiClient:
                 "开启联网搜索模式",
                 # Use hash-based key id instead of prefix (which is a
                 # highly-recognisable Gemini key prefix `AIzaSy12`).
-                extra={"key": "key#" + str(hash(self.api_key) & 0xFFFFFF), "model": request.model},
+                extra={"key": format_key_id(self.api_key), "model": request.model},
             )
 
             data.setdefault("tools", []).append({"google_search": {}})
@@ -354,55 +356,27 @@ class GeminiClient:
         if format_type == "gemini":
             set_current_prefill_echo(_prefill_echo)
 
-        _pre_gen = data.get("generationConfig") if isinstance(data, dict) else None
-        _pre_tc = _pre_gen.get("thinkingConfig") if isinstance(_pre_gen, dict) else None
-        _had_budget_before_override = isinstance(_pre_tc, dict) and "thinkingBudget" in _pre_tc
-
-        # 最高思考强度覆盖（见 app/utils/thinking.py）：
-        # 对两条路径（Gemini 原生 payload / OpenAI 转换产物）的最终 data
-        # 统一应用。此时 model 已完成 -search 后缀剥离，家族判定准确。
-        # 无覆盖时（返回 None）不改动任何内容，保持请求原样透传。
         apply_thinking_override(model, data)
-
-        _mid_gen = data.get("generationConfig") if isinstance(data, dict) else None
-        _mid_tc = _mid_gen.get("thinkingConfig") if isinstance(_mid_gen, dict) else None
-        _mid_has_budget = isinstance(_mid_tc, dict) and "thinkingBudget" in _mid_tc
-        _mid_has_level = isinstance(_mid_tc, dict) and "thinkingLevel" in _mid_tc
-
-        # 等级制模型（3.x/4.x）防呆净化：无论 budget 来自代理合成
-        # （reasoning_effort / thinking_budget 换算）还是客户端直发，
-        # 4.x 携带 thinkingBudget 都会 400 —— 就近换算为 thinkingLevel。
-        # 2.5 系 budget 家族不受影响；ENABLE_THINKING 关闭时不生效。
-        sanitize_thinking_for_model(model, data)
+        sanitized_budget = sanitize_thinking_for_model(model, data)
 
         try:
             from app.utils.thinking import determine_thinking_source
             from app.utils.request_params import extract_gemini_upstream_params
             from app.utils.upstream_reporting import record_request_params
 
-            _final_gen = data.get("generationConfig") if isinstance(data, dict) else None
-            _final_tc = _final_gen.get("thinkingConfig") if isinstance(_final_gen, dict) else None
-            _sanitized_budget = bool(
-                _mid_has_budget
-                and not _mid_has_level
-                and isinstance(_final_tc, dict)
-                and "thinkingLevel" in _final_tc
-            ) or bool(
-                (_had_budget_before_override or _mid_has_budget)
-                and not (isinstance(_final_tc, dict) and "thinkingBudget" in _final_tc)
-                and isinstance(data, dict)
-            )
-            _thinking_source = determine_thinking_source(
+            final_gen = data.get("generationConfig") if isinstance(data, dict) else None
+            final_tc = final_gen.get("thinkingConfig") if isinstance(final_gen, dict) else None
+            thinking_source = determine_thinking_source(
                 model,
-                _final_tc if isinstance(_final_tc, dict) else None,
-                sanitized_budget=_sanitized_budget and (isinstance(_final_tc, dict) and "thinkingLevel" in _final_tc),
+                final_tc if isinstance(final_tc, dict) else None,
+                sanitized_budget=bool(sanitized_budget),
             )
             record_request_params(
                 extract_gemini_upstream_params(
                     data,
                     model=model,
                     api_version=api_version,
-                    thinking_source=_thinking_source,
+                    thinking_source=thinking_source,
                     prefill_fixed=bool(_prefill_echo or get_current_prefill_echo()),
                 )
             )
@@ -432,25 +406,13 @@ class GeminiClient:
         }
         thinking_config = {}
         if settings.ENABLE_THINKING:
-            # Map OpenAI's `reasoning_effort` (low/medium/high) to a
-            # Gemini `thinkingBudget`.  OpenAI clients (e.g. o1-style
-            # prompts sent via the chat completions API) set this field
-            # to control reasoning depth; previously we silently
-            # ignored it, which caused high-effort requests to
-            # produce low-budget reasoning.  Only honour it when the
-            # caller didn't set an explicit `thinking_budget`
-            # (explicit budget wins).
             if (
                 request.thinking_budget is None
                 and getattr(request, "reasoning_effort", None)
-                and request.reasoning_effort.lower() in {"low", "medium", "high"}
+                and request.reasoning_effort.lower() in REASONING_EFFORT_BUDGETS
             ):
                 effort = request.reasoning_effort.lower()
-                # Heuristic mapping: low ~ 1024, medium ~ 8192,
-                # high ~ 24576 (Gemini's cap).  Real values depend on
-                # the model but these are sensible defaults.
-                effort_budget = {"low": 1024, "medium": 8192, "high": GEMINI_MAX_THINKING_BUDGET}[effort]
-                thinking_config["thinkingBudget"] = effort_budget
+                thinking_config["thinkingBudget"] = REASONING_EFFORT_BUDGETS[effort]
 
             if request.thinking_budget is not None:
                 thinking_config["thinkingBudget"] = _clamp_thinking_budget(

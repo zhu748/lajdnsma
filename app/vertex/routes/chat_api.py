@@ -15,7 +15,6 @@ Direct 全链路 + auto 模式 + Gemini 调用混作一团，另有 ~280 行 Ope
 - chat_api.close_cached_openai_clients 可导入（app/main.py lifespan）
 """
 import asyncio
-import json
 import random
 
 from fastapi import APIRouter, Depends, Request
@@ -257,17 +256,13 @@ async def _handle_auto_model(
             content=create_openai_error_response(500, err_msg, "server_error"),
         )
     elif request.stream:
-        # This is the final error handling for auto-mode if all attempts fail AND it was a streaming request
         async def final_auto_error_stream():
+            from app.vertex.fake_stream import sse_error_and_done
+
             err_content = create_openai_error_response(500, err_msg, "server_error")
-            json_payload_final_auto_error = json.dumps(err_content)
-            # Log the final error being sent to client after all auto-retries failed
-            vertex_log(
-                "debug",
-                f"自动路由全部失败，正在返回最终错误响应",
-            )
-            yield f"data: {json_payload_final_auto_error}\n\n"
-            yield "data: [DONE]\n\n"
+            vertex_log("debug", "自动路由全部失败，正在返回最终错误响应")
+            for chunk in sse_error_and_done(err_content):
+                yield chunk
 
         return StreamingResponse(
             final_auto_error_stream(), media_type="text/event-stream"
@@ -298,22 +293,16 @@ def _apply_thinking_and_tools_overrides(
         generation_config["system_instruction"] = ENCRYPTION_INSTRUCTIONS_PLACEHOLDER
         current_prompt_func = create_encrypted_full_gemini_prompt
     elif flags.is_nothinking_model:
-        # 为 gemini-2.5-pro-preview-06-05 设置特定的 thinking_budget
         if base_model_name == "gemini-2.5-pro-preview-06-05":
             generation_config["thinking_config"] = {"thinking_budget": 128}
         else:
             generation_config["thinking_config"] = {"thinking_budget": 0}
     elif flags.is_max_thinking_model:
-        # 为 gemini-2.5-pro-preview-06-05 设置特定的 thinking_budget
         if base_model_name == "gemini-2.5-pro-preview-06-05":
             generation_config["thinking_config"] = {"thinking_budget": 32768}
         else:
             generation_config["thinking_config"] = {"thinking_budget": 24576}
 
-    # 最高思考强度全局覆盖（与 Gemini API 路径共享策略：
-    # app/utils/thinking.py）。显式 -nothinking / -max 后缀是用户
-    # 请求级的明确意图，优先级更高，不进行覆盖；其余模型统一
-    # 应用「按模型指定等级 > 全局最高档」的覆盖策略。
     if not (flags.is_nothinking_model or flags.is_max_thinking_model):
         apply_thinking_override_genai(base_model_name, generation_config)
 
@@ -336,29 +325,44 @@ async def chat_completions(
     retained_client = None
     transferred = False
     try:
-        # Standalone Vertex requests also require nested content/tool validation.
         try:
-            messages = normalize_chat_messages([m.model_dump(exclude_unset=True) for m in request.messages])
-            request = request.model_copy(update={"messages": [OpenAIMessage.model_validate(m) for m in messages]})
+            messages = normalize_chat_messages(
+                [m.model_dump(exclude_unset=True) for m in request.messages]
+            )
+            request = request.model_copy(
+                update={"messages": [OpenAIMessage.model_validate(m) for m in messages]}
+            )
         except ValueError as exc:
             raise NativeRequestError(str(exc)) from exc
         credential_manager_instance = get_credential_manager(fastapi_request)
 
-        # 模型名解析：标志位 + 剥离前后缀后的基础模型名
         flags = parse_model_request(request.model)
-        if flags.is_openai_direct_model and request.stream and getattr(settings, "FAKE_STREAMING", False) and request.n not in (None, 1):
-            raise NativeRequestError("Vertex fake streaming currently supports n=1 only")
-        if not flags.is_openai_direct_model:
-            if request.n not in (None, 1):
-                raise NativeRequestError("Native Vertex currently supports n=1 only")
-            has_tools = bool(getattr(request, "tools", None)) or any(
-                getattr(message, "tool_calls", None) or message.role == "tool"
-                for message in request.messages
+        if flags.is_openai_direct_model:
+            if (
+                request.stream
+                and getattr(settings, "FAKE_STREAMING", False)
+                and request.n not in (None, 1)
+            ):
+                raise NativeRequestError("Vertex fake streaming currently supports n=1 only")
+            return await handle_openai_direct_request(
+                request, credential_manager_instance, flags.base_model_name
             )
-            if has_tools and (flags.is_encrypted_model or flags.is_encrypted_full_model or flags.is_auto_model):
-                raise NativeRequestError("Tool calling requires a plain native Vertex model or the -openai route")
 
-        # -nothinking / -max 后缀的模型白名单校验
+        if request.n not in (None, 1):
+            raise NativeRequestError("Native Vertex currently supports n=1 only")
+        has_tools = bool(getattr(request, "tools", None)) or any(
+            getattr(message, "tool_calls", None) or message.role == "tool"
+            for message in request.messages
+        )
+        if has_tools and (
+            flags.is_encrypted_model
+            or flags.is_encrypted_full_model
+            or flags.is_auto_model
+        ):
+            raise NativeRequestError(
+                "Tool calling requires a plain native Vertex model or the -openai route"
+            )
+
         variant_error = validate_special_variants(request.model, flags)
         if variant_error:
             return JSONResponse(
@@ -368,28 +372,18 @@ async def chat_completions(
                 ),
             )
 
-        generation_config = {} if flags.is_openai_direct_model else create_generation_config(request)
+        generation_config = create_generation_config(request)
 
-        # --- 客户端选择（OpenAI Direct 自带客户端，走独立分支） ---
-        client_to_use = None
-        if not flags.is_openai_direct_model:
-            if flags.is_express_model_request:
-                client_to_use, error_response = _resolve_express_client(
-                    request.model, flags.base_model_name
-                )
-            else:
-                client_to_use, error_response = _resolve_sa_client(
-                    credential_manager_instance, request.model
-                )
-            if client_to_use is None:
-                # 特殊情况：Express/SA 之外的路径本不会到这里，兜底防御
-                return error_response
-
-        # --- 三路分派 ---
-        if flags.is_openai_direct_model:
-            return await handle_openai_direct_request(
-                request, credential_manager_instance, flags.base_model_name
+        if flags.is_express_model_request:
+            client_to_use, error_response = _resolve_express_client(
+                request.model, flags.base_model_name
             )
+        else:
+            client_to_use, error_response = _resolve_sa_client(
+                credential_manager_instance, request.model
+            )
+        if client_to_use is None:
+            return error_response
 
         client_pool.retain(client_to_use)
         retained_client = client_to_use

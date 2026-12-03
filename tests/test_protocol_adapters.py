@@ -18,6 +18,8 @@ fake_utils = types.ModuleType("app.utils")
 fake_utils.__path__ = [str(Path(__file__).resolve().parents[1] / "app" / "utils")]
 fake_sse = types.ModuleType("app.utils.sse")
 fake_sse.sse_data = lambda payload: f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+fake_sse.sse_text = lambda data: f"data: {data}\n\n"
+fake_sse.sse_done = lambda: "data: [DONE]\n\n"
 fake_sse.sse_event = lambda event, payload: f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
@@ -28,6 +30,10 @@ class ChatCompletionRequest:
 
 
 fake_schemas.ChatCompletionRequest = ChatCompletionRequest
+_SAVED_MODULES = {
+    name: sys.modules.get(name)
+    for name in ("app", "app.models", "app.utils", "app.models.schemas", "app.utils.sse")
+}
 sys.modules.setdefault("app", fake_app)
 sys.modules.setdefault("app.models", fake_models)
 sys.modules.setdefault("app.utils", fake_utils)
@@ -40,7 +46,14 @@ FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 SPEC = importlib.util.spec_from_file_location("protocol_adapters", MODULE_PATH)
 protocol_adapters = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
-SPEC.loader.exec_module(protocol_adapters)
+try:
+    SPEC.loader.exec_module(protocol_adapters)
+finally:
+    for _name, _prev in _SAVED_MODULES.items():
+        if _prev is None:
+            sys.modules.pop(_name, None)
+        else:
+            sys.modules[_name] = _prev
 
 claude_request_to_chat_request = protocol_adapters.claude_request_to_chat_request
 openai_chat_to_claude_response = protocol_adapters.openai_chat_to_claude_response

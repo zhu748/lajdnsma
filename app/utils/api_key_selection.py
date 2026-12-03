@@ -2,6 +2,7 @@
 from typing import List, Optional
 
 import app.config.settings as settings
+from app.observability.redaction import format_key_hex_id, format_key_id
 from app.utils.logging import log
 from app.utils.stats import (
     get_api_key_usage,
@@ -42,12 +43,107 @@ def effective_max_retries() -> int:
 
 
 def _key_hash(api_key: str) -> str:
-    return f"key#{hash(api_key) & 0xFFFFFF:06x}"
+    return format_key_hex_id(api_key)
 
 
 def _record_key_decision(api_key, reason, decision, request_type, model):
-    log("info", reason, extra={"event": "key_decision", "key": "key#" + str(hash(api_key) & 0xFFFFFF),
-                              "reason": reason, "decision": decision, "request_type": request_type, "model": model})
+    log(
+        "info",
+        reason,
+        extra={
+            "event": "key_decision",
+            "key": format_key_id(api_key),
+            "reason": reason,
+            "decision": decision,
+            "request_type": request_type,
+            "model": model,
+        },
+    )
+
+
+async def _advance_sticky_if_supported(key_manager) -> None:
+    advance = getattr(key_manager, "advance_sticky_key", None)
+    if advance is not None:
+        await advance()
+
+
+async def _is_key_eligible(
+    api_key: str,
+    *,
+    rpm_threshold: int,
+    request_type: str,
+    model: str,
+    is_preferred: bool,
+    key_manager=None,
+) -> bool:
+    """三重校验（冷却 / RPM 保护阈值 / 每日限额），统一亲和与轮换两阶段语义。"""
+    if await is_key_cooled_down(api_key):
+        reason = (
+            "上一批密钥已进入冷却，重新选择可用密钥"
+            if is_preferred
+            else "密钥处于冷却，跳过并重新选择"
+        )
+        _record_key_decision(api_key, reason, "skip", request_type, model)
+        return False
+
+    try:
+        last_minute = get_calls_last_minute_for_key(api_key)
+    except Exception:
+        last_minute = 0
+    if last_minute >= rpm_threshold:
+        msg = (
+            f"密钥 {_key_hash(api_key)} 每分钟已请求 {last_minute}/{MAX_OUTBOUND_RPM} 次，亲和重试让位于限流保护"
+            if is_preferred
+            else f"密钥 {_key_hash(api_key)} 最近 60 秒已请求 {last_minute}/{MAX_OUTBOUND_RPM} 次，暂时跳过"
+        )
+        log(
+            "info",
+            msg,
+            extra={
+                "key": format_key_id(api_key),
+                "event": "key_decision",
+                "decision": "skip",
+                "reason": "密钥 RPM 达到保护阈值，重新选择可用密钥",
+                "request_type": request_type,
+                "model": model,
+            },
+        )
+        if not is_preferred and key_manager is not None:
+            await _advance_sticky_if_supported(key_manager)
+        return False
+
+    usage = await get_api_key_usage(settings.api_call_stats, api_key)
+    if usage >= settings.API_KEY_DAILY_LIMIT:
+        if is_preferred:
+            _record_key_decision(
+                api_key,
+                "上一批密钥已达本地周期额度，重新选择可用密钥",
+                "skip",
+                request_type,
+                model,
+            )
+        else:
+            log(
+                "warning",
+                f"密钥 {_key_hash(api_key)} 已达每日限额（{usage}/{settings.API_KEY_DAILY_LIMIT}）",
+                extra={
+                    "key": format_key_id(api_key),
+                    "request_type": request_type,
+                    "model": model,
+                },
+            )
+            _record_key_decision(
+                api_key,
+                "密钥已达本地周期额度，跳过并重新选择",
+                "skip",
+                request_type,
+                model,
+            )
+            if key_manager is not None:
+                await _advance_sticky_if_supported(key_manager)
+        return False
+
+    return True
 
 
 async def select_valid_api_keys(
@@ -101,9 +197,6 @@ async def select_valid_api_keys(
     唯二例外：钉住 key 已死（401/403）→ 返回空列表提前终止；选择器
     无法解析 → 回落到正常轮换（warn-once，不 fail-closed）。
     """
-    # ------------------------------------------------------------------
-    # Round 8: PVP 模式 —— 钉住指定 key，优先级高于一切轮换/亲和逻辑。
-    # ------------------------------------------------------------------
     pvp = _try_import_pvp()
     if pvp is not None and pvp.is_pvp_enabled():
         pinned = pvp.resolve_pvp_key(key_manager)
@@ -111,148 +204,61 @@ async def select_valid_api_keys(
             if pvp.is_pvp_key_dead(pinned):
                 pvp.log_dead_key_abort(pinned)
                 return []
-            _record_key_decision(pinned, 'PVP 指定密钥，保持当前密钥重试', 'pinned', request_type, model)
+            _record_key_decision(pinned, "PVP 指定密钥，保持当前密钥重试", "pinned", request_type, model)
             return [pinned]
-        # 解析失败：resolve_pvp_key 内部已 warn-once，此处回落到
-        # 亲和 + 轮换的既有路径，绝不因 PVP 配置问题拒绝服务。
 
     valid_keys: List[str] = []
-    # 本轮已入选 valid_keys 的 key（亲和 + 轮换共用，防重复入选）
     selected_keys = set()
-    # 轮换循环的环检测：仅记录 get_available_key 返回过的 key。
-    # 注意不能与亲和阶段共用 —— 亲和阶段被跳过的 key（如刚被打成
-    # 429）若混入环检测集，正常轮换循环一碰到它就会误判"已试完全
-    # 部 key"而提前 break，池内其余健康 key 全部被无视。
     rotation_tried = set()
-
     rpm_threshold = max(1, int(MAX_OUTBOUND_RPM * OUTBOUND_RPM_BACKOFF_FRACTION))
 
-    # ------------------------------------------------------------------
-    # Round 7: key 亲和阶段 —— 优先重用上一批非配额耗尽失败的 key。
-    # ------------------------------------------------------------------
     if preferred_keys:
         for api_key in preferred_keys[:batch_num]:
             if api_key in selected_keys:
                 continue
-
-            # 三重校验与正常路径完全一致：期间被并发请求冷却（429）、
-            # RPM 达阈值（分钟级配额耗尽）、日额度耗尽 → 都属于
-            # "配额耗尽"，放弃亲和、正常轮换。
-            if await is_key_cooled_down(api_key):
-                _record_key_decision(api_key, '上一批密钥已进入冷却，重新选择可用密钥', 'skip', request_type, model)
-                continue
-            try:
-                last_minute = get_calls_last_minute_for_key(api_key)
-            except Exception:
-                last_minute = 0
-            if last_minute >= rpm_threshold:
-                log(
-                    "info",
-                    f"密钥 {_key_hash(api_key)} 每分钟已请求 {last_minute}/{MAX_OUTBOUND_RPM} 次，亲和重试让位于限流保护",
-                    extra={
-                        "key": "key#" + str(hash(api_key) & 0xFFFFFF),
-                        "event": "key_decision", "decision": "skip", "reason": "密钥 RPM 达到保护阈值，重新选择可用密钥",
-                        "request_type": request_type,
-                        "model": model,
-                    },
-                )
-                continue
-            usage = await get_api_key_usage(settings.api_call_stats, api_key)
-            if usage >= settings.API_KEY_DAILY_LIMIT:
-                _record_key_decision(api_key, '上一批密钥已达本地周期额度，重新选择可用密钥', 'skip', request_type, model)
-                continue
-            valid_keys.append(api_key)
-            selected_keys.add(api_key)
+            if await _is_key_eligible(
+                api_key,
+                rpm_threshold=rpm_threshold,
+                request_type=request_type,
+                model=model,
+                is_preferred=True,
+            ):
+                valid_keys.append(api_key)
+                selected_keys.add(api_key)
 
         if valid_keys:
             for api_key in valid_keys:
-                _record_key_decision(api_key, '暂时性故障或空响应，继续使用原密钥', 'reuse', request_type, model)
+                _record_key_decision(api_key, "暂时性故障或空响应，继续使用原密钥", "reuse", request_type, model)
             log(
                 "info",
                 f"密钥亲和重试：继续使用 {', '.join(_key_hash(k) for k in valid_keys)}（暂时性错误，配额尚未耗尽）",
                 extra={"request_type": request_type, "model": model},
             )
-            # 整批都由 preferred 组成：不额外轮换其他 key。
             return valid_keys
-        # preferred 全部不可用 → 回落到正常选择路径（下方）。
 
     while len(valid_keys) < batch_num:
         api_key = await key_manager.get_available_key()
-        if not api_key:
+        if not api_key or api_key in rotation_tried:
             break
-
-        if api_key in rotation_tried:
-            # get_available_key 返回了本轮已评估过的 key → 已绕池一
-            # 周，不再死循环（polling 模式下栈空重洗；fill 模式下栈顶
-            # 不变）。
-            break
-
         rotation_tried.add(api_key)
-
-        # 亲和阶段已入选的 key 不重复入选（例如 fill 模式下轮换栈顶
-        # 就是 preferred key 本身）。
         if api_key in selected_keys:
             continue
 
-        # Skip keys on cooldown (Round 7 起：429 配额耗尽与 401/403 密钥失效)。
-        if await is_key_cooled_down(api_key):
-            # 冷却中的 key 在 fill 模式下会被 get_available_key 内部
-            # 自行 pop（见 _get_available_key_fill），此处 continue 后
-            # 下一轮拿到的是新栈顶，无需额外处理。
-            _record_key_decision(api_key, '密钥处于冷却，跳过并重新选择', 'skip', request_type, model)
-            continue
-
-        # Skip keys whose last-minute call count is at or above the RPM
-        # safety threshold (avoid hitting upstream RPM cap).
-        try:
-            last_minute = get_calls_last_minute_for_key(api_key)
-        except Exception:
-            last_minute = 0
-        if last_minute >= rpm_threshold:
-            log(
-                "info",
-                f"密钥 key#{hash(api_key) & 0xFFFFFF:06x} 最近 60 秒已请求 {last_minute}/{MAX_OUTBOUND_RPM} 次，暂时跳过",
-                extra={
-                    "key": "key#" + str(hash(api_key) & 0xFFFFFF),
-                    "event": "key_decision", "decision": "skip", "reason": "密钥 RPM 达到保护阈值，重新选择可用密钥",
-                    "request_type": request_type,
-                    "model": model,
-                },
-            )
-            # Round 6 fix: 让出粘滞位，使本轮能尝试后续健康 key。
-            # （polling 模式下 get_available_key 本身就是 pop 语义，
-            #  advance 是 no-op。）
-            advance = getattr(key_manager, "advance_sticky_key", None)
-            if advance is not None:
-                await advance()
-            continue
-
-        usage = await get_api_key_usage(settings.api_call_stats, api_key)
-        if usage < settings.API_KEY_DAILY_LIMIT:
-            _record_key_decision(api_key, '按当前轮换策略选取可用密钥', 'select', request_type, model)
+        if await _is_key_eligible(
+            api_key,
+            rpm_threshold=rpm_threshold,
+            request_type=request_type,
+            model=model,
+            is_preferred=False,
+            key_manager=key_manager,
+        ):
+            _record_key_decision(api_key, "按当前轮换策略选取可用密钥", "select", request_type, model)
             valid_keys.append(api_key)
-            continue
-
-        log(
-            "warning",
-            f"密钥 key#{hash(api_key) & 0xFFFFFF:06x} 已达每日限额（{usage}/{settings.API_KEY_DAILY_LIMIT}）",
-            extra={
-                "key": "key#" + str(hash(api_key) & 0xFFFFFF),
-                "request_type": request_type,
-                "model": model,
-            },
-        )
-        _record_key_decision(api_key, '密钥已达本地周期额度，跳过并重新选择', 'skip', request_type, model)
-        # 日额度已满的 key 同样让出粘滞位（fill 模式下 get_available_key
-        # 的下一次调用也会 pop 它，这里显式 advance 保证本轮立即生效）。
-        advance = getattr(key_manager, "advance_sticky_key", None)
-        if advance is not None:
-            await advance()
 
     if not valid_keys:
         log(
             "warning",
-            f"无可用密钥：均处于冷却中，或已达每分钟/每日限额",
+            "无可用密钥：均处于冷却中，或已达每分钟/每日限额",
             extra={"request_type": request_type, "model": model},
         )
 

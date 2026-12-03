@@ -2,9 +2,10 @@
 import base64
 import binascii
 import json
-import uuid
 
 from google.genai import types
+
+from app.utils.stealth import gen_openai_tool_call_id
 
 
 class NativeRequestError(ValueError):
@@ -73,7 +74,7 @@ def candidate_tool_calls(candidate, *, index_offset=None):
         if function is None:
             continue
         call = {
-            "id": getattr(function, "id", None) or "call_" + uuid.uuid4().hex,
+            "id": getattr(function, "id", None) or gen_openai_tool_call_id(function.name),
             "type": "function",
             "function": {"name": function.name, "arguments": json.dumps(function.args or {}, ensure_ascii=False)},
         }

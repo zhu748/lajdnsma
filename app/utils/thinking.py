@@ -50,9 +50,10 @@ from app.utils.logging import log
 
 _VALID_LEVELS = ("minimal", "low", "medium", "high")
 
-# 等级 → 2.5 系列 budget 换算（与 gemini.py 的 reasoning_effort
-# 启发式映射保持一致：low≈1024 / medium≈8192 / high=24576）。
-_LEVEL_TO_BUDGET = {"low": 1024, "medium": 8192, "high": 24576}
+# 等级 → 2.5 系列 budget 换算（全局单一定义，供 thinking.py 与 gemini.py 共享：
+# low≈1024 / medium≈8192 / high=24576）。
+REASONING_EFFORT_BUDGETS = {"low": 1024, "medium": 8192, "high": 24576}
+_LEVEL_TO_BUDGET = REASONING_EFFORT_BUDGETS
 
 # "关闭思考"的用户写法
 _OFF_VALUES = ("off", "none", "disable", "disabled")
@@ -111,53 +112,34 @@ def _model_family(model_lower: str):
         if kw in model_lower:
             return None
 
-    # nano-banana 家族（3.x 世代图像模型，支持 thinkingLevel）：
-    #   nano-banana-pro* → Gemini 3 Pro Image（Nano Banana Pro）
-    #   nano-banana-2*   → Gemini 3 Flash Image（Nano Banana 2 / 2.1）
-    #   裸 nano-banana（无编号）→ gemini-2.5-flash-image，2.5 图像不支持思考。
     if "nano-banana" in model_lower:
         if "nano-banana-pro" in model_lower or "nano-banana-2" in model_lower:
             return "level"
         return None
 
-    # robotics-er（具身推理）：官方标注支持 minimal~high 等级
     if "robotics-er" in model_lower:
         return "level"
 
     major = _major_version(model_lower)
 
     if major is None:
-        # gemini-flash-latest / gemini-pro-latest 等官方别名：指向最新
-        # 世代（3.x/4.x），走等级制（绝不发送 budget，防止指向 4.x 时 400）。
         if model_lower.startswith("gemini-") and model_lower.endswith("-latest"):
             return "level"
         return None
 
     if major >= 3:
-        # 3.x / 4.x 及未来世代：等级制。
-        # 注意 4.x 对 thinkingBudget 直接 400，3.x 虽向后兼容 budget，
-        # 但统一走等级最安全、行为一致。
         return "level"
 
     if major == 2:
-        # 仅 2.5 系列支持 thinkingBudget；2.0 及更早不支持任何思考参数
-        if "gemini-2.5" not in model_lower:
+        if "gemini-2.5" not in model_lower or "-image" in model_lower:
             return None
-        # 2.5 世代图像模型不支持思考参数（3.x 世代才支持）
-        if "-image" in model_lower:
-            return None
-        if "-pro" in model_lower:
-            return "budget-pro"
-        return "budget-flash"
+        return "budget-pro" if "-pro" in model_lower else "budget-flash"
 
     return None
 
 
 def _max_thinking_config(model_lower: str):
-    """按模型家族返回「最高档位」thinkingConfig（camelCase）。
-
-    不支持思考的模型返回 {}（空 dict：不附加任何配置）。
-    """
+    """按模型家族返回「最高档位」thinkingConfig（camelCase）。"""
     family = _model_family(model_lower)
     if family == "level":
         return {"thinkingLevel": "high"}
@@ -175,97 +157,74 @@ def _max_thinking_config(model_lower: str):
 def _level_spec_on_budget_family(family: str, level: str):
     """等级制写法应用到 2.5 budget 家族时的换算。"""
     if level == "minimal":
-        # minimal ≈ 尽量不思考：Flash 系可关闭（0），Pro 下限 128
         return {"thinkingBudget": 128} if family == "budget-pro" else {"thinkingBudget": 0}
     if level == "high":
         return {"thinkingBudget": 32768} if family == "budget-pro" else {"thinkingBudget": 24576}
-    return {"thinkingBudget": _LEVEL_TO_BUDGET[level]}  # low / medium
+    return {"thinkingBudget": _LEVEL_TO_BUDGET[level]}
 
 
 def _budget_spec_on_level_family(budget: int):
-    """数字 budget 应用到等级制（3.x/4.x）家族时的就近换算。
-
-    3.x 虽向后兼容 budget，但 4.x 携带 budget 直接 400 —— 统一换算成
-    等级，行为可预期且永不出错。
-    """
+    """数字 budget 应用到等级制（3.x/4.x）家族时的就近换算。"""
     for threshold, level in _BUDGET_LEVEL_TIERS:
         if budget <= threshold:
             return {"thinkingLevel": level}
     return {"thinkingLevel": "high"}
 
 
-def _spec_to_config(model_lower: str, spec):
-    """把用户指定的等级值转换为 thinkingConfig。
+def _apply_off_spec(family: str | None, model_lower: str):
+    if family == "budget-flash":
+        return {"thinkingBudget": 0}
+    if family == "budget-pro":
+        log("info", f"模型 {model_lower} 为 2.5 Pro，思考不可关闭，off/0 已按最低 budget=128 处理")
+        return {"thinkingBudget": 128}
+    if family == "level":
+        log("info", f"模型 {model_lower} 为等级制（3.x/4.x），思考不可关闭，off/dynamic 已按模型默认处理")
+        return {}
+    log("warning", f"模型 {model_lower} 不支持思考参数，off 已忽略")
+    return _INVALID
 
-    返回 _INVALID 表示值无效（记日志，回退到全局开关继续判定）。
-    """
+
+def _apply_dynamic_spec(family: str | None, model_lower: str, *, log_level: bool = False):
+    if family in ("budget-pro", "budget-flash"):
+        return {"thinkingBudget": -1}
+    if family == "level":
+        if log_level:
+            log("info", f"模型 {model_lower} 为等级制（3.x/4.x），思考不可关闭，off/dynamic 已按模型默认处理")
+        return {}
+    return _INVALID
+
+
+def _spec_to_config(model_lower: str, spec):
+    """把用户指定的等级值转换为 thinkingConfig；无效值返回 _INVALID。"""
     family = _model_family(model_lower)
 
     if isinstance(spec, bool):
-        # bool 是 int 的子类，先防呆拦截（true/false 不是合法等级）
         log("warning", f"思考等级指定值无效（布尔值 {spec!r}）：模型 {model_lower}")
         return _INVALID
 
-    # 数字（或数字字符串）→ budget 语义
     if isinstance(spec, (int, float)) or (
         isinstance(spec, str) and spec.strip().lstrip("-").isdigit()
     ):
         budget = int(spec)
+        if family is None:
+            log("warning", f"模型 {model_lower} 不支持思考参数，指定值 {spec!r} 已忽略")
+            return _INVALID
+        if budget == -1:
+            return _apply_dynamic_spec(family, model_lower, log_level=True)
+        if budget == 0:
+            return _apply_off_spec(family, model_lower)
         if family == "budget-pro":
-            if budget == -1:
-                return {"thinkingBudget": -1}  # 动态思考（上限固定 8192）
-            if budget == 0:
-                # 2.5 Pro 不可关闭：回退到文档下限 128（最接近"关闭"）
-                log(
-                    "info",
-                    f"模型 {model_lower} 为 2.5 Pro，思考不可关闭，"
-                    f"off/0 已按最低 budget=128 处理",
-                )
-                return {"thinkingBudget": 128}
             return {"thinkingBudget": max(128, min(budget, 32768))}
         if family == "budget-flash":
-            if budget == -1:
-                return {"thinkingBudget": -1}
             return {"thinkingBudget": max(0, min(budget, 24576))}
-        if family == "level":
-            if budget == 0 or budget == -1:
-                # 等级制模型思考不可关闭（始终动态思考），走模型默认
-                log(
-                    "info",
-                    f"模型 {model_lower} 为等级制（3.x/4.x），思考不可关闭，"
-                    f"off/dynamic 已按模型默认处理",
-                )
-                return {}
-            return _budget_spec_on_level_family(budget)
-        # family is None：不支持思考的模型
-        log("warning", f"模型 {model_lower} 不支持思考参数，指定值 {spec!r} 已忽略")
-        return _INVALID
+        return _budget_spec_on_level_family(budget)
 
     if isinstance(spec, str):
         s = spec.strip().lower()
         if s in _OFF_VALUES:
-            if family == "budget-flash":
-                return {"thinkingBudget": 0}
-            if family == "budget-pro":
-                log(
-                    "info",
-                    f"模型 {model_lower} 为 2.5 Pro，思考不可关闭，off 已按最低 budget=128 处理",
-                )
-                return {"thinkingBudget": 128}
-            if family == "level":
-                log(
-                    "info",
-                    f"模型 {model_lower} 为等级制（3.x/4.x），思考不可关闭，off 已按模型默认处理",
-                )
-                return {}
-            log("warning", f"模型 {model_lower} 不支持思考参数，off 已忽略")
-            return _INVALID
+            return _apply_off_spec(family, model_lower)
         if s in _DYNAMIC_VALUES:
-            if family in ("budget-pro", "budget-flash"):
-                return {"thinkingBudget": -1}
-            if family == "level":
-                return {}  # 3.x/4.x 本来就是动态思考
-            return _INVALID
+            return _apply_dynamic_spec(family, model_lower)
         if s in _VALID_LEVELS:
             if family == "level":
                 return {"thinkingLevel": s}
@@ -289,7 +248,6 @@ def _lookup_model_spec(levels: dict, model_lower: str):
     if not isinstance(levels, dict) or not levels:
         return None
 
-    # 规范化键：全小写、去空白
     normalized = {}
     for key, value in levels.items():
         k = str(key).strip().lower()
@@ -319,7 +277,6 @@ def resolve_thinking_override_with_source(model: str):
     if not model_lower:
         return None, None
 
-    # 1) 按模型指定（优先级最高）：精确匹配 → 最长前缀匹配
     spec = _lookup_model_spec(
         getattr(settings, "MAX_THINKING_MODEL_LEVELS", None), model_lower
     )
@@ -328,21 +285,16 @@ def resolve_thinking_override_with_source(model: str):
         if config is not _INVALID:
             return config, "模型指定覆盖"
 
-    # 2) 全局最高档开关
     if getattr(settings, "MAX_THINKING", False):
         if _model_family(model_lower) is None:
             return {}, "不支持思考"
         return _max_thinking_config(model_lower), "全局最高档"
 
-    # 3) 无覆盖：按请求参数透传
     return None, None
 
 
 def resolve_thinking_override(model: str):
-    """计算某模型最终应强制使用的 thinkingConfig（camelCase）。
-
-    返回 None（透传请求参数）/ {}（不附加思考配置）/ dict（强制配置）。
-    """
+    """计算某模型最终应强制使用的 thinkingConfig（camelCase）。"""
     override, _ = resolve_thinking_override_with_source(model)
     return override
 
@@ -377,81 +329,72 @@ def _camel_to_snake(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
 
-def apply_thinking_override(model: str, data: dict) -> None:
-    """在最终 Gemini REST payload 上应用思考覆盖（原地修改）。
-
-    适用于 generativelanguage.googleapis.com 的 camelCase JSON：
-      data["generationConfig"]["thinkingConfig"] = {...}
-    会保留客户端显式要求的思考摘要回显（includeThoughts）。
-    """
-    if not isinstance(data, dict):
-        return
-
+def _apply_override_to_config(
+    model: str,
+    container: dict,
+    config_key: str,
+    *,
+    snake_case: bool,
+) -> None:
     override = resolve_thinking_override(model)
     if override is None:
-        return  # 透传：不做任何修改
+        return
+
+    if not override:
+        container.pop(config_key, None)
+        return
+
+    merged = (
+        {_camel_to_snake(k): v for k, v in override.items()}
+        if snake_case
+        else dict(override)
+    )
+    existing = container.get(config_key)
+    if isinstance(existing, dict) and (
+        existing.get("includeThoughts") or existing.get("include_thoughts")
+    ):
+        merged["include_thoughts" if snake_case else "includeThoughts"] = True
+    container[config_key] = merged
+
+
+def apply_thinking_override(model: str, data: dict) -> None:
+    """在最终 Gemini REST payload 上应用思考覆盖（原地修改，camelCase）。"""
+    if not isinstance(data, dict):
+        return
+    override = resolve_thinking_override(model)
+    if override is None:
+        return
 
     gen_config = data.get("generationConfig")
     if not isinstance(gen_config, dict):
         gen_config = {}
-
-    if not override:
-        # 强制「不附加」：移除客户端可能携带的 thinkingConfig
-        if "thinkingConfig" in gen_config:
-            gen_config.pop("thinkingConfig", None)
-            data["generationConfig"] = gen_config
-        return
-
-    merged = dict(override)
-    existing = gen_config.get("thinkingConfig")
-    if isinstance(existing, dict) and (
-        existing.get("includeThoughts") or existing.get("include_thoughts")
-    ):
-        merged["includeThoughts"] = True
-    gen_config["thinkingConfig"] = merged
-    data["generationConfig"] = gen_config
+    had_thinking = "thinkingConfig" in gen_config
+    _apply_override_to_config(model, gen_config, "thinkingConfig", snake_case=False)
+    if override or had_thinking:
+        data["generationConfig"] = gen_config
 
 
-def sanitize_thinking_for_model(model: str, data: dict) -> None:
+def sanitize_thinking_for_model(model: str, data: dict) -> bool:
     """等级制模型（3.x/4.x）防呆净化：thinkingBudget → thinkingLevel。
 
-    背景：4.x 携带 thinkingBudget 直接 400（官方仅接受等级）；3.x 虽
-    向后兼容 budget，但官方已推荐等级制。无论 budget 来自代理合成
-    （OpenAI reasoning_effort / thinking_budget 换算、Claude 协议
-    thinking.budget_tokens 换算）还是客户端直发，到达等级制模型都是
-    错误在等待发生 —— 统一就近换算为等级，把必然的 400 转化为最
-    接近的合法语义。
-
-    规则（与 _spec_to_config 的数字 spec 语义一致）：
-      - budget <= 0（0=off / -1=dynamic）：等级制模型思考不可关闭，
-        丢弃 budget 走模型默认；若 thinkingConfig 因此变空则整体移除；
-      - budget > 0：按区间换算（<=2048→low、<=10240→medium、
-        更高→high）；payload 已显式携带 thinkingLevel 时仅丢弃 budget
-        （显式等级优先，不覆盖）；
-      - 其余键（如 includeThoughts）原样保留。
-
-    仅在 ENABLE_THINKING 开启时生效（总闸关闭 = 完全透明代理）。
-    2.5 系 budget 家族与不支持思考的模型不受影响。
+    返回 True 表示本次调用将 thinkingBudget 换算成了 thinkingLevel，供观测层记录决策来源。
     """
-    if not getattr(settings, "ENABLE_THINKING", True):
-        return
-    if not isinstance(data, dict):
-        return
+    if not getattr(settings, "ENABLE_THINKING", True) or not isinstance(data, dict):
+        return False
 
-    family = _model_family((model or "").strip().lower())
-    if family != "level":
-        return
+    if _model_family((model or "").strip().lower()) != "level":
+        return False
 
     gen_config = data.get("generationConfig")
     if not isinstance(gen_config, dict):
-        return
+        return False
     tc = gen_config.get("thinkingConfig")
     if not isinstance(tc, dict) or "thinkingBudget" not in tc:
-        return
+        return False
 
+    converted_to_level = False
     budget = tc.pop("thinkingBudget")
     if isinstance(budget, bool) or not isinstance(budget, (int, float)):
-        # 非数字脏数据：直接丢弃 budget，其余键原样保留
         log("warning", f"模型 {model} 为等级制，已丢弃非法 thinkingBudget={budget!r}")
     elif budget <= 0:
         log(
@@ -460,7 +403,6 @@ def sanitize_thinking_for_model(model: str, data: dict) -> None:
             f"thinkingBudget={int(budget)} 已按模型默认处理",
         )
     elif "thinkingLevel" in tc:
-        # 客户端已显式指定等级：仅去掉废弃的 budget 即可
         log(
             "info",
             f"模型 {model} 已显式指定 thinkingLevel={tc['thinkingLevel']!r}，"
@@ -470,6 +412,7 @@ def sanitize_thinking_for_model(model: str, data: dict) -> None:
         converted = _budget_spec_on_level_family(int(budget))
         level = converted["thinkingLevel"]
         tc.update(converted)
+        converted_to_level = True
         log(
             "info",
             f"模型 {model} 为等级制（3.x/4.x），thinkingBudget={int(budget)} "
@@ -480,43 +423,37 @@ def sanitize_thinking_for_model(model: str, data: dict) -> None:
         gen_config.pop("thinkingConfig", None)
     else:
         gen_config["thinkingConfig"] = tc
+    return converted_to_level
 
 
 def apply_thinking_override_genai(model: str, generation_config: dict) -> None:
-    """在 Vertex（google-genai SDK）generation_config 上应用思考覆盖。
-
-    SDK 使用 snake_case：generation_config["thinking_config"]。
-    语义与 apply_thinking_override 完全一致，仅键名风格不同。
-    """
+    """在 Vertex（google-genai SDK）generation_config 上应用思考覆盖（snake_case）。"""
     if not isinstance(generation_config, dict):
         return
-
-    override = resolve_thinking_override(model)
-    if override is None:
-        return
-
-    if not override:
-        if "thinking_config" in generation_config:
-            generation_config.pop("thinking_config", None)
-        return
-
-    merged = {_camel_to_snake(k): v for k, v in override.items()}
-    existing = generation_config.get("thinking_config")
-    if isinstance(existing, dict) and existing.get("include_thoughts"):
-        merged["include_thoughts"] = True
-    generation_config["thinking_config"] = merged
+    _apply_override_to_config(model, generation_config, "thinking_config", snake_case=True)
 
 
-def sanitize_thinking_genai(model: str, generation_config: dict) -> None:
+def sanitize_thinking_genai(model: str, generation_config: dict) -> bool:
     """Apply the same model-specific budget conversion to the native SDK path."""
     thinking = generation_config.get("thinking_config")
     if not isinstance(thinking, dict):
-        return
-    aliases = {"thinking_budget": "thinkingBudget", "thinking_level": "thinkingLevel", "include_thoughts": "includeThoughts"}
-    wire = {"generationConfig": {"thinkingConfig": {aliases.get(k, k): v for k, v in thinking.items()}}}
-    sanitize_thinking_for_model(model, wire)
+        return False
+    aliases = {
+        "thinking_budget": "thinkingBudget",
+        "thinking_level": "thinkingLevel",
+        "include_thoughts": "includeThoughts",
+    }
+    wire = {
+        "generationConfig": {
+            "thinkingConfig": {aliases.get(k, k): v for k, v in thinking.items()}
+        }
+    }
+    converted = sanitize_thinking_for_model(model, wire)
     normalized = wire["generationConfig"].get("thinkingConfig")
     if normalized:
-        generation_config["thinking_config"] = {_camel_to_snake(k): v for k, v in normalized.items()}
+        generation_config["thinking_config"] = {
+            _camel_to_snake(k): v for k, v in normalized.items()
+        }
     else:
         generation_config.pop("thinking_config", None)
+    return converted

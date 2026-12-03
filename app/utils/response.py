@@ -96,6 +96,28 @@ def gemini_from_text(
         return gemini_response
 
 
+GEMINI_FINISH_REASON_MAP = {
+    "STOP": "stop",
+    "MAX_TOKENS": "length",
+    "SAFETY": "content_filter",
+    "RECITATION": "content_filter",
+    "BLOCKLIST": "content_filter",
+    "PROHIBITED_CONTENT": "content_filter",
+    "SPII": "content_filter",
+}
+
+
+def normalize_finish_reason(reason, *, default=None):
+    """将 Gemini finishReason（含 Enum 或字符串）映射为标准 OpenAI finish_reason。"""
+    if reason is None:
+        return default
+    raw = getattr(reason, "value", reason)
+    if raw is None:
+        return default
+    key = str(raw).upper()
+    return GEMINI_FINISH_REASON_MAP.get(key, default if default is not None else raw)
+
+
 def include_reasoning_for_request(chat_request):
     expose_reasoning = getattr(chat_request, "expose_reasoning", None)
     if expose_reasoning is not None:
@@ -133,11 +155,7 @@ def openAI_from_Gemini(
         "id": chunk_id,
         "created": now_time,
         "model": response.model,
-        "choices": [{"index": 0, "finish_reason": {
-            "STOP": "stop", "MAX_TOKENS": "length", "SAFETY": "content_filter",
-            "RECITATION": "content_filter", "BLOCKLIST": "content_filter",
-            "PROHIBITED_CONTENT": "content_filter", "SPII": "content_filter",
-        }.get(response.finish_reason, response.finish_reason)}],
+        "choices": [{"index": 0, "finish_reason": normalize_finish_reason(response.finish_reason)}],
     }
 
     # 准备 usage 数据，处理属性缺失或为 None 的情况

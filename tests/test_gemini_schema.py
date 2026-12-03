@@ -25,6 +25,10 @@ def load_gemini_module():
     sys.modules["app.config.settings"] = fake_settings
     fake_config.settings = fake_settings
 
+    fake_utils = types.ModuleType("app.utils")
+    fake_utils.__path__ = [str(ROOT / "app/utils")]
+    sys.modules["app.utils"] = fake_utils
+
     fake_http_client = types.ModuleType("app.utils.http_client")
     fake_http_client.get_async_client = lambda: None
     # Round 6: gemini.py 现在还导入分层超时常量（用于出站请求）。

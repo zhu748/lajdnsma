@@ -1,6 +1,7 @@
 """重试循环的日志 / keyed 任务构建 / 全失败响应工具。"""
 import json
 
+from app.observability.redaction import format_key_id
 from app.utils.error_response import build_error_response
 from app.utils.logging import log
 
@@ -21,7 +22,7 @@ def key_preview(api_key: str) -> str:
     # Gemini key are always the highly-recognisable prefix "AIzaSy12".
     # Logging that prefix anywhere effectively announces "this is a Gemini
     # key" to anyone reading the logs.  Switch to a stable hash identifier.
-    return "key#" + str(hash(api_key) & 0xFFFFFF)
+    return format_key_id(api_key)
 
 
 def dump_json_response(response) -> str:

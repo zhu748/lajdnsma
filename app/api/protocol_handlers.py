@@ -148,55 +148,75 @@ def _resolve_responses_model_alias(request):
     )
 
 
-async def handle_responses_request(payload: dict, http_request, auth_dep, user_agent_dep, chat_handler):
+async def _handle_protocol_request(
+    payload: dict,
+    http_request,
+    auth_dep,
+    user_agent_dep,
+    chat_handler,
+    *,
+    request_converter,
+    alias_resolver,
+    error_builder,
+    response_converter,
+    stream_converter,
+):
     try:
-        normalized_request = _normalize_protocol_request(payload, response_request_to_chat_request)
-        _resolve_responses_model_alias(normalized_request)
-        response = await chat_handler(normalized_request, http_request, auth_dep, user_agent_dep)
+        normalized_request = _normalize_protocol_request(payload, request_converter)
+        alias_resolver(normalized_request)
+        response = await chat_handler(
+            normalized_request, http_request, auth_dep, user_agent_dep
+        )
     except HTTPException as exc:
         return JSONResponse(
-            responses_error_response(str(exc.detail), exc.status_code),
+            error_builder(str(exc.detail), exc.status_code),
             status_code=exc.status_code,
         )
 
     if isinstance(response, StreamingResponse):
         if response.media_type == "application/json":
-            return _adapt_json_keepalive(
-                response, lambda data: openai_chat_to_response_api(data, payload)
-            )
+            return _adapt_json_keepalive(response, response_converter)
         return StreamingResponse(
-            openai_stream_to_responses_stream(
-                response.body_iterator, normalized_request.model
-            ),
+            stream_converter(response.body_iterator, normalized_request.model),
             media_type="text/event-stream",
             status_code=response.status_code,
             background=response.background,
         )
 
-    return _adapt_json_response(response, lambda data: openai_chat_to_response_api(data, payload))
+    return _adapt_json_response(response, response_converter)
 
 
-async def handle_claude_messages_request(payload: dict, http_request, auth_dep, user_agent_dep, chat_handler):
-    try:
-        normalized_request = _normalize_protocol_request(payload, claude_request_to_chat_request)
-        _resolve_claude_model_alias(normalized_request)
-        response = await chat_handler(normalized_request, http_request, auth_dep, user_agent_dep)
-    except HTTPException as exc:
-        return JSONResponse(
-            anthropic_error_response(str(exc.detail), status_code=exc.status_code),
-            status_code=exc.status_code,
-        )
+async def handle_responses_request(
+    payload: dict, http_request, auth_dep, user_agent_dep, chat_handler
+):
+    return await _handle_protocol_request(
+        payload,
+        http_request,
+        auth_dep,
+        user_agent_dep,
+        chat_handler,
+        request_converter=response_request_to_chat_request,
+        alias_resolver=_resolve_responses_model_alias,
+        error_builder=lambda detail, status: responses_error_response(detail, status),
+        response_converter=lambda data: openai_chat_to_response_api(data, payload),
+        stream_converter=openai_stream_to_responses_stream,
+    )
 
-    if isinstance(response, StreamingResponse):
-        if response.media_type == "application/json":
-            return _adapt_json_keepalive(response, openai_chat_to_claude_response)
-        return StreamingResponse(
-            openai_stream_to_claude_stream(
-                response.body_iterator, normalized_request.model
-            ),
-            media_type="text/event-stream",
-            status_code=response.status_code,
-            background=response.background,
-        )
 
-    return _adapt_json_response(response, openai_chat_to_claude_response)
+async def handle_claude_messages_request(
+    payload: dict, http_request, auth_dep, user_agent_dep, chat_handler
+):
+    return await _handle_protocol_request(
+        payload,
+        http_request,
+        auth_dep,
+        user_agent_dep,
+        chat_handler,
+        request_converter=claude_request_to_chat_request,
+        alias_resolver=_resolve_claude_model_alias,
+        error_builder=lambda detail, status: anthropic_error_response(
+            detail, status_code=status
+        ),
+        response_converter=openai_chat_to_claude_response,
+        stream_converter=openai_stream_to_claude_stream,
+    )

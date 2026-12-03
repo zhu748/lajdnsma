@@ -330,8 +330,9 @@ class ApiStatsManager:
         # 用下标访问 defaultdict，读操作也会插入空 Counter/0，统计字典被
         # 从未调用过的 key 污染（条目只增不减）。改用 .get() 链式读法。
         with self._counters_lock:
+            from app.observability.redaction import format_key_id
             for api_key in api_keys:
-                api_key_id = "key#" + str(hash(api_key) & 0xFFFFFF)
+                api_key_id = format_key_id(api_key)
                 calls_24h = self.api_key_counts.get(api_key, 0)
                 total_tokens = self.api_key_tokens.get(api_key, 0)
 

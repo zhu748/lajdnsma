@@ -3,6 +3,7 @@ from app.utils.upstream_reporting import observe_upstream
 import base64
 import struct
 from app.models.schemas import EmbeddingRequest, EmbeddingData, EmbeddingResponse, Usage
+from app.observability.redaction import format_key_id
 from app.utils.http_client import get_async_client
 from app.utils.logging import log
 from app.utils.stealth import build_embedding_headers
@@ -37,7 +38,7 @@ class EmbeddingClient:
         }
         
         extra_log = {
-            "key": "key#" + str(hash(self.api_key) & 0xFFFFFF),
+            "key": format_key_id(self.api_key),
             "model": model_name,
         }
         log("INFO", f"向量生成请求开始", extra=extra_log)

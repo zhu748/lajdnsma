@@ -1,18 +1,19 @@
-"""单 key 非流式完成（shield / 取消保护 / RPM 发射计数）。"""
+"""单 key 非流式 / 伪流式上游调用（RPM 发射计数 / 取消传播 / 统一收尾）。"""
 import asyncio
 
-import app.config.settings as settings
 from app.models.schemas import ChatCompletionRequest
+from app.observability.redaction import format_key_id
 from app.services import GeminiClient
 from app.utils.error_handling import handle_gemini_error
 from app.utils.gemini_response_processing import (
     finalize_gemini_response,
     select_safety_settings,
 )
+from app.utils.logging import log
 from app.utils.stats import record_outbound_attempt
 
 
-async def _run_nonstream_completion(
+async def run_single_nonstream_call(
     chat_request: ChatCompletionRequest,
     contents,
     system_instruction,
@@ -22,17 +23,22 @@ async def _run_nonstream_completion(
     safety_settings_g2,
     cache_key: str,
     *,
-    use_shield: bool = False,
+    request_type: str = "non-stream",
+    log_received: bool = False,
 ):
-    # Round 6: RPM 窗口在发射时计数（旧逻辑只在完成时计数，在途/失败
-    # 请求全部漏记，高负载下退避系统性迟到）。
+    """执行一次非流式上游请求（普通非流式与伪流式共享路径）。
+
+    直接 await 上游调用，客户端断连或并发批次竞速取消时 `CancelledError`
+    天然向下传播并中止上游 HTTP 请求，不再额外包裹自相矛盾的 shield 任务。
+    """
     try:
         record_outbound_attempt(current_api_key, chat_request.model)
     except Exception:
         pass
     gemini_client = GeminiClient(current_api_key)
-    gemini_task = asyncio.create_task(
-        gemini_client.complete_chat(
+
+    try:
+        response_content = await gemini_client.complete_chat(
             chat_request,
             contents,
             select_safety_settings(
@@ -40,21 +46,20 @@ async def _run_nonstream_completion(
             ),
             system_instruction,
         )
-    )
-
-    awaited_task = asyncio.shield(gemini_task) if use_shield else gemini_task
-
-    # Cleanup: 此处曾为每个请求创建一个 "keepalive" 后台任务，但该任务
-    # 的循环体只有 asyncio.sleep —— 不发送任何字节，纯空转。真正的
-    # keepalive 由 nonstream_handlers.process_nonstream_with_keepalive_stream
-    # 的流式生成器（周期性 yield "\n"）实现，与此处无关。空转任务连同
-    # 其取消/泄漏防护逻辑一并删除。
-    try:
-        response_content = await awaited_task
+        if log_received:
+            log(
+                "info",
+                "伪流式上游响应已收到，正在保存缓存",
+                extra={
+                    "key": format_key_id(current_api_key),
+                    "request_type": request_type,
+                    "model": chat_request.model,
+                },
+            )
         return await finalize_gemini_response(
             response_content,
             api_key=current_api_key,
-            request_type="non-stream",
+            request_type=request_type,
             model=chat_request.model,
             response_cache_manager=response_cache_manager,
             cache_key=cache_key,
@@ -62,18 +67,6 @@ async def _run_nonstream_completion(
     except Exception as e:
         handle_gemini_error(e, current_api_key)
         return "error", None
-    except BaseException:
-        # Hardening: `asyncio.CancelledError` is a BaseException (not
-        # a subclass of Exception), so the `except Exception` block
-        # above doesn't catch it.  Cancel the underlying gemini_task
-        # when the client disconnects mid-shield — `asyncio.shield` would
-        # otherwise keep it alive, billing upstream tokens for a response
-        # the client will never receive.  (Tradeoff: this means we lose
-        # the cache-fill benefit of shielded runs when the client
-        # disconnects, but in practice the leaked task was a bigger
-        # problem than cache misses.)
-        gemini_task.cancel()
-        raise
 
 
 async def process_nonstream_request(
@@ -86,7 +79,7 @@ async def process_nonstream_request(
     safety_settings_g2,
     cache_key: str,
 ):
-    return await _run_nonstream_completion(
+    return await run_single_nonstream_call(
         chat_request,
         contents,
         system_instruction,
@@ -95,32 +88,12 @@ async def process_nonstream_request(
         safety_settings,
         safety_settings_g2,
         cache_key,
-        use_shield=True,
+        request_type="non-stream",
     )
 
 
-async def process_nonstream_request_with_keepalive(
-    chat_request: ChatCompletionRequest,
-    contents,
-    system_instruction,
-    current_api_key: str,
-    response_cache_manager,
-    safety_settings,
-    safety_settings_g2,
-    cache_key: str,
-):
-    """keepalive 流式包装层的单 key 非流式完成（不带 shield —— 取消
-    语义由外层流式生成器管理）。"""
-    return await _run_nonstream_completion(
-        chat_request,
-        contents,
-        system_instruction,
-        current_api_key,
-        response_cache_manager,
-        safety_settings,
-        safety_settings_g2,
-        cache_key,
-    )
+# 兼容别名：历史上 keepalive 包装层曾单独区分是否加 shield，现已统一。
+process_nonstream_request_with_keepalive = process_nonstream_request
 
 
 def build_nonstream_task(
@@ -133,20 +106,6 @@ def build_nonstream_task(
     safety_settings_g2,
     cache_key,
 ):
-    if settings.NONSTREAM_KEEPALIVE_ENABLED:
-        return asyncio.create_task(
-            process_nonstream_request_with_keepalive(
-                chat_request,
-                contents,
-                system_instruction,
-                api_key,
-                response_cache_manager,
-                safety_settings,
-                safety_settings_g2,
-                cache_key,
-            )
-        )
-
     return asyncio.create_task(
         process_nonstream_request(
             chat_request,

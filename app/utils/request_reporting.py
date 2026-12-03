@@ -109,14 +109,9 @@ class RequestReport:
             sanitized["tool_choice"] = redact_log_text(sanitized["tool_choice"])[:120]
         self.params = merge_request_params(self.params, sanitized)
         if attempt is None:
-            up_mod = None
-            try:
-                import sys
-                up_mod = sys.modules.get("app.utils.upstream_reporting")
-                ctx_attempt = getattr(up_mod, "_current_attempt", None)
-                attempt = ctx_attempt.get() if ctx_attempt is not None else None
-            except Exception:
-                attempt = None
+            from app.observability.context import get_current_attempt
+
+            attempt = get_current_attempt()
         if isinstance(attempt, dict):
             eff = self.params.get("effective_thinking") or {}
             attempt_params = dict(attempt.get("params") or {})
@@ -196,6 +191,8 @@ class RequestReport:
         }
 
     def begin_attempt(self, backend, model, key, streaming):
+        from app.observability.redaction import format_key_id
+
         previous = self.attempts[-1] if self.attempts else None
         self.attempt_count += 1
         self.upstream_active += 1
@@ -204,7 +201,7 @@ class RequestReport:
         self.stage = "正在输出" if self.first_output_ms is not None else "等待上游"
         record = {"attempt_id": f"{self.request_id}-{self.attempt_count}", "backend": backend,
                   "number": self.attempt_count,
-                  "model": model, "key": "key#" + str(hash(key) & 0xFFFFFF) if key else "",
+                  "model": model, "key": format_key_id(key),
                   "streaming": streaming, "started_ms": self.elapsed(), "ended_ms": None,
                   "first_output_ms": None, "first_text_ms": None, "outcome": "运行中",
                   "usage": dict.fromkeys(self.tokens), "content_seen": False,
@@ -212,7 +209,6 @@ class RequestReport:
         self.attempts.append(record)
         if self.debug_capture is not None:
             self.debug_capture.ensure_attempt(record)
-        # Keep live attempts and a bounded completed history.
         if len(self.attempts) > 100:
             old = next((a for a in self.attempts if a['ended_ms'] is not None), None)
             if old is not None:
@@ -233,23 +229,23 @@ class RequestReport:
         return record
 
     def observe_attempt(self, record, payload):
+        from app.observability.payload_inspector import inspect_payload
+
         record['response_seen'] = True
-        probe = RequestReport({"path": self.path})
-        probe.observe(payload)
-        record['finish_seen'] |= bool(probe.finished_reason)
-        if probe.terminal_failure:
+        obs = inspect_payload(payload, stream=bool(record.get('streaming')))
+        record['finish_seen'] |= bool(obs.finish_reason)
+        if obs.terminal_failure:
             record['reason'] = '上游返回错误事件'
-        for key, value in probe.tokens.items():
-            if value is not None:
-                record['usage'][key] = max(record['usage'][key] or 0, value)
-        meaningful = probe.text_chars or probe.thinking_chars or probe.tool_ids
-        record['content_seen'] |= bool(meaningful)
+        for key, value in obs.tokens.items():
+            record['usage'][key] = max(record['usage'][key] or 0, value)
+        meaningful = obs.has_meaningful_content
+        record['content_seen'] |= meaningful
         if meaningful and record['first_output_ms'] is None and record['streaming']:
             record['first_output_ms'] = self.elapsed()
             if self.upstream_first_output_ms is None:
                 self.upstream_first_output_ms = record['first_output_ms']
             self.event("上游开始输出", attempt_id=record['attempt_id'])
-        if probe.text_chars and record['first_text_ms'] is None and record['streaming']:
+        if obs.has_text and record['first_text_ms'] is None and record['streaming']:
             record['first_text_ms'] = self.elapsed()
             if self.upstream_first_text_ms is None:
                 self.upstream_first_text_ms = record['first_text_ms']
@@ -348,113 +344,35 @@ class RequestReport:
                 setattr(self, preview, getattr(self, preview) + value[:remaining])
 
     def _usage(self, usage, *, native=False):
-        if not isinstance(usage, dict):
-            return
-        details = usage.get("completion_tokens_details") or usage.get("output_tokens_details") or {}
-        if not isinstance(details, dict):
-            details = {}
-        values = {
-            "input_tokens": usage.get("promptTokenCount") if native else usage.get("prompt_tokens", usage.get("input_tokens")),
-            "output_tokens": usage.get("candidatesTokenCount") if native else usage.get("completion_tokens", usage.get("output_tokens")),
-            "reasoning_tokens": usage.get("thoughtsTokenCount") if native else details.get("reasoning_tokens"),
-            "total_tokens": usage.get("totalTokenCount") if native else usage.get("total_tokens"),
-        }
-        if native and isinstance(values["output_tokens"], int) and isinstance(values["reasoning_tokens"], int):
-            values["output_tokens"] += values["reasoning_tokens"]
-        for name, value in values.items():
-            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-                # 流式 usage 通常是累计值；同一结果在终止事件中重放不能重复累加。
-                self.tokens[name] = max(self.tokens[name] or 0, value)
+        from app.observability.payload_inspector import extract_usage_tokens
 
-    def _content(self, content, *, replace=False):
-        if isinstance(content, str):
-            self._text(content, replace=replace)
-        elif isinstance(content, list):
-            text, thinking = [], []
-            for part in content:
-                if not isinstance(part, dict):
-                    continue
-                if part.get("type") in {"text", "output_text"}:
-                    text.append(part.get("text", ""))
-                elif part.get("type") == "thinking":
-                    thinking.append(part.get("thinking", ""))
-                elif part.get("type") in {"tool_use", "function_call"}:
-                    self.tool_ids.add(part.get("id") or part.get("name") or "tool")
-            self._text("".join(text), replace=replace)
-            self._text("".join(thinking), thinking=True, replace=replace)
+        for name, value in extract_usage_tokens(usage, native=native).items():
+            self.tokens[name] = max(self.tokens[name] or 0, value)
 
     def observe(self, payload, *, stream=False):
-        if not isinstance(payload, dict):
-            return
-        if isinstance(payload.get("model"), str):
-            self.model = payload["model"]
-        if payload.get("error") or payload.get("type") == "error" or payload.get("status") == "failed":
+        from app.observability.payload_inspector import inspect_payload
+
+        obs = inspect_payload(payload, stream=stream)
+        if obs.model:
+            self.model = obs.model
+        if obs.terminal_failure:
             self.terminal_failure = True
-        self._usage(payload.get("usage"))
-        self._usage(payload.get("usageMetadata"), native=True)
-        for choice in payload.get("choices") or []:
-            if not isinstance(choice, dict):
-                continue
-            message = choice.get("delta") if "delta" in choice else choice.get("message")
-            if isinstance(message, dict):
-                self._content(message.get("content"), replace=not stream)
-                self._text(message.get("reasoning_content"), thinking=True, replace=not stream)
-                for index, call in enumerate(message.get("tool_calls") or []):
-                    if isinstance(call, dict):
-                        self.tool_ids.add((choice.get("index", 0), call.get("index", index)))
-            if choice.get("finish_reason"):
-                self.finished_reason = str(choice["finish_reason"])
-        for candidate in payload.get("candidates") or []:
-            if not isinstance(candidate, dict):
-                continue
-            parts = (candidate.get("content") or {}).get("parts") or []
-            for index, part in enumerate(parts):
-                if isinstance(part, dict):
-                    self._text(part.get("text"), thinking=bool(part.get("thought")))
-                    if part.get("functionCall"):
-                        self.tool_ids.add((candidate.get("index", 0), index, part["functionCall"].get("name")))
-            if candidate.get("finishReason"):
-                self.finished_reason = str(candidate["finishReason"])
-        kind = payload.get("type", "")
-        if kind == "response.output_text.delta":
-            self._text(payload.get("delta"))
-        elif kind == "response.reasoning_summary_text.delta":
-            self._text(payload.get("delta"), thinking=True)
-        elif kind in {"response.completed", "response.incomplete", "response.failed"}:
-            self.observe(payload.get("response"), stream=False)
-        elif kind == "content_block_delta":
-            delta = payload.get("delta") or {}
-            self._text(delta.get("text"))
-            self._text(delta.get("thinking"), thinking=True)
-        elif kind == "content_block_start":
-            block = payload.get("content_block") or {}
-            if block.get("type") == "tool_use":
-                self.tool_ids.add(block.get("id") or payload.get("index", 0))
-        elif kind == "message_start":
-            self.observe(payload.get("message"), stream=False)
-        elif kind == "message_delta":
-            self.finished_reason = (payload.get("delta") or {}).get("stop_reason") or self.finished_reason
-        elif kind == "message":
-            self._content(payload.get("content"), replace=True)
-            self.finished_reason = payload.get("stop_reason") or self.finished_reason
-        if payload.get("object") == "response":
-            content = []
-            reasoning = []
-            for item in payload.get("output") or []:
-                if isinstance(item, dict):
-                    if item.get("type") == "message":
-                        content.extend(item.get("content") or [])
-                    elif item.get("type") == "reasoning":
-                        reasoning.extend(part.get('text', '') for part in item.get('summary', []) if isinstance(part, dict))
-                    elif item.get("type") == "function_call":
-                        self.tool_ids.add(item.get("call_id") or item.get("id") or "tool")
-            previous_thinking = (self.thinking_chars, self.thinking_preview)
-            self._content(content, replace=True)
-            if reasoning:
-                self._text(''.join(reasoning), thinking=True, replace=True)
-            else:
-                self.thinking_chars, self.thinking_preview = previous_thinking
-            self.finished_reason = (payload.get("incomplete_details") or {}).get("reason") or payload.get("status") or self.finished_reason
+        for name, value in obs.tokens.items():
+            self.tokens[name] = max(self.tokens[name] or 0, value)
+
+        previous_thinking = (self.thinking_chars, self.thinking_preview)
+        saw_nonempty_thinking = False
+        for text, is_thinking, replace in obs.text_ops:
+            if is_thinking and text:
+                saw_nonempty_thinking = True
+            self._text(text, thinking=is_thinking, replace=replace)
+        if obs.preserve_thinking_if_empty and not saw_nonempty_thinking:
+            self.thinking_chars, self.thinking_preview = previous_thinking
+
+        for tid in obs.tool_ids:
+            self.tool_ids.add(tid)
+        if obs.finish_reason:
+            self.finished_reason = obs.finish_reason
 
     def capture(self, body, final):
         self.response_bytes += len(body)
