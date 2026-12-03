@@ -8,7 +8,7 @@
 - stats:          GET /dashboard-data、POST /reset-stats
 - config_updates: POST /update-config（配置项 handler 注册表分派）
 - model_mapping:  POST /update-responses-model-mapping、POST /update-claude-model-mapping
-- api_keys:       密钥检测 / 进度 / 清理 / 导出端点与后台检测任务
+- api_keys:       密钥检测 / 进度 / 清理 / 导出 / 单键详情 / 单键启用端点与后台检测任务
 """
 from app.api.dashboard.runtime import dashboard_router, init_dashboard_router
 

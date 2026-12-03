@@ -224,11 +224,22 @@ def is_pvp_key_dead(api_key: str) -> bool:
     依赖 error_handling._key_failure_kinds 的同步失败类别记录
     （Round 7 机制）。记录缺失时不视为死亡——PVP 的策略是"持续
     重试直到出结果"，只有确凿的"密钥已死"信号才短路。
+
+    Round 12（401/403 自动禁用）：失败类别记录只活在内存里，进程重启
+    后为空；此时改看持久化的禁用登记（settings.DISABLED_API_KEYS），
+    否则重启后 PVP 会把重试预算全砸在一枚已确认失效的 key 上。
     """
     try:
         from app.utils.error_handling import get_key_failure_kind
 
-        return get_key_failure_kind(api_key) == "dead"
+        if get_key_failure_kind(api_key) == "dead":
+            return True
+    except Exception:
+        pass
+    try:
+        from app.utils.api_key import is_key_blocked
+
+        return is_key_blocked(api_key)
     except Exception:
         return False
 

@@ -11,6 +11,7 @@ from app.services import GeminiClient
 from app.utils import log_manager
 from app.utils.debug_capture import debug_capture_store
 from app.utils.logging import vertex_log_manager
+from app.utils.api_key import get_key_block
 from app.utils.pvp import sanitize_pvp_selector
 from app.utils.stats import api_stats_manager
 import app.config.settings as settings
@@ -38,6 +39,22 @@ async def get_dashboard_data(summary: bool = Query(False), _: None = Depends(req
     time_series_data, tokens_time_series = api_stats_manager.get_time_series_data(30, now)
     api_key_stats = api_stats_manager.get_api_key_stats(runtime.key_manager.api_keys)
 
+    # 401/403 自动禁用登记（app/utils/api_key.py，持久化在 settings 里）。
+    # 统计条目里只有 key# 哈希标识，这里按同样的 hash 口径建映射后合并，
+    # 面板才能在密钥行上标注「403 已禁用」并提供「启用」入口。
+    block_map = {}
+    for api_key in runtime.key_manager.api_keys:
+        block = get_key_block(api_key)
+        if block:
+            block_map["key#" + str(hash(api_key) & 0xFFFFFF)] = block
+    for entry in api_key_stats:
+        block = block_map.get(entry.get("api_key"))
+        entry["disabled"] = bool(block)
+        entry["disabled_status"] = block.get("status") if block else None
+        entry["disabled_at"] = block.get("at") if block else None
+        entry["disabled_reason"] = block.get("reason") if block else None
+    disabled_key_count = len(block_map)
+
     # 网关校验/请求摘要与 Vertex 运行日志同时可见，切换模式不能隐藏错误。
     recent_logs = [] if summary else sorted(
         log_manager.get_recent_logs(500) + vertex_log_manager.get_recent_logs(500),
@@ -61,6 +78,7 @@ async def get_dashboard_data(summary: bool = Query(False), _: None = Depends(req
         "monitor": None if summary else request_registry.snapshot(),
         "stats_period_started_at": api_stats_manager.period_started_at,
         "key_count": len(runtime.key_manager.api_keys),
+        "disabled_key_count": disabled_key_count,
         "model_count": len(GeminiClient.AVAILABLE_MODELS),
         "available_models": GeminiClient.AVAILABLE_MODELS,
         "responses_default_model": settings.RESPONSES_DEFAULT_MODEL,
@@ -138,7 +156,7 @@ async def get_dashboard_data(summary: bool = Query(False), _: None = Depends(req
         "debug_capture_bytes": debug_capture_store.total_bytes(),
     }
     if summary:
-        fields = {'key_count', 'model_count', 'available_models', 'credentials_count',
+        fields = {'key_count', 'disabled_key_count', 'model_count', 'available_models', 'credentials_count',
                   'last_24h_calls', 'hourly_calls', 'minute_calls', 'last_24h_tokens', 'hourly_tokens', 'minute_tokens',
                   'calls_time_series', 'tokens_time_series', 'api_key_stats', 'enable_vertex', 'cache_entries',
                   'stats_period_started_at', 'debug_mode', 'debug_max_records', 'debug_max_total_mb',

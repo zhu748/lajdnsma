@@ -224,7 +224,7 @@ class CooldownGatingTestCase(unittest.TestCase):
         """
         calls = []
 
-        async def fake_mark(api_key, status_code, cooldown_seconds=None):
+        async def fake_mark(api_key, status_code, cooldown_seconds=None, reason=None):
             calls.append((api_key, status_code, cooldown_seconds))
 
         fake_api_key_mod = types.ModuleType("app.utils.api_key")
@@ -484,7 +484,7 @@ class RetryLoopPatternTestCase(unittest.TestCase):
         async def not_cooled(key):
             return False
 
-        async def fake_mark(api_key, status_code, cooldown_seconds=None):
+        async def fake_mark(api_key, status_code, cooldown_seconds=None, reason=None):
             pass
 
         fake_api_key.is_key_cooled_down = not_cooled

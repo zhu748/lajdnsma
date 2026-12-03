@@ -133,7 +133,7 @@ class NetworkErrorCooldownTestCase(unittest.TestCase):
         mod = self._load()
         calls = []
 
-        async def fake_mark(api_key, status_code, cooldown_seconds=None):
+        async def fake_mark(api_key, status_code, cooldown_seconds=None, reason=None):
             calls.append((api_key, status_code, cooldown_seconds))
 
         fake_api_key_mod = types.ModuleType("app.utils.api_key")

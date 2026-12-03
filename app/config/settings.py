@@ -351,6 +351,13 @@ BASE_DIR = pathlib.Path(__file__).parent.parent
 # 失效的API密钥
 INVALID_API_KEYS = os.environ.get("INVALID_API_KEYS", "")
 
+# 因上游 401/403 被自动禁用的密钥登记（JSON 字符串：
+# {"<api_key>": {"status": 403, "at": "ISO 时间", "reason": "..."}}）。
+# 由 app/utils/api_key.py 在运行时写入并随 save_settings() 落盘，
+# 进程重启后仍然保持禁用；面板「启用」单个密钥或重新运行密钥检测
+# 会清除对应登记。留空表示没有任何密钥被禁用。
+DISABLED_API_KEYS = os.environ.get("DISABLED_API_KEYS", "")
+
 version = {"local_version": "0.0.0", "remote_version": "0.0.0", "has_update": False}
 
 # API调用统计

@@ -1,4 +1,4 @@
-"""API 密钥管理端点：检测 / 进度 / 清理 / 导出 + 后台检测任务。
+"""API 密钥管理端点：检测 / 进度 / 清理 / 导出 / 详情 / 启用 + 后台检测任务。
 
 注意：run_api_key_test 之后必须紧跟带 @dashboard_router 装饰器的函数——
 tests/test_round5_regressions.py 以源码文本方式锁定 run_api_key_test 函数
@@ -12,7 +12,11 @@ from app.api.dashboard import runtime
 from app.api.dashboard.auth import require_body_password, require_dashboard_token
 from app.config.persistence import save_settings
 from app.services import GeminiClient
-from app.utils.api_key import clear_all_cooldowns
+from app.utils.api_key import (
+    clear_all_cooldowns,
+    clear_key_block,
+    clear_key_cooldown,
+)
 from app.utils.logging import log
 import app.config.settings as settings
 
@@ -147,7 +151,13 @@ async def run_api_key_test(keys):
         # 面板显示"有效"而运行时从不用它。刚验证过的新池不应继承
         # 陈旧冷却状态；真实失败会在下次请求时重新触发冷却。
         try:
-            await clear_all_cooldowns()
+            # Round 12（401/403 自动禁用）：clear_all_cooldowns 同时清空
+            # 持久化的禁用登记——检测刚验证过整个池子，被判定有效的密钥
+            # 不应继续背着旧的禁用登记（否则面板显示"有效"而运行时永远
+            # 跳过它）。真实失败会在下次请求时重新登记。
+            cleared = await clear_all_cooldowns()
+            if cleared:
+                log("info", f"已清除 {cleared} 条旧的密钥禁用登记")
         except Exception as e:
             log("warning", f"清理密钥冷却状态时出错: {str(e)}")
         # Round 8（PVP）：同步清空失败类别记录。PVP 的"死 key 短路"
@@ -267,3 +277,95 @@ async def export_valid_api_keys(password_data: dict = Depends(require_body_passw
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"获取有效API密钥失败：{str(e)}")
+
+
+def _resolve_key_by_id(key_manager, key_id: str):
+    """按面板哈希标识（key#xxxxxx）在密钥池中定位真实密钥。
+
+    面板统计（app/utils/stats.py）用十进制渲染 ``hash(key) & 0xFFFFFF``，
+    日志与 PVP 模式（app/utils/pvp.py）用十六进制；两种写法都接受，纯数字
+    后缀先按十进制匹配、再按十六进制兜底。哈希是进程内随机盐，重启后标识
+    会变化，因此找不到时由调用方返回 404 提示重新加载面板。
+    """
+    suffix = str(key_id or "").strip()
+    if suffix.lower().startswith("key#"):
+        suffix = suffix[4:].strip()
+    suffix = suffix.lower()
+    if not suffix:
+        return None
+
+    pool = [key for key in (getattr(key_manager, "api_keys", None) or []) if isinstance(key, str)]
+
+    def find(value):
+        for key in pool:
+            if (hash(key) & 0xFFFFFF) == value:
+                return key
+        return None
+
+    # 面板生成的标识恒为十进制，优先按十进制精确匹配，避免 "123456"
+    # 这类纯数字后缀同时被当成十六进制而指向另一个密钥。
+    if suffix.isdigit():
+        matched = find(int(suffix, 10))
+        if matched is not None:
+            return matched
+    try:
+        return find(int(suffix, 16))
+    except ValueError:
+        return None
+
+
+@runtime.dashboard_router.post("/api-key-detail")
+async def get_api_key_detail(password_data: dict = Depends(require_body_password)):
+    """按面板哈希标识返回单个密钥的明文（需管理密码或已登录会话）。
+
+    面板列表只展示 key# 哈希标识，明文仅在此端点按需返回，且与管理密码同级
+    鉴权（body password / Bearer / 同源 HttpOnly 会话 Cookie）。响应体与日志
+    都不落明文，避免密钥进入日志环形缓冲或前端持久化存储。
+    """
+    key_id = str(password_data.get("key_id") or "").strip()
+    if not key_id:
+        raise HTTPException(status_code=422, detail="缺少密钥标识 key_id")
+
+    matched = _resolve_key_by_id(runtime.key_manager, key_id)
+    if matched is None:
+        raise HTTPException(
+            status_code=404,
+            detail="未找到该密钥，可能已被移除或服务已重启，请刷新面板后重试",
+        )
+
+    log("info", "用户查看了单个密钥的明文（key_id=%s）" % key_id)
+    return {"status": "success", "key_id": key_id, "key": matched}
+
+
+@runtime.dashboard_router.post("/api-key-enable")
+async def enable_api_key(password_data: dict = Depends(require_body_password)):
+    """解除单枚密钥的 401/403 自动禁用（需管理密码或已登录会话）。
+
+    被上游 401/403 拒绝的密钥会被登记进 settings.DISABLED_API_KEYS 并
+    永久退出轮换（见 app/utils/api_key.py）。密钥持有者在 Google 侧修复
+    权限/开通状态后，可在这里单独启用该密钥，无需重启进程或重测整个池。
+    """
+    key_id = str(password_data.get("key_id") or "").strip()
+    if not key_id:
+        raise HTTPException(status_code=422, detail="缺少密钥标识 key_id")
+
+    matched = _resolve_key_by_id(runtime.key_manager, key_id)
+    if matched is None:
+        raise HTTPException(
+            status_code=404,
+            detail="未找到该密钥，可能已被移除或服务已重启，请刷新面板后重试",
+        )
+
+    was_disabled = clear_key_block(matched)
+    # 冷却表里的 PERMANENT_BLOCK_TS 与禁用登记是两套状态，必须一起清，
+    # 否则禁用登记已删除、is_key_cooled_down 仍会因冷却表跳过该密钥。
+    await clear_key_cooldown(matched)
+    try:
+        from app.utils.error_handling import clear_key_failure_kind
+
+        clear_key_failure_kind(matched)
+    except Exception as e:  # pragma: no cover - 防御性
+        log("warning", f"清理密钥失败类别记录时出错: {str(e)}")
+
+    log("info", f"用户启用了密钥 key#{hash(matched) & 0xFFFFFF:06x}（此前被禁用={was_disabled}）")
+    return {"status": "success", "key_id": key_id, "was_disabled": was_disabled}

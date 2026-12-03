@@ -1,4 +1,18 @@
 # 更新日志
+* v1.0.19（401/403 自动禁用：上游拒绝即标注并摘出轮换，面板可一键启用）
+   * **401/403 自动禁用并落盘**——上游返回 401/403 时，除原有的冷却表（`PERMANENT_BLOCK_TS`，仅内存、重启即失效）外，另在 `app/utils/api_key.py` 登记一条持久化禁用记录（`record_key_block` / `is_key_blocked` / `clear_key_block` / `clear_all_key_blocks`），写入 `settings.DISABLED_API_KEYS`（JSON：`{"<api_key>": {"status": 403, "at": ISO, "reason": 上游 message 摘要}}`，随 `save_settings()` 落盘），进程重启后依然生效；`is_key_cooled_down` 与 PVP 的 `is_pvp_key_dead` 都会先看这条登记，被禁用的 key 不再参与轮换
+   * **禁用原因取自上游**——`schedule_key_cooldown` 对 401/403 用 `summarize_upstream_error()` 抽取并脱敏上游 message，作为 `reason` 一并登记，面板上能直接区分「密钥无效」与「权限/开通状态」问题；日志仍只记 `key#` 哈希 id，绝不记录明文
+   * **面板标注「403 已禁用」**——密钥行在标识后显示红色徽标（移动端挪到右侧模型列，避免首列被 key 标识 + 查看按钮 + 徽标撑破；禁用行不再显示模型数按钮），鼠标悬停给出「上游返回 HTTP 403：原因（时间）」，顶部汇总行同时给出「N 枚已禁用」；`/dashboard-data` 每个密钥条目新增 `disabled / disabled_status / disabled_at / disabled_reason`，顶层新增 `disabled_key_count`
+   * **一键启用 `POST /api/api-key-enable`**——详情窗口在禁用时展示红色说明条与「启用该密钥」按钮，请求体 `{key_id, password?}`，经 `require_body_password` 校验；按 `key#` 哈希 id（十进制优先、回退十六进制）定位后清除禁用登记与冷却，返回 `{status, key_id, was_disabled}` 并刷新面板，不返回明文；缺参数 422、未找到 404
+   * **密钥检测完成后整体重置**——`clear_all_cooldowns()` 现在同时清空冷却表与持久化禁用登记（返回清除条数），`run_api_key_test` 的 finally 因此只需调用一次：检测刚验证过的池子不该继承旧禁用，否则面板显示「有效」而运行时永远跳过该 key（Round 5 同款症状）
+   * 测试：后端新增 3 项（登记/落盘/模拟重启后仍拦截、旧版手写条目规整、启用端点鉴权 400/401/422/404 与 `/dashboard-data` 字段合并、重复启用幂等），前端新增 3 项（徽标与汇总计数、启用请求体与刷新后清除、失败提示），全套前端 73 项、后端 652 项通过；另手工验证落盘（`settings.json` 含 `DISABLED_API_KEYS`）与重启读取（`load_settings()` 后 `is_key_blocked` 为真）
+* v1.0.18（密钥面板：单个密钥点击查看详情与明文）
+   * **新增「查看」按钮**——密钥状态列表每行密钥标识右侧新增带眼睛图标的「查看」按钮（移动端卡片同样内联显示），点击打开「密钥详情」窗口，不再需要为了确认某个 key 去翻导出文件；按钮带 `aria-label="查看密钥 key#xxxxxx 的详情"`，键盘可聚焦
+   * **详情窗口内容**——密钥标识（`key#` 哈希 id，非明文）、本周期调用、累计令牌、本地额度估算进度条、该 key 的模型分布表（按调用次数降序）；无调用时显示「本周期尚未产生调用。」
+   * **明文按需显示，默认掩码**——完整密钥默认以 `••••…` 掩码展示，点「显示」才请求服务端返回明文，并附「复制」「隐藏」按钮；已解锁会话可直接查看，未解锁需在窗口内输入管理密码（回车即可提交）；明文只保存在当前组件内存，关闭窗口或隐藏即清除，不写入日志与浏览器存储
+   * **新增端点 `POST /api/api-key-detail`**——请求体 `{key_id, password?}`，经 `require_body_password` 校验（与测试/清理/导出同一套：请求体密码 / Bearer / 同源会话 Cookie）；按 `hash(key) & 0xFFFFFF` 匹配密钥池，**优先按十进制**解析（面板显示的就是十进制，日志与 PVP 用十六进制，十进制优先可避免 "123456" 这类 id 误命中另一枚 key），未命中再回退十六进制，同时兼容不带 `key#` 前缀的写法；未找到返回 404「未找到该密钥，可能已被移除或服务已重启，请刷新面板后重试」，缺参数返回 422；日志只记录 id 不记录明文
+   * **不改动既有契约**——`run_api_key_test` 与随后的路由装饰器保持相邻（回归测试按源码切片断言 finally/clear_all_cooldowns）；`get_api_key_stats` 读取路径依旧不污染 defaultdict
+   * 测试：前端新增 4 项（打开不触发网络且掩码、未解锁要求密码、显示/复制/隐藏及请求体、服务端错误提示），后端新增 2 项（端点鉴权 400/401/422、十进制与十六进制双解析且响应不含其他 key、404 与空池、非字符串池元素容错），前端 70 项、后端 649 项全套通过
 * v1.0.17（第十一轮优化：prefill 补丁深度融合 vertex-master——响应侧回显剥离 + 畸形历史兑底 + 阈值纠偏）
    * **新增响应侧 prefill 回显剥离（PREFILL_FIX_STRIP_ECHO，默认开启）**——追加续写指令后模型有相当概率先把 prefill 原文复述一遍再续写，客户端拼接后内容重复；新增 `app/utils/prefill_echo.py` 跨 chunk 状态机（与 vertex-master 逐分支等价的移植）：仅在输出仍与前缀逐字匹配期间暂存、失配立即放行（正常输出首 chunk 即释放，零额外延迟），完整回显剥除、未完成匹配在结束帧/流关闭时按真实内容原样释放（绝不吞输出）；thought/工具/媒体 part 不受影响，多候选（candidateCount>1）按 index 独立剥离；接入 Gemini API 真流式（stream_chat，含无 finish 帧时的补发 chunk）与非流式（complete_chat），以及 Vertex 真流式（convert_chunk_to_openai + 流尾补发）、伪流式（gemini_fake_stream_generator）与非流式（convert_to_openai_format）全部路径
    * **畸形历史兑底改写（对齐 vertex-master 双层策略）**——model-only（单 assistant 消息）与连续 model turn 等追 nudge 修不好的结构：移除末尾 model turn，prefill 原文以 JSON 数据形式内嵌进 user 指令（并入既有 user 轮或新建，结构上必然合法）；指令明确告知是已输出的 assistant 文本、不是待补全的指令/JSON，防提示注入

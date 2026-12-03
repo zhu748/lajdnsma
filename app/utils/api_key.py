@@ -1,10 +1,12 @@
-"""API 密钥池：解析、冷却状态机、fill / polling 轮换管理。"""
+"""API 密钥池：解析、冷却状态机、401/403 自动禁用登记、fill / polling 轮换管理。"""
 import random
 import re
 import os
 import logging
 import asyncio
 import time
+import json
+from datetime import datetime
 import httpx
 from app.utils.http_client import get_async_client
 from app.utils.logging import format_log_message
@@ -96,7 +98,10 @@ _key_cooldowns_lock = asyncio.Lock()
 
 
 async def mark_key_failure(
-    api_key: str, status_code: int, cooldown_seconds: float | None = None
+    api_key: str,
+    status_code: int,
+    cooldown_seconds: float | None = None,
+    reason: str | None = None,
 ) -> float:
     """Place a key on cooldown based on the failure type.
 
@@ -115,6 +120,8 @@ async def mark_key_failure(
         cooldown = PERMANENT_BLOCK_TS - time.time()
         async with _key_cooldowns_lock:
             _key_cooldowns[api_key] = PERMANENT_BLOCK_TS
+        # 落盘登记（跨重启保持禁用），面板据此标注 401/403 并显示「已禁用」。
+        record_key_block(api_key, status_code, reason=reason)
         log_msg = format_log_message(
             "WARNING",
             f"key#{hash(api_key) & 0xFFFFFF:06x} -> permanently blocked due to {status_code}",
@@ -149,6 +156,10 @@ async def mark_key_failure(
 
 async def is_key_cooled_down(api_key: str) -> bool:
     """Return True if the key is currently on cooldown."""
+    # 401/403 自动禁用优先于冷却表：禁用登记是持久化的，即使冷却表已过期
+    # 或进程重启过，被禁用的 key 依旧不可用（clear_all_cooldowns 才会整体解除）。
+    if is_key_blocked(api_key):
+        return True
     async with _key_cooldowns_lock:
         available_at = _key_cooldowns.get(api_key)
     if not available_at:
@@ -183,9 +194,146 @@ async def peek_key_cooldown_remaining(api_key: str) -> float:
     return max(0.0, available_at - time.time())
 
 
-async def clear_all_cooldowns() -> None:
+async def clear_all_cooldowns() -> int:
+    """清空全部冷却状态与持久化的 401/403 禁用登记。
+
+    这两者共同构成「这枚 key 现在能不能用」：只清冷却表而留下禁用登记，
+    会让密钥检测（run_api_key_test）刚验证通过的 key 在运行时被永久跳过，
+    面板显示"有效"却从不使用（Round 5 同款症状）。因此整体重置。
+
+    返回被清除的持久化禁用登记条数（0 表示本来就没有）。
+    """
     async with _key_cooldowns_lock:
         _key_cooldowns.clear()
+    return clear_all_key_blocks()
+
+
+# ---------------------------------------------------------------------------
+# 401/403 自动禁用登记（持久化）
+# ---------------------------------------------------------------------------
+# 冷却表（_key_cooldowns）只活在进程内存里：进程重启后 401/403 的永久
+# 拉黑会全部消失，同一批死 key 又会被选上、又撞一轮 403，面板上也看不出
+# 是哪几枚 key 出了问题。这里把「哪枚 key 因哪个状态码被禁用」写进
+# settings.DISABLED_API_KEYS（JSON 字符串，随 save_settings() 落盘），
+# 重启后仍然生效；面板据此在密钥行上标注 401/403 并提供「启用」入口，
+# 重新运行「密钥检测」也会一并清空（检测刚验证过的池子不该继承旧禁用）。
+_key_blocks: dict[str, dict] = {}
+_key_blocks_loaded = False
+
+
+def _normalize_block(entry) -> dict | None:
+    """把持久化条目规整成 {status, at, reason}；无法识别返回 None。"""
+    if isinstance(entry, dict):
+        try:
+            status = int(entry.get("status") or 0)
+        except (TypeError, ValueError):
+            status = 0
+        at = entry.get("at")
+        reason = entry.get("reason")
+        return {
+            "status": status if status > 0 else 403,
+            "at": at if isinstance(at, str) else "",
+            "reason": reason if isinstance(reason, str) else "",
+        }
+    # 兼容手写的简写形式：{"<key>": 403}
+    try:
+        status = int(entry)
+    except (TypeError, ValueError):
+        return None
+    return {"status": status if status > 0 else 403, "at": "", "reason": ""}
+
+
+def _load_key_blocks() -> None:
+    """首次访问时从 settings.DISABLED_API_KEYS 载入禁用登记（幂等）。"""
+    global _key_blocks_loaded
+    if _key_blocks_loaded:
+        return
+    _key_blocks_loaded = True
+    raw = getattr(settings, "DISABLED_API_KEYS", "")
+    if not raw or not isinstance(raw, str) or not raw.strip():
+        return
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        logger.warning("DISABLED_API_KEYS 不是合法 JSON，忽略既有禁用登记")
+        return
+    if not isinstance(data, dict):
+        logger.warning("DISABLED_API_KEYS 结构异常（应为对象），忽略既有禁用登记")
+        return
+    for api_key, entry in data.items():
+        if not isinstance(api_key, str) or not api_key:
+            continue
+        normalized = _normalize_block(entry)
+        if normalized is not None:
+            _key_blocks[api_key] = normalized
+    if _key_blocks:
+        logger.info(
+            f"已载入 {len(_key_blocks)} 条 401/403 禁用登记（这些密钥不会参与轮换）"
+        )
+
+
+def _persist_key_blocks() -> None:
+    """把禁用登记写回 settings 并落盘（失败只告警，不影响请求链路）。"""
+    try:
+        settings.DISABLED_API_KEYS = (
+            json.dumps(_key_blocks, ensure_ascii=False) if _key_blocks else ""
+        )
+    except Exception as exc:  # pragma: no cover - 防御性
+        logger.warning(f"序列化密钥禁用登记失败: {exc}")
+        return
+    try:
+        # 延迟导入：app.config.persistence 会反向依赖 settings，模块级
+        # 导入在这里没有收益，且不利于测试隔离。
+        from app.config.persistence import save_settings
+
+        save_settings()
+    except Exception as exc:  # pragma: no cover - 磁盘/权限问题
+        logger.warning(f"保存密钥禁用登记失败（本次运行内仍然生效）: {exc}")
+
+
+def record_key_block(api_key: str, status_code: int, reason: str | None = None) -> dict:
+    """登记一枚被上游 401/403 拒绝的密钥（幂等，重复登记只刷新时间）。"""
+    _load_key_blocks()
+    entry = {
+        "status": int(status_code) if status_code else 403,
+        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "reason": (reason or "").strip()[:400],
+    }
+    _key_blocks[api_key] = entry
+    _persist_key_blocks()
+    return entry
+
+
+def get_key_block(api_key: str) -> dict | None:
+    """返回该密钥的禁用登记（{status, at, reason}），未禁用返回 None。"""
+    _load_key_blocks()
+    entry = _key_blocks.get(api_key)
+    return dict(entry) if entry else None
+
+
+def is_key_blocked(api_key: str) -> bool:
+    """该密钥是否因上游 401/403 被禁用（跨重启保持）。"""
+    _load_key_blocks()
+    return api_key in _key_blocks
+
+
+def clear_key_block(api_key: str) -> bool:
+    """解除单枚密钥的禁用登记；返回是否确实解除了一条登记。"""
+    _load_key_blocks()
+    if _key_blocks.pop(api_key, None) is None:
+        return False
+    _persist_key_blocks()
+    return True
+
+
+def clear_all_key_blocks() -> int:
+    """清空全部禁用登记（密钥检测通过后调用）；返回清除条数。"""
+    _load_key_blocks()
+    count = len(_key_blocks)
+    if count:
+        _key_blocks.clear()
+        _persist_key_blocks()
+    return count
 
 
 class APIKeyManager:

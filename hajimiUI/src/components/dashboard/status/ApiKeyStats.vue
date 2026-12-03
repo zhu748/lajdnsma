@@ -21,6 +21,7 @@ const dialogState = ref({
   test: false,
   clear: false,
   export: false,
+  detail: false,
 })
 
 function openDialog(name) {
@@ -227,6 +228,100 @@ async function submitExport() {
   }
 }
 
+// ---------- Key detail ----------
+const detailStat = ref(null)
+const detailPassword = ref('')
+const detailError = ref('')
+const revealedKey = ref('')
+const isRevealing = ref(false)
+const isEnabling = ref(false)
+
+function openDetail(stat) {
+  detailStat.value = stat
+  detailPassword.value = ''
+  detailError.value = ''
+  revealedKey.value = ''
+  isRevealing.value = false
+  isEnabling.value = false
+  openDialog('detail')
+}
+
+// 禁用时间由后端以 ISO 字符串（可能带时区偏移）落盘，直接显示会带上
+// "T" 与 "+00:00"，这里只保留到秒的人类可读形式。
+function formatMoment(value) {
+  if (!value) return ''
+  const text = String(value).replace('T', ' ')
+  const cut = text.search(/(?:[+-]\d{2}:?\d{2}|Z)$/)
+  return (cut > 0 ? text.slice(0, cut) : text).trim()
+}
+
+function disabledTitle(stat) {
+  if (!stat?.disabled) return ''
+  const status = stat.disabled_status || 403
+  const reason = stat.disabled_reason || '上游认证失败或权限不足'
+  const at = stat.disabled_at ? `（${formatMoment(stat.disabled_at)}）` : ''
+  return `上游返回 HTTP ${status}：${reason}${at}。该密钥已禁用，不再参与轮换。`
+}
+
+async function enableKey() {
+  if (!detailStat.value || isEnabling.value) return
+  detailError.value = ''
+  const assertCurrent = dashboardStore.captureSession()
+  isEnabling.value = true
+  try {
+    const payload = { key_id: detailStat.value.api_key }
+    if (detailPassword.value) payload.password = detailPassword.value
+    await managementRequest('/api/api-key-enable', payload, {
+      signal: actionController.signal,
+      headers: dashboardStore.authHeaders(),
+    })
+    if (disposed) return
+    assertCurrent()
+    detailStat.value.disabled = false
+    detailStat.value.disabled_status = null
+    detailStat.value.disabled_at = null
+    detailStat.value.disabled_reason = null
+    dashboardStore.notify('已启用该密钥，将重新参与轮换')
+    await dashboardStore.fetchDashboardData()
+  } catch (e) {
+    detailError.value = e.message || '启用密钥失败'
+  } finally {
+    isEnabling.value = false
+  }
+}
+
+async function revealDetailKey() {
+  if (!detailStat.value || isRevealing.value) return
+  detailError.value = ''
+  if (!detailPassword.value && !dashboardStore.isUnlocked) {
+    detailError.value = '请输入密码'
+    return
+  }
+  const assertCurrent = dashboardStore.captureSession()
+  isRevealing.value = true
+  try {
+    const payload = { key_id: detailStat.value.api_key }
+    if (detailPassword.value) payload.password = detailPassword.value
+    const data = await managementRequest('/api/api-key-detail', payload, {
+      signal: actionController.signal,
+      headers: dashboardStore.authHeaders(),
+    })
+    if (disposed) return
+    assertCurrent()
+    revealedKey.value = data.key || ''
+    detailPassword.value = ''
+    if (!revealedKey.value) detailError.value = '服务端未返回密钥明文'
+  } catch (e) {
+    detailError.value = e.message || '获取密钥失败'
+  } finally {
+    isRevealing.value = false
+  }
+}
+
+function hideDetailKey() {
+  revealedKey.value = ''
+}
+
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text)
@@ -259,6 +354,11 @@ const pageRows = computed(() => {
 
 const totalCalls = computed(() => dashboardStore.apiKeyStats.reduce((s, k) => s + (k.calls_24h || 0), 0))
 const totalTokens = computed(() => dashboardStore.apiKeyStats.reduce((s, k) => s + (k.total_tokens || 0), 0))
+// 被上游 401/403 自动禁用的密钥数量：面板顶部直接给出总数，
+// 不必逐行去找红色徽标。
+const disabledCount = computed(
+  () => dashboardStore.apiKeyStats.filter((stat) => stat.disabled).length,
+)
 
 function fmt(n) {
   if (n == null) return '0'
@@ -300,6 +400,9 @@ function toggleModels(keyId) {
           {{ dashboardStore.apiKeyStats.length }} 个密钥 · 本周期调用
           <span :title="exact(totalCalls)">{{ fmt(totalCalls) }}</span> 次 · 令牌
           <span :title="exact(totalTokens)">{{ fmt(totalTokens) }}</span>
+          <span v-if="disabledCount" class="key-count__disabled">
+            · {{ disabledCount }} 枚已禁用
+          </span>
         </div>
       </div>
 
@@ -364,7 +467,27 @@ function toggleModels(keyId) {
           <tbody>
             <template v-for="stat in pageRows" :key="stat.api_key">
               <tr class="key-row">
-                <td class="mono key-col-name" style="font-weight:500;color:var(--text-strong);">{{ stat.api_key }}</td>
+                <td class="key-col-name" style="font-weight:500;color:var(--text-strong);">
+                  <div class="key-name">
+                    <span class="key-name__text mono" :title="stat.api_key">{{ stat.api_key }}</span>
+                    <span
+                      v-if="stat.disabled"
+                      class="key-name__badge key-name__badge--name"
+                      :title="disabledTitle(stat)"
+                    >
+                      {{ stat.disabled_status || 403 }}<span class="key-name__badge-text"> 已禁用</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="btn btn--ghost btn--xs key-name__view"
+                      :aria-label="`查看密钥 ${stat.api_key} 的详情`"
+                      @click="openDetail(stat)"
+                    >
+                      <AppIcon name="eye" :size="12" />
+                      <span>查看</span>
+                    </button>
+                  </div>
+                </td>
                 <td class="col-num mono tabular key-col-calls" :title="exact(stat.calls_24h)">{{ fmt(stat.calls_24h) }}</td>
                 <td class="col-num mono tabular key-col-tokens" :title="exact(stat.total_tokens)">{{ fmt(stat.total_tokens) }}</td>
                 <td class="key-col-quota">
@@ -379,9 +502,16 @@ function toggleModels(keyId) {
                     <span class="usage-cell__label mono tabular">{{ usageLabel(stat) }}</span>
                   </div>
                 </td>
-                <td class="key-col-models">
+                <td :class="['key-col-models', { 'key-col-models--blocked': stat.disabled }]">
+                  <span
+                    v-if="stat.disabled"
+                    class="key-name__badge key-name__badge--cell"
+                    :title="disabledTitle(stat)"
+                  >
+                    {{ stat.disabled_status || 403 }} 已禁用
+                  </span>
                   <button
-                    v-if="modelList(stat).length"
+                    v-if="modelList(stat).length && !stat.disabled"
                     type="button"
                     class="btn btn--ghost btn--xs"
                     @click="toggleModels(stat.api_key)"
@@ -389,7 +519,7 @@ function toggleModels(keyId) {
                     <span>{{ modelList(stat).length }} 个模型</span>
                     <AppIcon :name="collapsedKeys[stat.api_key] ? 'chevron-down' : 'chevron-right'" :size="12" />
                   </button>
-                  <span v-else class="text-subtle">—</span>
+                  <span v-else-if="!stat.disabled" class="text-subtle">—</span>
                 </td>
               </tr>
               <tr v-if="collapsedKeys[stat.api_key]" class="key-subtable-row">
@@ -606,6 +736,143 @@ function toggleModels(keyId) {
       </button>
     </div>
   </AppDialog>
+
+  <!-- Key detail dialog -->
+  <AppDialog v-model="dialogState.detail" title="密钥详情" v-slot="{ close }">
+    <div class="modal__header">
+      <div class="modal__title">密钥详情</div>
+      <button class="btn btn--ghost btn--icon btn--sm" aria-label="关闭密钥详情窗口" @click="close">
+        <AppIcon name="close" :size="16" />
+      </button>
+    </div>
+    <div v-if="detailStat" class="modal__body">
+      <div class="key-detail__head">
+        <div class="key-detail__head-main">
+          <div class="field__label">密钥标识</div>
+          <div class="mono key-detail__id" :title="detailStat.api_key">{{ detailStat.api_key }}</div>
+        </div>
+        <div class="key-detail__head-metric">
+          <div class="field__label">本周期调用</div>
+          <div class="mono tabular" :title="exact(detailStat.calls_24h)">{{ fmt(detailStat.calls_24h) }}</div>
+        </div>
+        <div class="key-detail__head-metric">
+          <div class="field__label">累计令牌</div>
+          <div class="mono tabular" :title="exact(detailStat.total_tokens)">{{ fmt(detailStat.total_tokens) }}</div>
+        </div>
+      </div>
+
+      <div v-if="detailStat.disabled" class="key-detail__blocked">
+        <AppIcon name="shield" :size="14" />
+        <div class="key-detail__blocked-body">
+          <div class="key-detail__blocked-title">
+            该密钥已被禁用（上游 HTTP {{ detailStat.disabled_status || 403 }}），不参与轮换
+          </div>
+          <div class="key-detail__blocked-desc">
+            {{ detailStat.disabled_reason || '上游认证失败或权限不足' }}
+            <span v-if="detailStat.disabled_at"> · {{ formatMoment(detailStat.disabled_at) }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="key-detail__secret">
+        <div class="row row--between">
+          <span class="field__label">完整密钥</span>
+          <div class="row">
+            <button
+              v-if="!revealedKey"
+              type="button"
+              class="btn btn--secondary btn--xs"
+              :disabled="isRevealing"
+              @click="revealDetailKey"
+            >
+              <AppIcon name="eye" :size="12" />
+              <span>{{ isRevealing ? '读取中…' : '显示' }}</span>
+            </button>
+            <template v-else>
+              <button type="button" class="btn btn--ghost btn--xs" @click="copyText(revealedKey)">
+                <AppIcon name="copy" :size="12" />
+                <span>复制</span>
+              </button>
+              <button type="button" class="btn btn--ghost btn--xs" @click="hideDetailKey">
+                <AppIcon name="eye-off" :size="12" />
+                <span>隐藏</span>
+              </button>
+            </template>
+          </div>
+        </div>
+        <div class="key-detail__value mono" :class="{ 'key-detail__value--masked': !revealedKey }">
+          {{ revealedKey || '••••••••••••••••••••••' }}
+        </div>
+        <div v-if="!revealedKey" class="field mt-3">
+          <label class="field__label" for="key-detail-password">管理密码</label>
+          <input
+            id="key-detail-password"
+            v-model="detailPassword"
+            type="password"
+            class="input"
+            autocomplete="current-password"
+            :placeholder="dashboardStore.isUnlocked ? '已登录当前会话，可留空直接查看' : '请输入密码'"
+            @keyup.enter="revealDetailKey"
+          >
+        </div>
+        <div v-if="detailError" class="banner banner--danger mt-3">{{ detailError }}</div>
+        <p class="text-subtle key-detail__hint">
+          密钥明文只在本窗口按需返回，不写入日志与浏览器存储；关闭窗口即清除。
+        </p>
+      </div>
+
+      <div class="key-detail__quota">
+        <div class="row row--between mb-2" style="font-size:var(--fs-sm);">
+          <span class="text-muted">本地额度估算</span>
+          <span class="mono tabular">{{ detailStat.calls_24h || 0 }} / {{ detailStat.limit || 0 }} 次</span>
+        </div>
+        <div class="usage-bar" :title="`${detailStat.calls_24h || 0}/${detailStat.limit || 0} 次本地额度估算`">
+          <div
+            class="usage-bar__fill"
+            :class="usageClass(detailStat)"
+            :style="{ width: Math.min(100, detailStat.usage_percent || 0) + '%' }"
+          />
+        </div>
+      </div>
+
+      <div class="mt-4">
+        <div class="row row--between mb-2">
+          <span class="field__label">模型分布</span>
+          <span class="text-muted" style="font-size:var(--fs-xs);">{{ modelList(detailStat).length }} 个模型</span>
+        </div>
+        <div v-if="modelList(detailStat).length" class="model-subtable key-detail__models">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>模型</th>
+                <th class="col-num">调用</th>
+                <th class="col-num">令牌</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="m in modelList(detailStat)" :key="m.m">
+                <td class="mono">{{ m.m }}</td>
+                <td class="col-num mono tabular" :title="exact(m.calls)">{{ fmt(m.calls) }}</td>
+                <td class="col-num mono tabular" :title="exact(m.tokens)">{{ fmt(m.tokens) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="text-subtle" style="font-size:var(--fs-sm);">本周期尚未产生调用。</div>
+      </div>
+    </div>
+    <div class="modal__footer">
+      <button
+        v-if="detailStat && detailStat.disabled"
+        class="btn btn--secondary btn--sm"
+        :disabled="isEnabling"
+        @click="enableKey"
+      >
+        {{ isEnabling ? '启用中…' : '启用该密钥' }}
+      </button>
+      <button class="btn btn--secondary btn--sm" @click="close">关闭</button>
+    </div>
+  </AppDialog>
 </template>
 
 <style scoped>
@@ -756,6 +1023,138 @@ function toggleModels(keyId) {
   background: var(--bg-subtle);
 }
 
+.key-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.key-name__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key-name__view {
+  flex: none;
+}
+
+.key-count__disabled {
+  color: var(--danger-strong);
+  font-weight: 600;
+}
+
+.key-name__badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--danger);
+  background: var(--danger-subtle);
+  color: var(--danger-strong);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* 徽标在桌面端紧跟密钥标识，移动端挪到右侧「模型分布」列（见 680px 断点），
+   否则 key 标识 + 查看按钮 + 徽标会把半宽的首列撑破。 */
+.key-name__badge--cell {
+  display: none;
+}
+
+.key-detail__blocked {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  padding: var(--sp-3);
+  border: 1px solid var(--danger);
+  border-radius: var(--r-md);
+  background: var(--danger-subtle);
+  color: var(--danger-strong);
+}
+
+.key-detail__blocked-body {
+  min-width: 0;
+}
+
+.key-detail__blocked-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.key-detail__blocked-desc {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-subtle);
+  word-break: break-word;
+}
+
+.key-detail__head {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.key-detail__head-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.key-detail__id {
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-strong);
+  word-break: break-all;
+}
+
+.key-detail__head-metric {
+  text-align: right;
+}
+
+.key-detail__secret {
+  margin-top: var(--sp-4);
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.key-detail__value {
+  margin-top: 8px;
+  padding: 8px 10px;
+  min-height: 34px;
+  font-size: var(--fs-xs);
+  color: var(--text-strong);
+  word-break: break-all;
+  background: var(--bg-subtle);
+  border-radius: var(--r-sm);
+}
+
+.key-detail__value--masked {
+  color: var(--text-subtle);
+  letter-spacing: 0.08em;
+}
+
+.key-detail__hint {
+  margin: 10px 0 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.key-detail__quota {
+  margin-top: var(--sp-4);
+}
+
+.key-detail__models {
+  padding: 0;
+}
+
 @media (max-width: 768px) {
   .key-toolbar {
     padding: 12px 16px;
@@ -808,14 +1207,24 @@ function toggleModels(keyId) {
   .key-col-name {
     grid-column: 1 / 2;
     grid-row: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+  }
+  .key-name__view {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+  }
+  .key-name__badge--name {
+    display: none;
+  }
+  .key-name__badge--cell {
+    display: inline-block;
+    margin-bottom: 4px;
   }
   .key-col-models {
     grid-column: 2 / 3;
     grid-row: 1;
     justify-self: end;
+    text-align: right;
   }
   .key-col-models .btn--ghost {
     background: var(--bg-subtle);

@@ -251,6 +251,11 @@ def schedule_key_cooldown(error, api_key: str) -> None:
     if status_code not in _COOLDOWN_ELIGIBLE_STATUS:
         # transient（500/503/网络错误/未知）：不冷却、不换 key。
         return
+    # 401/403 会被登记为「自动禁用」并落盘，把上游 message 摘要一并带上，
+    # 面板上就能直接看到是「密钥无效」还是「权限/开通状态」问题。
+    block_reason = None
+    if status_code in (401, 403):
+        block_reason = summarize_upstream_error(getattr(error, "response", None)) or None
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -260,7 +265,9 @@ def schedule_key_cooldown(error, api_key: str) -> None:
         try:
             from app.utils.api_key import mark_key_failure
 
-            await mark_key_failure(api_key, status_code, cooldown_seconds=retry_delay)
+            await mark_key_failure(
+                api_key, status_code, cooldown_seconds=retry_delay, reason=block_reason
+            )
         except Exception:  # pragma: no cover - defensive
             logger.debug(f"记录密钥失败状态时发生错误", exc_info=True)
 
