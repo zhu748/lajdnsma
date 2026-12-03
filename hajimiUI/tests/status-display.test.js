@@ -1,10 +1,14 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { useDashboardStore } from '../src/stores/dashboard'
 import StatusStats from '../src/components/dashboard/status/StatusStats.vue'
 import ApiKeyStats from '../src/components/dashboard/status/ApiKeyStats.vue'
+
+vi.mock('../src/components/dashboard/status/ApiCallsChart.vue', () => ({
+  default: { name: 'ApiCallsChart', template: '<div class="chart-mock" />' },
+}))
 
 it('keeps empty-state guidance outside the scrollable table and skips the chart until data arrives', async () => {
   const pinia = createPinia()

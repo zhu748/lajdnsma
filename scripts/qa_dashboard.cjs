@@ -127,13 +127,12 @@ fixture.monitor.requests.push({
         assert.match(await page.locator('.timeline').innerText(), /计划等待 250 ms/);
         assert.match(await page.locator('.timeline').innerText(), /key#demo-a → key#demo-b/);
         await page.screenshot({path:path.join(output,'request-timeline.png'),fullPage:true});
-        await page.getByRole('button', {name:/qa-retry-request/}).click();
+        await page.keyboard.press('Escape');
         // A failed refresh must preserve the previous data and offer recovery.
         await page.route('**/api/**', route => route.fulfill({ status: 503, json: { detail: 'test outage' } }));
         await page.getByRole('button', { name: '刷新数据', exact: true }).click();
         const dataAlert = page.getByRole('alert').filter({ hasText: '上次成功同步' });
         await dataAlert.waitFor();
-        await page.getByText('数据待更新', { exact: true }).waitFor();
         await page.getByText('更新失败 · 上次同步', { exact: false }).waitFor();
         await page.screenshot({ path: path.join(output, 'offline.png'), fullPage: true });
         await page.route('**/api/**', route => route.fulfill({ json: fixture }));
@@ -142,7 +141,9 @@ fixture.monitor.requests.push({
       }
       if (name === 'vertex') {
         await page.getByText('当前面板暂不汇总 Vertex 用量', { exact: false }).waitFor();
+        await page.getByRole('button', { name: '协议接入', exact: true }).click();
         assert.deepEqual(await page.locator('.protocol-backend').allTextContents(), ['Vertex AI', 'Vertex AI', 'Vertex AI', 'AI Studio']);
+        await page.getByRole('button', { name: '服务配置', exact: true }).click();
         assert.equal(await page.getByLabel('Vertex Express API 密钥', { exact: true }).inputValue(), '');
         assert.equal(await page.getByLabel('Google 凭证 JSON', { exact: true }).inputValue(), '');
         await page.getByRole('switch', { name: '伪流式', exact: true }).click();
@@ -154,6 +155,8 @@ fixture.monitor.requests.push({
       }
       if (name === 'empty') {
         assert.equal(await page.locator('canvas').count(), 0, 'empty state should not load the chart');
+        await page.getByRole('button', { name: '打开导航菜单', exact: true }).click();
+        await page.getByRole('button', { name: /密钥与模型/ }).click();
         const message = await page.getByText('点击「+ 添加」导入密钥。', { exact: true }).boundingBox();
         assert.ok(message.x >= 0 && message.x + message.width <= width, 'empty-state instructions must fit the viewport');
       }

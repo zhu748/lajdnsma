@@ -1,54 +1,75 @@
 /* ==========================================================================
-   Design tokens — modern, neutral, professional
-   Inspired by Linear / Vercel / Stripe dashboards
+   Design tokens — Warm Ivory Editorial / Document Aesthetic
+   Refined warm paper canvas, stone ink typography, terracotta editorial accent
    ========================================================================== */
 
 :root {
-  /* ---------- Neutral palette (light) ---------- */
-  --bg: #F5F7F7;
+  color-scheme: light;
+
+  /* ---------- Warm Paper & Linen Surfaces (Light) ---------- */
+  --bg: #FAF8F4;
+  --bg-sidebar: #F3EEE7;
   --bg-elevated: #FFFFFF;
-  --bg-subtle: #F4F4F5;
-  --bg-muted: #E4E4E7;
-  --bg-inverse: #18181B;
+  --bg-subtle: #F4EFE8;
+  --bg-muted: #EAE3D8;
+  --bg-inverse: #231F1B;
 
-  --border: #E4E4E7;
-  --border-strong: #D4D4D8;
-  --border-subtle: #F4F4F5;
+  --border: #E5DDD1;
+  --border-strong: #D3C8B8;
+  --border-subtle: #EFE9DF;
 
-  --text: #18181B;
-  --text-strong: #09090B;
-  --text-muted: #71717A;
-  --text-subtle: #697780;
-  --text-inverse: #FAFAFA;
+  /* ---------- Warm Stone Ink ---------- */
+  --text-strong: #1C1915;
+  --text: #312C26;
+  --text-muted: #6C645A;
+  --text-subtle: #948B80;
+  --text-inverse: #FAF8F4;
 
-  /* ---------- Accent (indigo) ---------- */
-  --accent: #0F766E;
-  --accent-strong: #0B655E;
-  --accent-subtle: #E7F3F0;
-  --accent-hover: #09564F;
+  /* ---------- Editorial Accent (Warm Terracotta / Clay — No Green) ---------- */
+  --accent: #B95335;
+  --accent-hover: #A24529;
+  --accent-strong: #8F3B22;
+  --accent-subtle: #FBF0EC;
+  --accent-border: #ECCAC0;
+  --accent-contrast: #FFFFFF;
 
-  /* ---------- Status colors ---------- */
-  --success: #10B981;
-  --success-subtle: #ECFDF5;
-  --success-strong: #047857;
-  --warning: #F59E0B;
-  --warning-subtle: #FFFBEB;
-  --warning-strong: #B45309;
-  --danger: #EF4444;
-  --danger-subtle: #FEF2F2;
-  --danger-strong: #B91C1C;
-  --info: #3B82F6;
-  --info-subtle: #EFF6FF;
-  --info-strong: #1D4ED8;
+  /* ---------- Semantic Status (Muted Editorial Tones) ---------- */
+  --success: #467860;
+  --success-subtle: #EFF5F2;
+  --success-strong: #2E5B45;
+  --warning: #B87616;
+  --warning-subtle: #FDF5E6;
+  --warning-strong: #8F5808;
+  --danger: #BE3C36;
+  --danger-subtle: #FDF0EF;
+  --danger-strong: #962A25;
+  --info: #3D6B99;
+  --info-subtle: #EEF4FA;
+  --info-strong: #2A527A;
 
   /* ---------- Typography ---------- */
-  /* 中文字体栈：优先系统级中文字体（苹方/微软雅黑/思源黑体），
-     保证中文渲染清晰、与 Inter 西文数字混排协调 */
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    'Helvetica Neue', Arial, 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', 'Georgia', 'Songti SC',
+    'STSong', 'Noto Serif SC', serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', Menlo, Monaco,
-    Consolas, 'Liberation Mono', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', monospace;
+    Consolas, 'Noto Sans SC', 'PingFang SC', monospace;
+
+  /* ---------- Editorial Warm Gradients & Paper Highlights ---------- */
+  --grad-accent: linear-gradient(180deg, #C75D3D 0%, #AD492B 100%);
+  --grad-accent-hover: linear-gradient(180deg, #B95233 0%, #9A3F23 100%);
+  --grad-masthead: linear-gradient(135deg, #FFFFFF 0%, #FBF7F0 58%, #F6EAE0 100%);
+  --grad-sidebar: linear-gradient(180deg, #F5F0E8 0%, #EFE8DD 100%);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --code-ink-bg: #231F1B;
+  --code-ink-text: #F5EFE6;
+  --code-ink-border: #38322C;
+  --showcase-img-filter: none;
+  --showcase-tag-bg: rgba(250, 248, 244, 0.86);
+  --showcase-tag-border: rgba(255, 255, 255, 0.72);
+  --showcase-tag-text: #3A322B;
+  --showcase-caption-bg: rgba(252, 249, 244, 0.88);
+  --showcase-caption-border: rgba(255, 255, 255, 0.78);
 
   --fs-xs: 11px;
   --fs-sm: 12px;
@@ -60,15 +81,15 @@
   --fs-3xl: 28px;
 
   --lh-tight: 1.25;
-  --lh-base: 1.5;
-  --lh-relaxed: 1.625;
+  --lh-base: 1.55;
+  --lh-relaxed: 1.68;
 
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
   --fw-bold: 700;
 
-  /* ---------- Spacing scale ---------- */
+  /* ---------- Spacing Scale ---------- */
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -81,126 +102,156 @@
   --sp-16: 64px;
 
   /* ---------- Radii ---------- */
-  --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 8px;
-  --r-xl: 12px;
-  --r-2xl: 16px;
+  --r-sm: 5px;
+  --r-md: 8px;
+  --r-lg: 11px;
+  --r-xl: 14px;
+  --r-2xl: 18px;
   --r-full: 9999px;
 
-  /* ---------- Shadows (subtle, professional) ---------- */
-  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
-  --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.06), 0 1px 2px 0 rgba(0, 0, 0, 0.03);
-  --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.06), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
-  --shadow-lg: 0 12px 24px -6px rgba(0, 0, 0, 0.08), 0 4px 8px -2px rgba(0, 0, 0, 0.04);
-  --shadow-xl: 0 24px 48px -12px rgba(0, 0, 0, 0.10), 0 8px 16px -4px rgba(0, 0, 0, 0.05);
+  /* ---------- Warm Paper Shadows ---------- */
+  --shadow-xs: 0 1px 2px rgba(28, 24, 19, 0.04);
+  --shadow-card: 0 1px 2px rgba(28, 24, 19, 0.04), 0 6px 18px -10px rgba(84, 58, 36, 0.12);
+  --shadow-sm: 0 2px 6px rgba(28, 24, 19, 0.05), 0 1px 2px rgba(28, 24, 19, 0.03);
+  --shadow-md: 0 8px 22px -6px rgba(48, 35, 24, 0.10), 0 2px 6px -2px rgba(28, 24, 19, 0.04);
+  --shadow-lg: 0 18px 38px -10px rgba(48, 35, 24, 0.14), 0 6px 14px -4px rgba(28, 24, 19, 0.05);
+  --shadow-xl: 0 28px 60px -14px rgba(36, 26, 18, 0.20), 0 10px 24px -8px rgba(28, 24, 19, 0.08);
+  --shadow-accent: 0 4px 14px -3px rgba(185, 83, 53, 0.36);
 
   /* ---------- Motion ---------- */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-  --dur-fast: 120ms;
-  --dur-base: 200ms;
-  --dur-slow: 320ms;
+  --dur-fast: 130ms;
+  --dur-base: 210ms;
+  --dur-slow: 300ms;
 
   /* ---------- Layout ---------- */
-  --max-w: 1280px;
-  --header-h: 56px;
+  --sidebar-w: 232px;
+  --header-h: 54px;
+  --max-w: 1120px;
 }
 
-/* ---------- Dark mode tokens ---------- */
+/* ---------- Warm Charcoal Dark Mode ---------- */
 .dark-mode {
-  /* 让原生表单控件（select 下拉、输入框、滚动条）跟随深色渲染，
-     避免出现刺眼的白色原生控件 */
   color-scheme: dark;
 
-  --bg: #09090B;
-  --bg-elevated: #18181B;
-  --bg-subtle: #1F1F23;
-  --bg-muted: #27272A;
-  --bg-inverse: #FAFAFA;
+  --bg: #161412;
+  --bg-sidebar: #110F0D;
+  --bg-elevated: #1F1C19;
+  --bg-subtle: #27231F;
+  --bg-muted: #322D27;
+  --bg-inverse: #F5F1EA;
 
-  --border: #27272A;
-  --border-strong: #3F3F46;
-  --border-subtle: #1F1F23;
+  --border: #302B25;
+  --border-strong: #463F37;
+  --border-subtle: #25211D;
 
-  --text: #FAFAFA;
-  --text-strong: #FFFFFF;
-  --text-muted: #A1A1AA;
-  --text-subtle: #9AA5AF;
-  --text-inverse: #18181B;
+  --text-strong: #F6F2EB;
+  --text: #E5DFD6;
+  --text-muted: #A49B90;
+  --text-subtle: #7B7369;
+  --text-inverse: #1C1915;
 
-  --accent: #5EEAD4;
-  --accent-strong: #79E9D8;
-  --accent-subtle: #123A35;
-  --accent-hover: #99F6E4;
+  --accent: #E07D5C;
+  --accent-hover: #EB9072;
+  --accent-strong: #F2A48A;
+  --accent-subtle: #2D1D17;
+  --accent-border: #553328;
+  --accent-contrast: #161412;
 
-  --success: #34D399;
-  --success-subtle: #052E1B;
-  --success-strong: #6EE7B7;
-  --warning: #FBBF24;
-  --warning-subtle: #2A1A05;
-  --warning-strong: #FCD34D;
-  --danger: #F87171;
-  --danger-subtle: #2A0A0A;
-  --danger-strong: #FCA5A5;
-  --info: #60A5FA;
-  --info-subtle: #0B1A30;
-  --info-strong: #93C5FD;
+  --success: #64A685;
+  --success-subtle: #14261D;
+  --success-strong: #8BC7A9;
+  --warning: #E5A645;
+  --warning-subtle: #2B2010;
+  --warning-strong: #F2C374;
+  --danger: #E66D66;
+  --danger-subtle: #2E1716;
+  --danger-strong: #F49B95;
+  --info: #7AA7D4;
+  --info-subtle: #172330;
+  --info-strong: #A6C6E8;
 
-  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.30);
-  --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.40), 0 1px 2px 0 rgba(0, 0, 0, 0.20);
-  --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.40), 0 2px 4px -1px rgba(0, 0, 0, 0.20);
-  --shadow-lg: 0 12px 24px -6px rgba(0, 0, 0, 0.50), 0 4px 8px -2px rgba(0, 0, 0, 0.25);
-  --shadow-xl: 0 24px 48px -12px rgba(0, 0, 0, 0.60), 0 8px 16px -4px rgba(0, 0, 0, 0.30);
+  --grad-accent: linear-gradient(180deg, #E88766 0%, #D46C4C 100%);
+  --grad-accent-hover: linear-gradient(180deg, #F09677 0%, #DF7857 100%);
+  --grad-masthead: linear-gradient(135deg, #211E1A 0%, #1D1A17 58%, #281E19 100%);
+  --grad-sidebar: linear-gradient(180deg, #13110F 0%, #0F0D0B 100%);
+  --surface-highlight: inset 0 1px 0 rgba(255, 245, 235, 0.05);
+  --code-ink-bg: #110F0D;
+  --code-ink-text: #F2ECE3;
+  --code-ink-border: #2C2722;
+  --showcase-img-filter: brightness(0.66) contrast(1.08) saturate(0.92);
+  --showcase-tag-bg: rgba(24, 20, 17, 0.82);
+  --showcase-tag-border: rgba(255, 242, 230, 0.14);
+  --showcase-tag-text: #EAE3D8;
+  --showcase-caption-bg: rgba(24, 20, 17, 0.86);
+  --showcase-caption-border: rgba(255, 242, 230, 0.12);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32), 0 8px 22px -10px rgba(0, 0, 0, 0.55);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.22);
+  --shadow-md: 0 8px 22px -6px rgba(0, 0, 0, 0.48), 0 2px 6px -2px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 18px 38px -10px rgba(0, 0, 0, 0.58), 0 6px 14px -4px rgba(0, 0, 0, 0.34);
+  --shadow-xl: 0 28px 60px -14px rgba(0, 0, 0, 0.72), 0 10px 24px -8px rgba(0, 0, 0, 0.40);
+  --shadow-accent: 0 6px 18px -4px rgba(224, 125, 92, 0.32);
 }
 
-/* Respect system preference when user hasn't explicitly toggled */
 @media (prefers-color-scheme: dark) {
   :root:not(.dark-mode):not(.light-mode) {
-    --bg: #09090B;
-    --bg-elevated: #18181B;
-    --bg-subtle: #1F1F23;
-    --bg-muted: #27272A;
-    --bg-inverse: #FAFAFA;
-
-    --border: #27272A;
-    --border-strong: #3F3F46;
-    --border-subtle: #1F1F23;
-
-    --text: #FAFAFA;
-    --text-strong: #FFFFFF;
-    --text-muted: #A1A1AA;
-    --text-subtle: #9AA5AF;
-    --text-inverse: #18181B;
-
-    --accent: #5EEAD4;
-    --accent-strong: #79E9D8;
-    --accent-subtle: #123A35;
-    --accent-hover: #99F6E4;
-
-    --success: #34D399;
-    --success-subtle: #052E1B;
-    --success-strong: #6EE7B7;
-    --warning: #FBBF24;
-    --warning-subtle: #2A1A05;
-    --warning-strong: #FCD34D;
-    --danger: #F87171;
-    --danger-subtle: #2A0A0A;
-    --danger-strong: #FCA5A5;
-    --info: #60A5FA;
-    --info-subtle: #0B1A30;
-    --info-strong: #93C5FD;
-
-    --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.30);
-    --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.40), 0 1px 2px 0 rgba(0, 0, 0, 0.20);
-    --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.40), 0 2px 4px -1px rgba(0, 0, 0, 0.20);
-    --shadow-lg: 0 12px 24px -6px rgba(0, 0, 0, 0.50), 0 4px 8px -2px rgba(0, 0, 0, 0.25);
-    --shadow-xl: 0 24px 48px -12px rgba(0, 0, 0, 0.60), 0 8px 16px -4px rgba(0, 0, 0, 0.30);
+    color-scheme: dark;
+    --bg: #161412;
+    --bg-sidebar: #110F0D;
+    --bg-elevated: #1F1C19;
+    --bg-subtle: #27231F;
+    --bg-muted: #322D27;
+    --bg-inverse: #F5F1EA;
+    --border: #302B25;
+    --border-strong: #463F37;
+    --border-subtle: #25211D;
+    --text-strong: #F6F2EB;
+    --text: #E5DFD6;
+    --text-muted: #A49B90;
+    --text-subtle: #7B7369;
+    --text-inverse: #1C1915;
+    --accent: #E07D5C;
+    --accent-hover: #EB9072;
+    --accent-strong: #F2A48A;
+    --accent-subtle: #2D1D17;
+    --accent-border: #553328;
+    --accent-contrast: #161412;
+    --success: #64A685;
+    --success-subtle: #14261D;
+    --success-strong: #8BC7A9;
+    --warning: #E5A645;
+    --warning-subtle: #2B2010;
+    --warning-strong: #F2C374;
+    --danger: #E66D66;
+    --danger-subtle: #2E1716;
+    --danger-strong: #F49B95;
+    --info: #7AA7D4;
+    --info-subtle: #172330;
+    --info-strong: #A6C6E8;
+    --grad-accent: linear-gradient(180deg, #E88766 0%, #D46C4C 100%);
+    --grad-accent-hover: linear-gradient(180deg, #F09677 0%, #DF7857 100%);
+    --grad-masthead: linear-gradient(135deg, #211E1A 0%, #1D1A17 58%, #281E19 100%);
+    --grad-sidebar: linear-gradient(180deg, #13110F 0%, #0F0D0B 100%);
+    --surface-highlight: inset 0 1px 0 rgba(255, 245, 235, 0.05);
+    --code-ink-bg: #110F0D;
+    --code-ink-text: #F2ECE3;
+    --code-ink-border: #2C2722;
+    --showcase-img-filter: brightness(0.66) contrast(1.08) saturate(0.92);
+    --showcase-tag-bg: rgba(24, 20, 17, 0.82);
+    --showcase-tag-border: rgba(255, 242, 230, 0.14);
+    --showcase-tag-text: #EAE3D8;
+    --showcase-caption-bg: rgba(24, 20, 17, 0.86);
+    --showcase-caption-border: rgba(255, 242, 230, 0.12);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32), 0 8px 22px -10px rgba(0, 0, 0, 0.55);
+    --shadow-accent: 0 6px 18px -4px rgba(224, 125, 92, 0.32);
   }
 }
 
 /* ==========================================================================
-   Reset & base typography
+   Reset & Base Typography
    ========================================================================== */
 
 *,
@@ -216,9 +267,9 @@ body {
   height: 100%;
 }
 
-/* 锚点导航平滑滚动（侧边导航跳转区块）；reduced-motion 下自动回退 */
 html {
-  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -244,12 +295,6 @@ button {
   color: inherit;
 }
 
-/* 移动端触控体验：去除 iOS 点按高亮 */
-html {
-  -webkit-tap-highlight-color: transparent;
-  -webkit-text-size-adjust: 100%;
-}
-
 input,
 textarea,
 select {
@@ -259,7 +304,7 @@ select {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-strong);
   text-decoration: none;
   transition: color var(--dur-fast) var(--ease-out);
 }
@@ -275,8 +320,8 @@ a:hover {
 
 /* Scrollbar */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
 }
 
 ::-webkit-scrollbar-track {
@@ -284,23 +329,21 @@ a:hover {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--bg-muted);
+  background: var(--border-strong);
   border-radius: var(--r-full);
-  border: 2px solid var(--bg);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--border-strong);
+  background: var(--text-subtle);
+  background-clip: content-box;
 }
 
-/* 移动端窄屏：滚动条变细，避免挤占内容宽度 */
 @media (max-width: 768px) {
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
-  }
-  ::-webkit-scrollbar-thumb {
-    border: 1px solid var(--bg);
   }
 }
 

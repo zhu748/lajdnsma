@@ -1,20 +1,24 @@
 <script setup>
 import { exact } from '../../../services/format'
 import AppDialog from '../../ui/AppDialog.vue'
+import AppIcon from '../../ui/AppIcon.vue'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useDashboardStore } from '../../../stores/dashboard'
 
 const dashboardStore = useDashboardStore()
 const showModelsModal = ref(false)
+const modelQuery = ref('')
 
 const modelsList = computed(() => {
   try {
+    const q = modelQuery.value.trim().toLowerCase()
     const models = dashboardStore.availableModels || []
     const standardModels = []
     const searchModels = []
     models.forEach((m) => {
       if (m === 'all') return
       const formatted = m.replace('models/', '')
+      if (q && !formatted.toLowerCase().includes(q)) return
       if (m.endsWith('-search')) searchModels.push(formatted)
       else standardModels.push(formatted)
     })
@@ -28,7 +32,6 @@ const modelsList = computed(() => {
   }
 })
 
-// 最后更新时间（每秒刷新显示，让「x 秒前」自然跳动）
 const nowTick = ref(Date.now())
 let tickTimer = null
 onMounted(() => {
@@ -46,7 +49,6 @@ const lastUpdatedText = computed(() => {
   return `更新于 ${t.toLocaleTimeString('zh-CN', { hour12: false })}`
 })
 
-
 function fmt(n) {
   if (n == null) return '0'
   if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B'
@@ -54,184 +56,242 @@ function fmt(n) {
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k'
   return String(n)
 }
+
+async function copyModel(name) {
+  try {
+    await navigator.clipboard.writeText(name)
+    dashboardStore.notify(`已复制模型名 ${name}`)
+  } catch {
+    dashboardStore.notify('复制失败，请手动选中复制')
+  }
+}
 </script>
 
 <template>
   <div class="card">
-    <div class="card__body" style="padding:0;">
-      <div class="stats-grid" v-if="!dashboardStore.status.enableVertex">
-        <!-- 4 KPI 卡片 — 图标 + 左侧彩色小色条 + 用量徽标，运维人员
-             不读文字也能快速扫出各项状态与水位。 -->
-        <div class="kpi kpi--info">
-          <span class="kpi__accent kpi__accent--info" aria-hidden="true"></span>
-          <div class="kpi__head">
-            <span class="kpi__icon kpi__icon--info" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-              </svg>
-            </span>
-            <div class="kpi__label">密钥数</div>
-          </div>
-          <div class="kpi__value" :title="exact(dashboardStore.status.keyCount)">{{ dashboardStore.status.keyCount }}</div>
-          <div class="kpi__hint">池内配置</div>
+    <div v-if="!dashboardStore.status.enableVertex" class="stats-grid">
+      <div class="kpi">
+        <div class="kpi__head">
+          <span class="kpi__icon kpi__icon--stone">
+            <AppIcon name="keys" :size="14" />
+          </span>
+          <div class="kpi__label">密钥池规模</div>
         </div>
-        <button type="button" class="kpi kpi--clickable kpi--accent-2" @click="showModelsModal = true" aria-label="查看可用模型">
-          <span class="kpi__accent kpi__accent--accent" aria-hidden="true"></span>
-          <div class="kpi__head">
-            <span class="kpi__icon kpi__icon--accent" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83" />
-              </svg>
-            </span>
-            <div class="kpi__label">模型</div>
-          </div>
-          <div class="kpi__value" :title="exact(dashboardStore.status.modelCount)">{{ dashboardStore.status.modelCount }}</div>
-          <div class="kpi__hint">点击查看列表 →</div>
-        </button>
-        <div class="kpi kpi--success">
-          <span class="kpi__accent kpi__accent--success" aria-hidden="true"></span>
-          <div class="kpi__head">
-            <span class="kpi__icon kpi__icon--success" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-              </svg>
-            </span>
-            <div class="kpi__label">上游完成 · 本地周期</div>
-          </div>
-          <div class="kpi__value" :title="exact(dashboardStore.status.last24hCalls)">{{ fmt(dashboardStore.status.last24hCalls) }}</div>
-          <div class="kpi__hint">近 1 小时 <span :title="exact(dashboardStore.status.hourlyCalls)">{{ fmt(dashboardStore.status.hourlyCalls) }}</span> · 近 1 分钟 <span :title="exact(dashboardStore.status.minuteCalls)">{{ fmt(dashboardStore.status.minuteCalls) }}</span></div>
+        <div class="kpi__value tabular" :title="exact(dashboardStore.status.keyCount)">
+          {{ dashboardStore.status.keyCount }}
         </div>
-        <div class="kpi kpi--warning">
-          <span class="kpi__accent kpi__accent--warning" aria-hidden="true"></span>
-          <div class="kpi__head">
-            <span class="kpi__icon kpi__icon--warning" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M6 2h12M6 22h12" />
-                <rect x="7" y="2" width="10" height="20" rx="2" />
-                <path d="M10 6h4" />
-              </svg>
-            </span>
-            <div class="kpi__label">令牌 · 本统计周期</div>
-          </div>
-          <div class="kpi__value" :title="exact(dashboardStore.status.last24hTokens)">{{ fmt(dashboardStore.status.last24hTokens) }}</div>
-          <div class="kpi__hint">近 1 小时 <span :title="exact(dashboardStore.status.hourlyTokens)">{{ fmt(dashboardStore.status.hourlyTokens) }}</span> · 近 1 分钟 <span :title="exact(dashboardStore.status.minuteTokens)">{{ fmt(dashboardStore.status.minuteTokens) }}</span></div>
+        <div class="kpi__hint">当前有效配置密钥</div>
+      </div>
+
+      <button
+        type="button"
+        class="kpi kpi--clickable"
+        @click="showModelsModal = true"
+        aria-label="查看可用模型"
+      >
+        <div class="kpi__head">
+          <span class="kpi__icon kpi__icon--accent">
+            <AppIcon name="sparkles" :size="14" />
+          </span>
+          <div class="kpi__label">可用模型</div>
+        </div>
+        <div class="kpi__value tabular" :title="exact(dashboardStore.status.modelCount)">
+          {{ dashboardStore.status.modelCount }}
+        </div>
+        <div class="kpi__hint kpi__hint--action">
+          <span>浏览完整模型目录</span>
+          <AppIcon name="arrow-right" :size="12" />
+        </div>
+      </button>
+
+      <div class="kpi">
+        <div class="kpi__head">
+          <span class="kpi__icon kpi__icon--info">
+            <AppIcon name="monitor" :size="14" />
+          </span>
+          <div class="kpi__label">上游完成 · 本统计周期</div>
+        </div>
+        <div class="kpi__value tabular" :title="exact(dashboardStore.status.last24hCalls)">
+          {{ fmt(dashboardStore.status.last24hCalls) }}
+        </div>
+        <div class="kpi__hint kpi__hint--split tabular">
+          <span class="kpi-sub">近 1 小时 <span :title="exact(dashboardStore.status.hourlyCalls)">{{ fmt(dashboardStore.status.hourlyCalls) }}</span></span>
+          <span class="kpi-sub-sep" aria-hidden="true">·</span>
+          <span class="kpi-sub">近 1 分钟 <span :title="exact(dashboardStore.status.minuteCalls)">{{ fmt(dashboardStore.status.minuteCalls) }}</span></span>
         </div>
       </div>
 
-      <!-- Vertex mode info -->
-      <div v-else class="vertex-info">
-        <div class="vertex-info__icon">ℹ</div>
-        <div class="vertex-info__body">
-          <div class="vertex-info__title">Vertex 模式已启用</div>
-          <div class="vertex-info__text">
-            当前服务正通过 Vertex AI 后端路由。当前面板暂不汇总 Vertex 用量，请在 Google Cloud 控制台查看调用与账单。
-          </div>
+      <div class="kpi">
+        <div class="kpi__head">
+          <span class="kpi__icon kpi__icon--amber">
+            <AppIcon name="cpu" :size="14" />
+          </span>
+          <div class="kpi__label">令牌消耗 · 本统计周期</div>
+        </div>
+        <div class="kpi__value tabular" :title="exact(dashboardStore.status.last24hTokens)">
+          {{ fmt(dashboardStore.status.last24hTokens) }}
+        </div>
+        <div class="kpi__hint kpi__hint--split tabular">
+          <span class="kpi-sub">近 1 小时 <span :title="exact(dashboardStore.status.hourlyTokens)">{{ fmt(dashboardStore.status.hourlyTokens) }}</span></span>
+          <span class="kpi-sub-sep" aria-hidden="true">·</span>
+          <span class="kpi-sub">近 1 分钟 <span :title="exact(dashboardStore.status.minuteTokens)">{{ fmt(dashboardStore.status.minuteTokens) }}</span></span>
         </div>
       </div>
+    </div>
 
-      <p class="section-description" style="padding:0 20px">本地密钥统计周期开始：{{ dashboardStore.statsPeriodStartedAt ? new Date(dashboardStore.statsPeriodStartedAt).toLocaleString('zh-CN', { hour12: false }) : '等待同步' }}；网关请求总数见上方实时运行。</p>
-      <!-- 数据新鲜度指示器：显示距离上次成功拉取的时间，
-           服务离线/后端卡顿时运维能第一时间发现数据不新鲜 -->
+    <!-- Vertex mode summary -->
+    <div v-else class="vertex-info">
+      <div class="vertex-info__icon">
+        <AppIcon name="cloud" :size="18" />
+      </div>
+      <div class="vertex-info__body">
+        <div class="vertex-info__title">Vertex AI 后端已启用</div>
+        <div class="vertex-info__text">
+          当前服务正通过 Vertex AI 后端路由。当前面板暂不汇总 Vertex 用量，请在 Google Cloud 控制台查看调用与账单。
+        </div>
+      </div>
+    </div>
+
+    <div class="stats-footer">
+      <span class="stats-footer__period">
+        本地密钥统计周期开始：{{ dashboardStore.statsPeriodStartedAt ? new Date(dashboardStore.statsPeriodStartedAt).toLocaleString('zh-CN', { hour12: false }) : '等待同步' }}
+      </span>
       <div v-if="!dashboardStore.status.enableVertex && lastUpdatedText" class="freshness-bar">
-        <span class="freshness-bar__dot" :class="{ 'freshness-bar__dot--stale': dashboardStore.isRefreshing || dashboardStore.lastError }"></span>
-        <span class="freshness-bar__text">{{ lastUpdatedText }}</span>
+        <span
+          class="freshness-bar__dot"
+          :class="{ 'freshness-bar__dot--stale': dashboardStore.isRefreshing || dashboardStore.lastError }"
+        />
+        <span>{{ lastUpdatedText }}</span>
       </div>
     </div>
 
     <!-- Models modal -->
-    <AppDialog v-model="showModelsModal" title="可用模型" width="560px">
-        <div class="modal__header">
-          <div>
-            <div class="modal__title">可用模型</div>
-            <div class="card__subtitle">共 {{ modelsList.total }} 个</div>
-          </div>
-          <button class="btn btn--ghost btn--icon btn--sm" @click="showModelsModal = false">✕</button>
+    <AppDialog v-model="showModelsModal" title="可用模型" width="580px" v-slot="{ close }">
+      <div class="modal__header">
+        <div>
+          <div class="modal__title">可用模型</div>
+          <div class="card__subtitle">共 {{ modelsList.total }} 个模型，点击名称即可复制</div>
         </div>
-        <div class="modal__body" style="max-height:60vh;overflow-y:auto;">
-          <div v-if="modelsList.standard.length" class="mb-4">
-            <div class="section__title mb-2">标准模型</div>
-            <div class="chip-grid">
-              <span v-for="m in modelsList.standard" :key="m" class="chip mono">{{ m }}</span>
-            </div>
-          </div>
-          <div v-if="modelsList.search.length">
-            <div class="section__title mb-2">搜索模型</div>
-            <div class="chip-grid">
-              <span v-for="m in modelsList.search" :key="m" class="chip chip--accent mono">{{ m }}</span>
-            </div>
-          </div>
-          <div v-if="!modelsList.total" class="empty-state">
-            <div class="empty-state__icon">∅</div>
-            <div class="empty-state__title">未加载模型</div>
-            <div class="empty-state__desc">请检查 API 密钥配置。</div>
+        <button class="btn btn--ghost btn--icon btn--sm" @click="close" aria-label="关闭可用模型窗口">
+          <AppIcon name="close" :size="16" />
+        </button>
+      </div>
+      <div class="modal__body" style="max-height:60vh;overflow-y:auto;">
+        <div class="mb-4">
+          <input
+            v-model="modelQuery"
+            class="input"
+            placeholder="筛选模型名称…"
+            aria-label="筛选可用模型"
+          >
+        </div>
+        <div v-if="modelsList.standard.length" class="mb-4">
+          <div class="model-group-title">标准模型（{{ modelsList.standard.length }}）</div>
+          <div class="chip-grid">
+            <button
+              v-for="m in modelsList.standard"
+              :key="m"
+              type="button"
+              class="chip mono"
+              title="点击复制模型名"
+              @click="copyModel(m)"
+            >
+              {{ m }}
+            </button>
           </div>
         </div>
-        <div class="modal__footer">
-          <button class="btn btn--secondary btn--sm" @click="showModelsModal = false">关闭</button>
+        <div v-if="modelsList.search.length">
+          <div class="model-group-title">联网搜索模型（{{ modelsList.search.length }}）</div>
+          <div class="chip-grid">
+            <button
+              v-for="m in modelsList.search"
+              :key="m"
+              type="button"
+              class="chip chip--accent mono"
+              title="点击复制模型名"
+              @click="copyModel(m)"
+            >
+              {{ m }}
+            </button>
+          </div>
         </div>
-      </AppDialog>
+        <div v-if="!modelsList.total" class="empty-state">
+          <div class="empty-state__icon"><AppIcon name="inbox" :size="18" /></div>
+          <div class="empty-state__title">{{ modelQuery ? '未找到匹配模型' : '未加载模型' }}</div>
+          <div class="empty-state__desc">{{ modelQuery ? '尝试清除筛选词。' : '请检查 API 密钥配置。' }}</div>
+        </div>
+      </div>
+      <div class="modal__footer">
+        <button class="btn btn--secondary btn--sm" @click="close">关闭</button>
+      </div>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
-.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.kpi { position: relative; padding: 24px 20px; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 5px; border: 0; border-right: 1px solid var(--border); background: transparent; color: inherit; min-width: 0; }
-.kpi:last-child { border-right: 0; }
-@media (max-width: 760px) {
- .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
- .kpi { padding: 20px 16px; }
- .kpi:nth-child(2n) { border-right: 0; }
- .kpi:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-/* Per-card colored left accent strip — adds visual hierarchy
-   without overwhelming the layout. */
-.kpi__accent {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  border-radius: 0;
-  opacity: 0.35;
-  transition: opacity var(--dur-base) var(--ease-out);
+.kpi {
+  padding: 22px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 8px;
+  border-right: 1px solid var(--border-subtle);
+  background: transparent;
+  color: inherit;
+  min-width: 0;
+  transition: background var(--dur-fast) var(--ease-out);
 }
-.kpi:hover .kpi__accent { opacity: 1; }
-.kpi__accent--info { background: var(--info); }
-.kpi__accent--accent { background: var(--accent); }
-.kpi__accent--success { background: var(--success); }
-.kpi__accent--warning { background: var(--warning); }
 
-/* Round icon chip at the top of each KPI card — 图标与色条同色系，
-   扫视时先看图标形状、再看数字 */
+.kpi:last-child {
+  border-right: none;
+}
+
+.kpi--clickable {
+  cursor: pointer;
+}
+
+.kpi--clickable:hover {
+  background: color-mix(in srgb, var(--accent-subtle) 50%, transparent);
+}
+
 .kpi__head {
   display: flex;
   align-items: center;
   gap: 8px;
 }
+
 .kpi__icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-md);
   flex-shrink: 0;
 }
-.kpi__icon--info {
-  background: var(--info-subtle);
-  color: var(--info-strong);
+
+.kpi__icon--stone {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
 }
+
 .kpi__icon--accent {
   background: var(--accent-subtle);
   color: var(--accent-strong);
 }
-.kpi__icon--success {
-  background: var(--success-subtle);
-  color: var(--success-strong);
+
+.kpi__icon--info {
+  background: var(--info-subtle);
+  color: var(--info-strong);
 }
-.kpi__icon--warning {
+
+.kpi__icon--amber {
   background: var(--warning-subtle);
   color: var(--warning-strong);
 }
@@ -239,117 +299,180 @@ function fmt(n) {
 .kpi__label {
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
   color: var(--text-muted);
 }
+
 .kpi__value {
-  font-size: 28px;
+  font-family: var(--font-serif);
+  font-size: 32px;
   font-weight: var(--fw-semibold);
   color: var(--text-strong);
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
   line-height: 1.1;
-  margin-top: 4px;
 }
+
 .kpi__hint {
   font-size: var(--fs-xs);
   color: var(--text-subtle);
-  margin-top: 4px;
+  line-height: 1.45;
 }
 
-/* 中文提示在小屏可能换行，需保证行高舒展 */
-@media (max-width: 640px) {
-  .kpi__hint {
-    line-height: var(--lh-base);
-  }
+.kpi__hint--split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
 }
 
-.kpi--clickable {
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-out);
-}
-.kpi--clickable:hover {
-  background: var(--bg-subtle);
+.kpi-sub {
+  white-space: nowrap;
 }
 
-/* 数据新鲜度指示条：贴在 KPI 网格底部的细条 */
-.freshness-bar {
+.kpi-sub-sep {
+  color: var(--border-strong);
+}
+
+.kpi__hint--action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-strong);
+  font-weight: var(--fw-medium);
+}
+
+.stats-footer {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px var(--sp-5);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 22px;
   border-top: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
   font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.stats-footer__period {
   color: var(--text-subtle);
 }
+
+.freshness-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
 .freshness-bar__dot {
   width: 6px;
   height: 6px;
   border-radius: var(--r-full);
   background: var(--success);
-  animation: freshness-pulse 2.4s var(--ease-out) infinite;
 }
+
 .freshness-bar__dot--stale {
   background: var(--warning);
-}
-@keyframes freshness-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
 }
 
 .vertex-info {
   display: flex;
-  gap: var(--sp-4);
-  padding: var(--sp-5);
-  background: var(--info-subtle);
-  border-left: 3px solid var(--info);
-  border-radius: var(--r-md);
-  margin: var(--sp-3);
+  align-items: flex-start;
+  gap: 14px;
+  padding: 22px;
 }
+
 .vertex-info__icon {
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--info);
-  color: white;
-  border-radius: var(--r-full);
-  font-weight: var(--fw-bold);
-  font-size: 14px;
+  border-radius: 10px;
+  background: var(--accent-subtle);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-strong);
   flex-shrink: 0;
 }
+
 .vertex-info__title {
   font-size: var(--fs-md);
   font-weight: var(--fw-semibold);
   color: var(--text-strong);
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
+
 .vertex-info__text {
   font-size: var(--fs-sm);
   color: var(--text-muted);
-  line-height: var(--lh-base);
+  line-height: 1.55;
+}
+
+.model-group-title {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--text-muted);
+  margin-bottom: 8px;
 }
 
 .chip-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-1);
+  gap: 6px;
 }
+
 .chip {
   display: inline-flex;
   align-items: center;
-  padding: 4px 8px;
+  padding: 5px 10px;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   font-size: var(--fs-xs);
   color: var(--text);
+  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
 }
+
+.chip:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-muted);
+}
+
 .chip--accent {
   background: var(--accent-subtle);
-  border-color: var(--accent);
+  border-color: var(--accent-border);
   color: var(--accent-strong);
+}
+
+@media (max-width: 780px) {
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kpi {
+    padding: 16px;
+  }
+  .kpi__value {
+    font-size: 27px;
+  }
+  .kpi:nth-child(2n) {
+    border-right: none;
+  }
+  .kpi:nth-child(-n+2) {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .stats-footer {
+    padding: 10px 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  .kpi__hint--split {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .kpi-sub-sep {
+    display: none;
+  }
 }
 </style>

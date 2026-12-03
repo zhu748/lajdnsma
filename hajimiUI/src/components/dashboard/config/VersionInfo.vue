@@ -10,9 +10,12 @@ const hasUpdate = computed(() => dashboardStore.config.hasUpdate)
 </script>
 
 <template>
-  <div class="card mt-4">
+  <div class="card">
     <div class="card__header">
-      <div class="card__title">版本信息</div>
+      <div>
+        <div class="card__title">版本信息</div>
+        <div class="card__subtitle">当前运行的网关构建版本与上游发布状态。</div>
+      </div>
       <span v-if="hasUpdate" class="pill pill--warning">
         <span class="pill__dot" />
         有可用更新
@@ -22,37 +25,58 @@ const hasUpdate = computed(() => dashboardStore.config.hasUpdate)
         已是最新
       </span>
     </div>
-    <div class="card__body">
-      <div class="grid grid--2">
-        <div class="kpi-mini">
-          <div class="kpi-mini__label">当前版本</div>
-          <div class="kpi-mini__value mono">{{ localVersion }}</div>
-        </div>
-        <div class="kpi-mini">
-          <div class="kpi-mini__label">最新版本</div>
-          <div class="kpi-mini__value mono">{{ remoteVersion }}</div>
-        </div>
+    <div class="version-grid">
+      <div class="version-cell">
+        <div class="version-cell__label">当前版本</div>
+        <div class="version-cell__value mono tabular">{{ localVersion }}</div>
+      </div>
+      <div class="version-cell">
+        <div class="version-cell__label">最新版本</div>
+        <div class="version-cell__value mono tabular">{{ remoteVersion }}</div>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.kpi-mini {
+.version-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.version-cell {
+  padding: 16px 20px;
+  border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.kpi-mini__label {
-  font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  font-weight: var(--fw-medium);
+
+.version-cell:last-child {
+  border-right: none;
 }
-.kpi-mini__value {
+
+.version-cell__label {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.version-cell__value {
   font-size: var(--fs-lg);
   font-weight: var(--fw-semibold);
   color: var(--text-strong);
+}
+
+@media (max-width: 540px) {
+  .version-grid {
+    grid-template-columns: 1fr;
+  }
+  .version-cell {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .version-cell:last-child {
+    border-bottom: none;
+  }
 }
 </style>

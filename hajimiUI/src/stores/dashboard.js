@@ -644,6 +644,17 @@ export const useDashboardStore = defineStore('dashboard', () => {
     isDarkMode.value = !isDarkMode.value
   }
 
+  // ---------- Global toast ----------
+  const toastMessage = ref('')
+  let toastTimer = null
+  function notify(message, ms = 2200) {
+    toastMessage.value = message
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => {
+      toastMessage.value = ''
+    }, ms)
+  }
+
   // ---------- Config update ----------
   function invalidateDashboardFetch() {
     dataVersion += 1
@@ -708,6 +719,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     isRefreshing,
     isConfigLoaded,
     isDarkMode,
+    toastMessage,
     hasSavedSession,
     isUnlocked,
     sessionPassword,
@@ -720,6 +732,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     fetchDashboardData,
     setSelectedModel,
     toggleDarkMode,
+    notify,
     updateConfig,
     postConfig,
     captureSession,

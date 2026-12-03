@@ -8,7 +8,11 @@ import { CanvasRenderer } from 'echarts/renderers'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
-const props = defineProps({ series: { type: Object, default: null }, caption: { type: String, default: '最近 30 分钟 · 上游完成次数与已知用量 · 分钟桶' } })
+const props = defineProps({
+  series: { type: Object, default: null },
+  caption: { type: String, default: '最近 30 分钟 · 上游完成次数与已知用量 · 分钟桶' },
+  height: { type: String, default: '240px' },
+})
 const dashboardStore = useDashboardStore()
 const chartContainer = ref(null)
 let chart = null
@@ -24,58 +28,68 @@ const isDark = computed(() => dashboardStore.isDarkMode)
 
 function buildOption() {
   const dark = isDark.value
-  const textColor = dark ? '#A1A1AA' : '#71717A'
-  const gridColor = dark ? '#27272A' : '#E4E4E7'
+  const primary = dark ? '#E07D5C' : '#B95335'
+  const secondary = dark ? '#7AA7D4' : '#3D6B99'
+  const textColor = dark ? '#A49B90' : '#6C645A'
+  const gridColor = dark ? '#2D2823' : '#EBE4DA'
+  const tooltipBg = dark ? '#1F1C19' : '#FFFFFF'
+  const tooltipBorder = dark ? '#3A342D' : '#E5DDD1'
+  const tooltipText = dark ? '#F6F2EB' : '#1C1915'
+
   return {
-    // 平滑动画：首次渲染 600ms，后续每 5s 数据刷新时 400ms 过渡，
-    // 折线以插值方式滑动而不是瞬间跳变，观感更「实时」。
     animation: !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
-    color: [dark ? '#5EEAD4' : '#0F766E', '#609AC5'],
-    textStyle: { fontFamily: 'Noto Sans SC, sans-serif' },
-    animationDuration: 600,
-    animationDurationUpdate: 400,
+    color: [primary, secondary],
+    textStyle: { fontFamily: "Inter, -apple-system, 'PingFang SC', 'Noto Sans SC', sans-serif" },
+    animationDuration: 520,
+    animationDurationUpdate: 360,
     animationEasing: 'cubicOut',
     animationEasingUpdate: 'cubicInOut',
-    grid: { left: 46, right: 56, top: 16, bottom: 34, containLabel: true },
+    grid: { left: 16, right: 16, top: 26, bottom: 34, containLabel: true },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: dark ? '#18181B' : '#FFFFFF',
-      borderColor: dark ? '#27272A' : '#E4E4E7',
+      backgroundColor: tooltipBg,
+      borderColor: tooltipBorder,
       borderWidth: 1,
-      textStyle: { color: dark ? '#FAFAFA' : '#18181B', fontSize: 12 },
+      padding: [8, 12],
+      textStyle: { color: tooltipText, fontSize: 12 },
       axisPointer: {
         type: 'line',
-        lineStyle: { color: dark ? '#5EEAD4' : '#0F766E', type: 'dashed' },
+        lineStyle: { color: primary, width: 1, type: 'dashed' },
       },
     },
     legend: {
-      data: ['调用次数', '令牌数'], itemGap: 22,
+      data: ['调用次数', '令牌数'],
+      itemGap: 20,
       bottom: 0,
       icon: 'circle',
-      itemWidth: 6,
-      itemHeight: 6,
+      itemWidth: 7,
+      itemHeight: 7,
       textStyle: { color: textColor, fontSize: 11 },
     },
     xAxis: {
       type: 'category',
       boundaryGap: false,
       data: chartData.value.timestamps,
-      axisLabel: { color: textColor, fontSize: 10 },
+      axisLabel: { color: textColor, fontSize: 11, margin: 10 },
       axisLine: { lineStyle: { color: gridColor } },
       axisTick: { show: false },
       splitLine: { show: false },
     },
     yAxis: [
       {
-        type: 'value', name: '次 / 分钟', nameLocation: 'middle', nameGap: 34,
-        axisLabel: { color: textColor, fontSize: 10 },
+        type: 'value',
+        name: '次/分',
+        nameTextStyle: { color: textColor, fontSize: 10, padding: [0, 0, 0, -8] },
+        axisLabel: { color: textColor, fontSize: 11 },
         axisLine: { show: false },
         axisTick: { show: false },
         splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
       },
       {
-        type: 'value', name: 'Token / 分钟', nameLocation: 'middle', nameGap: 44,
-        axisLabel: { color: textColor, fontSize: 10 },
+        type: 'value',
+        name: 'Token',
+        nameTextStyle: { color: textColor, fontSize: 10, padding: [0, -8, 0, 0] },
+        axisLabel: { color: textColor, fontSize: 11 },
         axisLine: { show: false },
         axisTick: { show: false },
         splitLine: { show: false },
@@ -85,14 +99,15 @@ function buildOption() {
       {
         name: '调用次数',
         type: 'line',
-        smooth: false,
+        smooth: 0.25,
         showSymbol: false,
+        symbolSize: 6,
         data: chartData.value.apiCalls,
-        lineStyle: { width: 2, color: dark ? '#5EEAD4' : '#0F766E' },
+        lineStyle: { width: 2, color: primary },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(15,118,110,0.15)' },
-            { offset: 1, color: 'rgba(15,118,110,0)' },
+            { offset: 0, color: dark ? 'rgba(224, 125, 92, 0.22)' : 'rgba(185, 83, 53, 0.14)' },
+            { offset: 1, color: dark ? 'rgba(224, 125, 92, 0.0)' : 'rgba(185, 83, 53, 0.0)' },
           ]),
         },
       },
@@ -100,14 +115,15 @@ function buildOption() {
         name: '令牌数',
         type: 'line',
         yAxisIndex: 1,
-        smooth: false,
+        smooth: 0.25,
         showSymbol: false,
+        symbolSize: 6,
         data: chartData.value.tokens,
-        lineStyle: { width: 2, color: '#609AC5' },
+        lineStyle: { width: 1.8, color: secondary },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(96,154,197,0.10)' },
-            { offset: 1, color: 'rgba(96,154,197,0)' },
+            { offset: 0, color: dark ? 'rgba(122, 167, 212, 0.14)' : 'rgba(61, 107, 153, 0.09)' },
+            { offset: 1, color: dark ? 'rgba(122, 167, 212, 0.0)' : 'rgba(61, 107, 153, 0.0)' },
           ]),
         },
       },
@@ -118,10 +134,6 @@ function buildOption() {
 function refreshChart() {
   if (!chart) return
   const series = props.series || dashboardStore.timeSeriesData
-  // Fix(round4): 后端 get_time_series_data() 返回的点结构是 {time, value}，
-  // 此前这里读的是 p.count —— 永远 undefined → || 0 兜底，导致图表
-  // 无论真实调用量多少都恒画 0 的平线。现在优先读 value，同时兼容
-  // 可能返回 count 的旧载荷。
   chartData.value = {
     timestamps: (series.calls || []).map((p) => p.time || ''),
     apiCalls: (series.calls || []).map((p) => p.value ?? p.count ?? 0),
@@ -171,22 +183,36 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div><p class="section-description" style="padding:8px 16px 0">{{ caption }}</p><div ref="chartContainer" class="chart" role="img" aria-label="最近30分钟上游完成次数和Token趋势"></div></div>
+  <div class="chart-wrap">
+    <p v-if="caption" class="chart-caption">{{ caption }}</p>
+    <div
+      ref="chartContainer"
+      class="chart"
+      :style="{ height }"
+      role="img"
+      aria-label="最近30分钟请求次数和Token趋势"
+    />
+  </div>
 </template>
 
 <style scoped>
-.chart {
-  height: 200px;
-  width: 100%;
-  padding: var(--sp-3) var(--sp-4);
-  border-bottom: 1px solid var(--border);
+.chart-wrap {
+  padding: 12px 18px 14px;
 }
 
-/* 移动端：图表降高，减少纵向占用 */
+.chart-caption {
+  font-size: var(--fs-xs);
+  color: var(--text-subtle);
+  margin-bottom: 4px;
+}
+
+.chart {
+  width: 100%;
+}
+
 @media (max-width: 768px) {
-  .chart {
-    height: 160px;
-    padding: var(--sp-2) var(--sp-3);
+  .chart-wrap {
+    padding: 10px 12px 12px;
   }
 }
 </style>
