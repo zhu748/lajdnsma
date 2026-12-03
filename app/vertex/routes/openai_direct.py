@@ -1,4 +1,3 @@
-from app.utils.upstream_reporting import tracked_sdk_call
 """Vertex OpenAI Direct 路径的实现（从 routes/chat_api.py 拆出）。
 
 包含该路径的完整链路：
@@ -11,6 +10,7 @@ from app.utils.upstream_reporting import tracked_sdk_call
 chat_completions 端点调用）与 close_cached_openai_clients()（由
 main.py 的 lifespan 关闭阶段调用）。
 """
+from app.utils.upstream_reporting import tracked_sdk_call
 import asyncio
 import json
 import random

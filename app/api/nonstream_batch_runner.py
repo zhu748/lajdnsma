@@ -69,7 +69,7 @@ async def run_nonstream_batch_until_success(
                         "tasks": tasks,
                     }
 
-                tasks = remove_completed_tasks(tasks)
+            tasks = remove_completed_tasks(tasks)
     except BaseException:
         # CancelledError (client disconnect) or GeneratorExit — cancel the
         # in-flight upstream batch, then let the cancellation propagate.

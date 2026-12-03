@@ -24,6 +24,9 @@ async def handle_nonstream_task_status(
     empty_response_count: int,
     serialize_json: bool = False,
 ):
+    cancelled_fn = getattr(task, "cancelled", None)
+    if callable(cancelled_fn) and cancelled_fn():
+        return "cancelled", None, empty_response_count
     try:
         status, completed_response = task.result()
         if status == "success":

@@ -683,4 +683,5 @@ async def update_config(config_data: dict = Depends(require_body_password)):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"更新失败：{str(e)}")
+        log("error", f"更新配置项 {config_key} 失败: {e}")
+        raise HTTPException(status_code=500, detail="更新配置失败，请查看服务端日志")

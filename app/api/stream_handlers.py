@@ -264,8 +264,14 @@ async def stream_response_generator(
     safety_settings,
     safety_settings_g2,
     cache_key: str,
+    *,
+    prepared_messages=None,
 ):
-    is_gemini, contents, system_instruction = prepare_request_messages(chat_request)
+    is_gemini, contents, system_instruction = (
+        prepared_messages
+        if prepared_messages is not None
+        else prepare_request_messages(chat_request)
+    )
     if settings.FAKE_STREAMING:
         async for chunk in generate_fake_stream_response(
             chat_request=chat_request,
@@ -305,11 +311,8 @@ async def process_stream_request(
     safety_settings_g2,
     cache_key: str,
 ) -> StreamingResponse:
-    """处理流式 API 请求。"""
-    # 在打开 SSE 流之前先做一次消息格式校验：非法消息（如错误 role）
-    # 若留到生成器内部才暴露，此时 http.response.start 已发出，客户端
-    # 只能看到连接中断；提前校验则能返回标准的 400 JSON 错误。
-    prepare_request_messages(chat_request)
+    """处理流式 API 请求（在打开 SSE 流前完成一次消息校验与转换）。"""
+    prepared_messages = prepare_request_messages(chat_request)
     return StreamingResponse(
         stream_response_generator(
             chat_request,
@@ -318,6 +321,7 @@ async def process_stream_request(
             safety_settings,
             safety_settings_g2,
             cache_key,
+            prepared_messages=prepared_messages,
         ),
         media_type="text/event-stream",
     )

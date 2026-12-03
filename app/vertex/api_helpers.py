@@ -1,31 +1,28 @@
-from app.utils.upstream_reporting import tracked_sdk_call
 """Vertex 执行层：generation config 构建、真假流式引擎、
 prefill 修复与 execute_gemini_call 汇聚点。"""
-import json
-import time
 import asyncio
+import json
 import random
-from typing import List, Dict, Any, Callable, Union, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional, Union
+
 from fastapi.responses import JSONResponse, StreamingResponse
-
 from google.genai import types
-from app.vertex.message_processing import (
-    parse_gemini_response_for_reasoning_and_content,
-    _openai_usage,
-    _openai_finish_reason,
-)
 
-# Local module imports
-from app.vertex.models import OpenAIRequest, OpenAIMessage  # Changed from relative
-from app.vertex.message_processing import (
-    deobfuscate_text,
-    convert_to_openai_format,
-    convert_chunk_to_openai,
-    create_final_chunk,
-)  # Changed from relative
-import app.vertex.config as app_config  # Changed from relative
-from app.config import settings  # 导入settings模块
+import app.vertex.config as app_config
+from app.config import settings
 from app.utils.stealth import gen_openai_chunk_id
+from app.utils.upstream_reporting import tracked_sdk_call
+from app.vertex.message_processing import (
+    _openai_finish_reason,
+    _openai_usage,
+    convert_chunk_to_openai,
+    convert_to_openai_format,
+    create_final_chunk,
+    deobfuscate_text,
+    parse_gemini_response_for_reasoning_and_content,
+)
+from app.vertex.models import OpenAIMessage, OpenAIRequest
 from app.utils.model_mapping import (
     DEFAULT_PREFILL_FIX_PROMPT,
     build_prefill_fallback_instruction,

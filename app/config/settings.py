@@ -367,17 +367,10 @@ INVALID_API_KEYS = os.environ.get("INVALID_API_KEYS", "")
 # 会清除对应登记。留空表示没有任何密钥被禁用。
 DISABLED_API_KEYS = os.environ.get("DISABLED_API_KEYS", "")
 
-version = {"local_version": "0.0.0", "remote_version": "0.0.0", "has_update": False}
-
-# API调用统计
-# 这个对象保留为空结构以保持向后兼容性
-# 实际统计数据已迁移到 app/utils/stats.py 中的 ApiStatsManager 类
+# API调用统计占位对象（保留以兼容旧测试签名；实际统计见 app/utils/stats.py）
 api_call_stats = {
-    "calls": []  # 兼容旧版代码结构
+    "calls": []
 }
-
-# 用于保护 api_call_stats 并发访问的锁
-stats_lock = asyncio.Lock()
 
 # 日志配置
 # Fix: 旧写法 `logging.getLogger("uvicorn").disabled = True` 会连 uvicorn

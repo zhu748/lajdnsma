@@ -211,10 +211,9 @@ async def test_api_keys(password_data: dict = Depends(require_body_password)):
     except HTTPException:
         raise
     except Exception as e:
-        # 同步置位的 is_running 在任务创建失败时必须回滚，
-        # 否则该功能会永久处于"检测中"状态。
         api_key_test_progress["is_running"] = False
-        raise HTTPException(status_code=500, detail=f"启动API密钥检测失败：{str(e)}")
+        log("error", f"启动API密钥检测失败: {e}")
+        raise HTTPException(status_code=500, detail="启动API密钥检测失败，请查看服务端日志")
 
 
 @runtime.dashboard_router.get("/test-api-keys/progress")
@@ -227,22 +226,17 @@ async def get_test_api_keys_progress(_: None = Depends(require_dashboard_token))
 async def clear_invalid_api_keys(password_data: dict = Depends(require_body_password)):
     """清除所有失效的API密钥。"""
     try:
-        # 获取当前无效密钥数量
-        current_invalid_keys = (
-            settings.INVALID_API_KEYS.split(",") if settings.INVALID_API_KEYS else []
-        )
         current_invalid_keys = [
-            key.strip() for key in current_invalid_keys if key.strip()
+            key.strip()
+            for key in (settings.INVALID_API_KEYS or "").split(",")
+            if key.strip()
         ]
         invalid_count = len(current_invalid_keys)
 
         if invalid_count == 0:
             return {"status": "success", "message": "没有失效的API密钥需要清除"}
 
-        # 清除无效密钥
         settings.INVALID_API_KEYS = ""
-        save_settings()
-
         log("info", f"已清除 {invalid_count} 个失效的API密钥")
 
         return {
@@ -252,14 +246,14 @@ async def clear_invalid_api_keys(password_data: dict = Depends(require_body_pass
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"清除失效API密钥失败：{str(e)}")
+        log("error", f"清除失效API密钥失败: {e}")
+        raise HTTPException(status_code=500, detail="清除失效API密钥失败，请查看服务端日志")
 
 
 @runtime.dashboard_router.post("/export-valid-api-keys")
 async def export_valid_api_keys(password_data: dict = Depends(require_body_password)):
     """导出所有有效的API密钥（明文列表）。"""
     try:
-        # 获取当前有效密钥
         valid_keys = runtime.key_manager.api_keys.copy()
 
         if not valid_keys:
@@ -276,7 +270,8 @@ async def export_valid_api_keys(password_data: dict = Depends(require_body_passw
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"获取有效API密钥失败：{str(e)}")
+        log("error", f"获取有效API密钥失败: {e}")
+        raise HTTPException(status_code=500, detail="获取有效API密钥失败，请查看服务端日志")
 
 
 def _resolve_key_by_id(key_manager, key_id: str):

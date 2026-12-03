@@ -108,35 +108,8 @@ def gen_openai_tool_call_id(function_name: str = "") -> str:
     via the tool_call's `function.name` field instead of parsing it back
     out of the id.
     """
-    # Real OpenAI tool_call_ids use lowercase alphanumeric only.
     lower_chars = string.ascii_lowercase + string.digits
     return "call_" + "".join(secrets.choice(lower_chars) for _ in range(24))
-
-
-def gen_anthropic_thinking_signature() -> str:
-    """Generate a strong-random base64-style signature for Anthropic
-    thinking blocks.
-
-    Real Anthropic `signature` fields returned with thinking blocks are
-    opaque ~200-byte base64-like strings.  We can't reproduce Anthropic's
-    HMAC here, but we MUST emit a non-empty signature of a similar shape
-    because:
-
-    * Empty/short signatures are rejected by Anthropic's server-side
-      validator on the next turn when the client round-trips the
-      thinking block (which breaks Claude + extended thinking + tool_use
-      chains).
-    * A non-empty random signature with a realistic shape is also much
-      less of a fingerprint than the previous `""` (empty string) or
-      the literal `"skip_thought_signature_validator"` value previously
-      used by Gemini's dummy signature.
-    """
-    # 192 bytes encoded as base64 ~ 256 chars; matches Anthropic's
-    # typical signature length closely enough to fool shape-based
-    # detection.
-    raw = secrets.token_bytes(192)
-    import base64
-    return base64.b64encode(raw).decode("ascii")
 
 
 def gen_openai_response_id() -> str:

@@ -112,7 +112,8 @@ async def update_responses_model_mapping(config_data: dict = Depends(require_bod
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Update failed: {str(e)}")
+        log("error", f"更新 Responses 模型映射失败: {e}")
+        raise HTTPException(status_code=500, detail="Update failed, please check server logs")
 
 
 @runtime.dashboard_router.post("/update-claude-model-mapping")
@@ -130,4 +131,5 @@ async def update_claude_model_mapping(config_data: dict = Depends(require_body_p
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Update failed: {str(e)}")
+        log("error", f"更新 Claude 模型映射失败: {e}")
+        raise HTTPException(status_code=500, detail="Update failed, please check server logs")

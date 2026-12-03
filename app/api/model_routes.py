@@ -31,16 +31,8 @@ async def vertex_list_models(
     _=Depends(custom_verify_password),
     _2=Depends(route_runtime.verify_user_agent),
 ):
-    # Hardening: this used to be an `assert` — with `python -O` the check
-    # disappears entirely and None flows downstream; without -O a bare
-    # AssertionError produced a 500 with a stack trace.  Return an explicit
-    # 503 instead.
-    if route_runtime.current_api_key is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Service is still initializing (no API keys loaded), please retry shortly",
-        )
-    return await models_api.list_models(request, route_runtime.current_api_key)
+    # Vertex 模型列表只依赖 Vertex 凭据/Express 密钥，不依赖 AI Studio 的 current_api_key。
+    return await models_api.list_models(request, route_runtime.current_api_key or "")
 
 
 @router.get("/claude/v1/models")

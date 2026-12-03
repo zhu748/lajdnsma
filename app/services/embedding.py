@@ -1,5 +1,5 @@
-from app.utils.upstream_reporting import observe_upstream
 """Gemini embedding 上游客户端（batchEmbedContents）。"""
+from app.utils.upstream_reporting import observe_upstream
 import base64
 import struct
 from app.models.schemas import EmbeddingRequest, EmbeddingData, EmbeddingResponse, Usage

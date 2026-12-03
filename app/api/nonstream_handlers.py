@@ -169,10 +169,12 @@ async def process_nonstream_with_keepalive_stream(
     cache_key: str,
     is_gemini: bool,
 ):
+    # 在打开流式响应前校验消息格式，保证非法消息返回 HTTP 400 而非 200 流内异常。
+    _, contents, system_instruction = prepare_request_messages(chat_request)
+
     async def keepalive_stream_generator():
         tasks = []
         try:
-            _, contents, system_instruction = prepare_request_messages(chat_request)
             current_concurrent = settings.CONCURRENT_REQUESTS
             # Round 8（PVP）：重试预算与 process_request 同策略
             max_retry_num = effective_max_retries()

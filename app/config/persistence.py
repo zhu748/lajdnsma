@@ -38,12 +38,14 @@ EXCLUDED_SETTINGS = [
     "INVALID_API_KEYS",
     "WHITELIST_MODELS",
     "BLOCKED_MODELS",
-    "DEFAULT_BLOCKED_MODELS",
     "PUBLIC_MODE",
     "DASHBOARD_URL",
     "DEBUG_CAPTURE_DIR",
     "DASHBOARD_SESSION_TTL_DAYS",
-    "version",
+    "ALLOWED_ORIGINS",
+    "ALLOWED_ORIGINS_STR",
+    "CREDENTIALS_DIR",
+    "api_call_stats",
 ]
 
 
@@ -80,11 +82,6 @@ def save_settings():
                     continue
         log("info", f"保存设置到JSON文件: {settings_file}")
 
-        # 原子写入：先写临时文件再 os.replace。
-        # 旧实现直接以 "w" 模式覆写 settings.json —— 进程在写入中途崩溃
-        # （或磁盘满）会留下截断的 JSON，下次启动 load_settings 失败导致
-        # 全部持久化配置静默丢失；并发写则可能交错。os.replace 在同一
-        # 文件系统上是原子的，读方永远只能看到完整的旧版或新版。
         with _save_lock:
             tmp_file = storage_dir / "settings.json.tmp"
             try:
@@ -94,8 +91,6 @@ def save_settings():
                     os.fsync(f.fileno())
                 os.replace(tmp_file, settings_file)
             finally:
-                # 正常路径下 os.replace 已把临时文件移走；这里兜底清理
-                # 写入失败时残留的 .tmp 文件。
                 if tmp_file.exists():
                     try:
                         tmp_file.unlink()
@@ -106,97 +101,21 @@ def save_settings():
 
 
 def load_settings():
-    """
-    从JSON文件中加载设置并更新settings模块，
-    排除特定的配置项，并合并GEMINI_API_KEYS
-    """
+    """从 JSON 文件中加载持久化设置并更新 settings 模块（跳过敏感/排除项）。"""
     if settings.ENABLE_STORAGE:
-        # 设置JSON文件路径
         storage_dir = pathlib.Path(settings.STORAGE_DIR)
         settings_file = storage_dir / "settings.json"
 
-        # 如果文件不存在，则返回
         if not settings_file.exists():
             return False
 
-        # 从JSON文件中加载设置
         try:
             with open(settings_file, "r", encoding="utf-8") as f:
                 loaded_settings = json.load(f)
 
-            # 更新settings模块中的变量，但排除特定配置项。
-            # Cleanup: GEMINI_API_KEYS / GOOGLE_CREDENTIALS_JSON /
-            # VERTEX_EXPRESS_API_KEY 均在 EXCLUDED_SETTINGS 中（安全加固
-            # 决定凭据不落盘），旧代码里对这三个字段的"合并/环境变量优先"
-            # 特殊分支因 `name not in EXCLUDED_SETTINGS` 先行短路而永远
-            # 不可达 —— 约 50 行死代码却暗示凭据可持久化，全部删除。
-            # 旧版本 settings.json 若真含有这些字段，也会被同一条件正确
-            # 跳过，行为不变。
             for name, value in loaded_settings.items():
                 if hasattr(settings, name) and name not in EXCLUDED_SETTINGS:
                     setattr(settings, name, value)
-
-            # 在加载完设置后，检查是否需要刷新模型配置
-            try:
-                # 如果加载了Google Credentials JSON或Vertex Express API Key，需要刷新模型配置
-                if (
-                    hasattr(settings, "GOOGLE_CREDENTIALS_JSON")
-                    and settings.GOOGLE_CREDENTIALS_JSON
-                ) or (
-                    hasattr(settings, "VERTEX_EXPRESS_API_KEY")
-                    and settings.VERTEX_EXPRESS_API_KEY
-                ):
-                    log(
-                        "info",
-                        "检测到Google Credentials JSON或Vertex Express API Key，准备更新配置",
-                    )
-
-                    # 更新配置
-                    import app.vertex.config as app_config
-
-                    # 重新加载vertex配置
-                    app_config.reload_config()
-
-                    # 更新app_config中的GOOGLE_CREDENTIALS_JSON
-                    if (
-                        hasattr(settings, "GOOGLE_CREDENTIALS_JSON")
-                        and settings.GOOGLE_CREDENTIALS_JSON
-                    ):
-                        app_config.GOOGLE_CREDENTIALS_JSON = (
-                            settings.GOOGLE_CREDENTIALS_JSON
-                        )
-                        # 同时更新环境变量，确保其他模块能够访问到
-                        os.environ["GOOGLE_CREDENTIALS_JSON"] = (
-                            settings.GOOGLE_CREDENTIALS_JSON
-                        )
-                        log(
-                            "info",
-                            "已更新app_config和环境变量中的GOOGLE_CREDENTIALS_JSON",
-                        )
-
-                    # 更新app_config中的VERTEX_EXPRESS_API_KEY_VAL
-                    if (
-                        hasattr(settings, "VERTEX_EXPRESS_API_KEY")
-                        and settings.VERTEX_EXPRESS_API_KEY
-                    ):
-                        app_config.VERTEX_EXPRESS_API_KEY_VAL = [
-                            key.strip()
-                            for key in settings.VERTEX_EXPRESS_API_KEY.split(",")
-                            if key.strip()
-                        ]
-                        # 同时更新环境变量
-                        os.environ["VERTEX_EXPRESS_API_KEY"] = (
-                            settings.VERTEX_EXPRESS_API_KEY
-                        )
-                        log(
-                            "info",
-                            f"已更新app_config和环境变量中的VERTEX_EXPRESS_API_KEY_VAL，共{len(app_config.VERTEX_EXPRESS_API_KEY_VAL)}个有效密钥",
-                        )
-
-                    log("info", "配置更新完成，Vertex AI将在下次请求时重新初始化")
-
-            except Exception as e:
-                log("error", f"更新配置时出错: {str(e)}")
 
             log("info", "加载设置成功")
             return True

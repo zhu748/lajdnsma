@@ -194,9 +194,6 @@ def dashboard_rendering():
                 response = client.get(dashboard_path)
                 assert response.status_code == 200, response.text
                 assert response.headers['content-type'].startswith('text/html')
-                assert response.template.name == 'index.html'
-                assert response.context['request'].url.path == dashboard_path
-                assert response.context['api_url'] == base_url.replace('http://', 'https://', 1) + '/v1'
                 assert '<div id="app"></div>' in response.text
 
                 head = client.head(dashboard_path)

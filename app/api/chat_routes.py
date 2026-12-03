@@ -67,16 +67,11 @@ async def vertex_chat_completions(
     route_request("Vertex AI", request)
     _normalize_chat_input(request)
     vertex_request = build_vertex_openai_request(request)
-    # Hardening: was `assert` (see model_routes.vertex_list_models).
-    if route_runtime.current_api_key is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Service is still initializing (no API keys loaded), please retry shortly",
-        )
+    # Vertex 使用自身服务账号或 Express 密钥，不依赖 AI Studio 的 current_api_key。
     return await chat_api.chat_completions(
         http_request,
         vertex_request,
-        route_runtime.current_api_key,
+        route_runtime.current_api_key or "",
     )
 
 

@@ -98,8 +98,9 @@ async def init_vertex_ai(credential_manager=None) -> bool:  # Made async
                 credential_manager.get_random_credentials()
             )
             if temp_creds_val and temp_project_id_val:
+                temp_client = None
                 try:
-                    _ = genai.Client(
+                    temp_client = genai.Client(
                         vertexai=True,
                         credentials=temp_creds_val,
                         project=temp_project_id_val,
@@ -115,11 +116,15 @@ async def init_vertex_ai(credential_manager=None) -> bool:  # Made async
                         "warning",
                         f"通过临时客户端验证凭证失败：{e_val}；请检查凭证有效性",
                     )
-                    # Still return True if credentials exist, as the app might still function with other valid credentials.
-                    # The per-request client creation will be the ultimate test for a specific credential.
-                    return (
-                        True  # Credentials exist, even if one failed validation here.
-                    )
+                    return True
+                finally:
+                    if temp_client is not None:
+                        close_fn = getattr(temp_client, "close", None)
+                        if callable(close_fn):
+                            try:
+                                close_fn()
+                            except Exception:
+                                pass
             elif (
                 total_creds > 0
             ):  # Credentials listed but get_random_credentials returned None

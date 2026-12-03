@@ -96,28 +96,6 @@ class ChatCompletionResponse(BaseModel):
     usage: Usage = Field(default_factory=Usage)
 
 
-class ResponseDelta(BaseModel):
-    role: Optional[str] = None
-    content: Optional[str] = None
-    tool_calls: Optional[List[Dict[str, Any]]] = None
-    reasoning_content: Optional[str] = None
-
-
-class ChatCompletionStreamResponseChoice(BaseModel):
-    index: int
-    delta: ResponseDelta
-    finish_reason: Optional[str] = None
-
-
-class ChatCompletionStreamResponse(BaseModel):
-    id: str
-    object: Literal["chat.completion.chunk"]
-    created: int
-    model: str
-    choices: List[ChatCompletionStreamResponseChoice]
-    usage: Optional[Usage] = None
-
-
 class ErrorResponse(BaseModel):
     message: str
     type: str
@@ -128,12 +106,6 @@ class ErrorResponse(BaseModel):
 class ModelList(BaseModel):
     object: str = "list"
     data: List[Dict[str, Any]]
-
-
-class ChatResponseGemini(BaseModel):
-    candidates: Optional[List[Any]] = None
-    promptFeedback: Optional[Any] = None
-    usageMetadata: Optional[Dict[str, int]] = None
 
 
 class EmbeddingRequest(BaseModel):

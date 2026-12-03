@@ -29,21 +29,27 @@ except (ZoneInfoNotFoundError, ValueError):
     LOG_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
+_RE_AUTH_HEADER = re.compile(r"(?i)((?:Bearer|Basic)\s+)[^\s\"'<>]+")
+_RE_SECRET_KEYS = re.compile(
+    r"(?:AIza[A-Za-z0-9_-]{30,}|AQ\.[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})"
+)
+_RE_QUERY_SECRET = re.compile(r"(?i)([?&](?:key|api_key|token|password)=)[^&\s]+")
+_RE_PRIVATE_KEY = re.compile(
+    r"-----BEGIN (?:RSA )?PRIVATE KEY-----.*?(?:-----END (?:RSA )?PRIVATE KEY-----|$)",
+    flags=re.DOTALL,
+)
+
+
 def redact_log_text(value):
     text = str(value)
-    text = re.sub(r"(?i)((?:Bearer|Basic)\s+)[^\s\"'<>]+", r"\1[已隐藏]", text)
-    text = re.sub(r"(?:AIza[A-Za-z0-9_-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})", "[密钥已隐藏]", text)
-    text = re.sub(r"(?i)([?&](?:key|api_key|token|password)=)[^&\s]+", r"\1[已隐藏]", text)
-    text = re.sub(r"-----BEGIN (?:RSA )?PRIVATE KEY-----.*?(?:-----END (?:RSA )?PRIVATE KEY-----|$)", "[私钥已隐藏]", text, flags=re.DOTALL)
+    text = _RE_AUTH_HEADER.sub(r"\1[已隐藏]", text)
+    text = _RE_SECRET_KEYS.sub("[密钥已隐藏]", text)
+    text = _RE_QUERY_SECRET.sub(r"\1[已隐藏]", text)
+    text = _RE_PRIVATE_KEY.sub("[私钥已隐藏]", text)
     return text
 
-DEBUG = False  # 可以从环境变量中获取
 
-LOG_FORMAT_DEBUG = "%(asctime)s - %(levelname)s - [%(key)s]-%(request_type)s-[%(model)s]-%(status_code)s: %(message)s - %(error_message)s"
 LOG_FORMAT_NORMAL = "[%(asctime)s] [%(levelname)s] [%(key)s]-%(request_type)s-[%(model)s]-%(status_code)s: %(message)s"
-
-# Vertex日志格式
-VERTEX_LOG_FORMAT_DEBUG = "%(asctime)s - %(levelname)s - [%(vertex_id)s]-%(operation)s-[%(status)s]: %(message)s - %(error_message)s"
 VERTEX_LOG_FORMAT_NORMAL = "[%(asctime)s] [%(levelname)s] [%(vertex_id)s]-%(operation)s-[%(status)s]: %(message)s"
 
 # 配置 logger
@@ -194,9 +200,8 @@ def format_log_message(level, message, extra=None):
         "error_message": extra.get("error_message", ""),
         "message": message,
     }
-    log_format = LOG_FORMAT_DEBUG if DEBUG else LOG_FORMAT_NORMAL
-    formatted_log = log_format % log_values
-    if extra.get("error_message") and not DEBUG:
+    formatted_log = LOG_FORMAT_NORMAL % log_values
+    if extra.get("error_message"):
         formatted_log += f"｜错误详情：{extra['error_message']}"
     if extra.get("request_id"):
         formatted_log += f"｜请求编号 {extra['request_id']}｜路径 {extra.get('path', '')}"
@@ -246,9 +251,8 @@ def vertex_format_log_message(level, message, extra=None):
         "error_message": extra.get("error_message", ""),
         "message": message,
     }
-    log_format = VERTEX_LOG_FORMAT_DEBUG if DEBUG else VERTEX_LOG_FORMAT_NORMAL
-    formatted_log = log_format % log_values
-    if extra.get("error_message") and not DEBUG:
+    formatted_log = VERTEX_LOG_FORMAT_NORMAL % log_values
+    if extra.get("error_message"):
         formatted_log += f"｜错误详情：{extra['error_message']}"
 
     if extra.get('request_id'):

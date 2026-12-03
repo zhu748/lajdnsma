@@ -2,8 +2,8 @@ name: GHCR CI
 
 on:
   push:
-    # Fix: the original value "ain]" is invalid YAML — the entire workflow fails to parse,
-    # the CI has never actually run (GHCR image does not exist), and it silently failed without anyone noticing.
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -28,14 +28,19 @@ jobs:
         uv sync --frozen
     - name: Verify Python contracts
       run: uv run pytest -q
-    - name: Verify frontend and build
+    - name: Verify frontend and production build
       working-directory: hajimiUI
       run: |
         npm ci
         npm test
         npm run build
+    - name: Verify built frontend assets are up to date and clean
+      run: |
+        git diff --exit-code app/templates/
+        test -z "$(git ls-files --others --exclude-standard app/templates/)"
 
   build-and-push:
+    if: github.event_name != 'pull_request'
     needs: validate
     runs-on: ubuntu-latest
     permissions:
@@ -68,6 +73,10 @@ jobs:
       with:
         context: .
         push: true
+        build-args: |
+          BUILD_BRANCH=${{ github.ref_name }}
+          BUILD_COMMIT=${{ github.sha }}
+          BUILD_REPO=${{ github.repository }}
         tags: |
           ghcr.io/${{ env.IMAGE_NAME }}:latest
           ghcr.io/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.VERSION }}

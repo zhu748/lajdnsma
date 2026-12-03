@@ -62,10 +62,12 @@ async def main():
     assert is_key_blocked(KEY_403) is True
     assert get_key_block(KEY_403)["reason"].startswith("PERMISSION_DENIED")
 
-    # 落盘：settings 里是合法 JSON，且只含被禁用的那一枚
+    # 落盘：settings 里是合法 JSON，使用哈希键而非明文密钥
+    assert KEY_403 not in settings.DISABLED_API_KEYS
     data = json.loads(settings.DISABLED_API_KEYS)
-    assert list(data) == [KEY_403]
-    assert data[KEY_403]["status"] == 403
+    hashed_403 = ak._block_storage_key(KEY_403)
+    assert list(data) == [hashed_403]
+    assert data[hashed_403]["status"] == 403
 
     # 密钥检测结束时会整体重置（冷却表 + 禁用登记），刚验证过的池子不背旧账
     cleared = await ak.clear_all_cooldowns()
@@ -74,16 +76,18 @@ async def main():
     assert await is_key_cooled_down(KEY_403) is False
     assert json.loads(settings.DISABLED_API_KEYS or "{}") == {}
 
-    # 模拟进程重启：内存清空后从 settings 重新载入（禁用登记是持久化的）
-    record_key_block(KEY_403, 403, reason="PERMISSION_DENIED: no permission")
+    # 模拟进程重启：内存清空后从 settings 重新载入（同时验证兼容历史明文格式）
+    settings.DISABLED_API_KEYS = json.dumps({KEY_403: {"status": 403, "at": "t", "reason": "legacy"}})
     ak._key_blocks.clear()
     ak._key_blocks_loaded = False
     assert is_key_blocked(KEY_403) is True
+    assert get_key_block(KEY_403)["reason"] == "legacy"
 
     # 运行时路径：mark_key_failure(403) 也会登记（真实 403 走这里）
     KEY_RUNTIME = "AIzaSy" + "e" * 33
     await mark_key_failure(KEY_RUNTIME, 403, reason="API key not valid")
     assert is_key_blocked(KEY_RUNTIME) is True
+    assert KEY_RUNTIME not in settings.DISABLED_API_KEYS
     # 429 只是配额耗尽，不能进禁用名单
     await mark_key_failure(KEY_429, 429, cooldown_seconds=30)
     assert is_key_blocked(KEY_429) is False
@@ -93,7 +97,7 @@ async def main():
     assert is_key_blocked(KEY_403) is False
     assert await is_key_cooled_down(KEY_403) is False
     assert clear_key_block(KEY_403) is False  # 幂等
-    assert KEY_403 not in json.loads(settings.DISABLED_API_KEYS)
+    assert hashed_403 not in json.loads(settings.DISABLED_API_KEYS)
 
     # 批量清空
     assert clear_all_key_blocks() == 1

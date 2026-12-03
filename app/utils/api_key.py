@@ -209,16 +209,23 @@ async def clear_all_cooldowns() -> int:
 
 
 # ---------------------------------------------------------------------------
-# 401/403 自动禁用登记（持久化）
+# 401/403 自动禁用登记（持久化，仅存稳定哈希指纹，绝不落盘明文密钥）
 # ---------------------------------------------------------------------------
-# 冷却表（_key_cooldowns）只活在进程内存里：进程重启后 401/403 的永久
-# 拉黑会全部消失，同一批死 key 又会被选上、又撞一轮 403，面板上也看不出
-# 是哪几枚 key 出了问题。这里把「哪枚 key 因哪个状态码被禁用」写进
-# settings.DISABLED_API_KEYS（JSON 字符串，随 save_settings() 落盘），
-# 重启后仍然生效；面板据此在密钥行上标注 401/403 并提供「启用」入口，
-# 重新运行「密钥检测」也会一并清空（检测刚验证过的池子不该继承旧禁用）。
+import hashlib as _hashlib
+import threading as _threading
+
+_BLOCK_KEY_PREFIX = "sha256:"
 _key_blocks: dict[str, dict] = {}
 _key_blocks_loaded = False
+_key_blocks_lock = _threading.Lock()
+
+
+def _block_storage_key(api_key: str) -> str:
+    """将原始 API Key 转为稳定的持久化哈希键，避免明文密钥落盘到 settings.json。"""
+    if api_key.startswith(_BLOCK_KEY_PREFIX):
+        return api_key
+    digest = _hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:24]
+    return f"{_BLOCK_KEY_PREFIX}{digest}"
 
 
 def _normalize_block(entry) -> dict | None:
@@ -235,7 +242,6 @@ def _normalize_block(entry) -> dict | None:
             "at": at if isinstance(at, str) else "",
             "reason": reason if isinstance(reason, str) else "",
         }
-    # 兼容手写的简写形式：{"<key>": 403}
     try:
         status = int(entry)
     except (TypeError, ValueError):
@@ -244,7 +250,7 @@ def _normalize_block(entry) -> dict | None:
 
 
 def _load_key_blocks() -> None:
-    """首次访问时从 settings.DISABLED_API_KEYS 载入禁用登记（幂等）。"""
+    """首次访问时从 settings.DISABLED_API_KEYS 载入禁用登记（幂等，兼容旧明文键）。"""
     global _key_blocks_loaded
     if _key_blocks_loaded:
         return
@@ -260,12 +266,12 @@ def _load_key_blocks() -> None:
     if not isinstance(data, dict):
         logger.warning("DISABLED_API_KEYS 结构异常（应为对象），忽略既有禁用登记")
         return
-    for api_key, entry in data.items():
-        if not isinstance(api_key, str) or not api_key:
+    for raw_key, entry in data.items():
+        if not isinstance(raw_key, str) or not raw_key:
             continue
         normalized = _normalize_block(entry)
         if normalized is not None:
-            _key_blocks[api_key] = normalized
+            _key_blocks[_block_storage_key(raw_key)] = normalized
     if _key_blocks:
         logger.info(
             f"已载入 {len(_key_blocks)} 条 401/403 禁用登记（这些密钥不会参与轮换）"
@@ -273,7 +279,7 @@ def _load_key_blocks() -> None:
 
 
 def _persist_key_blocks() -> None:
-    """把禁用登记写回 settings 并落盘（失败只告警，不影响请求链路）。"""
+    """把禁用登记（哈希键）写回 settings 并落盘（失败只告警，不影响请求链路）。"""
     try:
         settings.DISABLED_API_KEYS = (
             json.dumps(_key_blocks, ensure_ascii=False) if _key_blocks else ""
@@ -282,8 +288,6 @@ def _persist_key_blocks() -> None:
         logger.warning(f"序列化密钥禁用登记失败: {exc}")
         return
     try:
-        # 延迟导入：app.config.persistence 会反向依赖 settings，模块级
-        # 导入在这里没有收益，且不利于测试隔离。
         from app.config.persistence import save_settings
 
         save_settings()
@@ -292,48 +296,55 @@ def _persist_key_blocks() -> None:
 
 
 def record_key_block(api_key: str, status_code: int, reason: str | None = None) -> dict:
-    """登记一枚被上游 401/403 拒绝的密钥（幂等，重复登记只刷新时间）。"""
-    _load_key_blocks()
-    entry = {
-        "status": int(status_code) if status_code else 403,
-        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "reason": (reason or "").strip()[:400],
-    }
-    _key_blocks[api_key] = entry
-    _persist_key_blocks()
-    return entry
+    """登记一枚被上游 401/403 拒绝的密钥（幂等，落盘仅含哈希键不含明文）。"""
+    with _key_blocks_lock:
+        _load_key_blocks()
+        entry = {
+            "status": int(status_code) if status_code else 403,
+            "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "reason": (reason or "").strip()[:400],
+        }
+        _key_blocks[_block_storage_key(api_key)] = entry
+        _persist_key_blocks()
+        return dict(entry)
 
 
 def get_key_block(api_key: str) -> dict | None:
     """返回该密钥的禁用登记（{status, at, reason}），未禁用返回 None。"""
-    _load_key_blocks()
-    entry = _key_blocks.get(api_key)
-    return dict(entry) if entry else None
+    with _key_blocks_lock:
+        _load_key_blocks()
+        entry = _key_blocks.get(_block_storage_key(api_key)) or _key_blocks.get(api_key)
+        return dict(entry) if entry else None
 
 
 def is_key_blocked(api_key: str) -> bool:
     """该密钥是否因上游 401/403 被禁用（跨重启保持）。"""
-    _load_key_blocks()
-    return api_key in _key_blocks
+    with _key_blocks_lock:
+        _load_key_blocks()
+        return _block_storage_key(api_key) in _key_blocks or api_key in _key_blocks
 
 
 def clear_key_block(api_key: str) -> bool:
     """解除单枚密钥的禁用登记；返回是否确实解除了一条登记。"""
-    _load_key_blocks()
-    if _key_blocks.pop(api_key, None) is None:
-        return False
-    _persist_key_blocks()
-    return True
+    with _key_blocks_lock:
+        _load_key_blocks()
+        removed = _key_blocks.pop(_block_storage_key(api_key), None)
+        removed_raw = _key_blocks.pop(api_key, None)
+        if removed is None and removed_raw is None:
+            return False
+        _persist_key_blocks()
+        return True
 
 
 def clear_all_key_blocks() -> int:
     """清空全部禁用登记（密钥检测通过后调用）；返回清除条数。"""
-    _load_key_blocks()
-    count = len(_key_blocks)
-    if count:
-        _key_blocks.clear()
-        _persist_key_blocks()
-    return count
+    with _key_blocks_lock:
+        _load_key_blocks()
+        count = len(_key_blocks)
+        if count:
+            _key_blocks.clear()
+            _persist_key_blocks()
+        return count
 
 
 class APIKeyManager:

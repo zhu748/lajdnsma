@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import subprocess
@@ -37,8 +38,16 @@ DEFAULT_BRANCH = "main"
 
 _GITHUB_API_BASE = os.environ.get("GITHUB_API_BASE", "https://api.github.com").rstrip("/")
 
-# 仓库根目录：app/utils/deploy_info.py → parents[2]
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+def _find_repo_root() -> Path:
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "pyproject.toml").exists() or (parent / ".git").exists():
+            return parent
+    return here.parents[2]
+
+
+_REPO_ROOT = _find_repo_root()
 
 _CACHE_TTL = 60.0  # 正常刷新的缓存寿命
 _MIN_INTERVAL = 10.0  # 强制刷新也至少间隔这么久，避免连点打爆限流
@@ -46,7 +55,6 @@ _MIN_INTERVAL = 10.0  # 强制刷新也至少间隔这么久，避免连点打�
 _local_cache: dict | None = None
 _upstream_cache: dict | None = None
 _upstream_at = 0.0
-_last_error = ""
 
 # 面板本次运行内填写的 token（未开启持久化存储时唯一存放处）。
 _runtime_token = ""
@@ -244,12 +252,9 @@ def save_github_token(token: str) -> str:
     return github_token_source()
 
 
-async def _github_get(path: str) -> dict | None:
-    """GET a GitHub API path, returning parsed JSON or None on failure."""
-    global _last_error
+async def _github_get_with_error(path: str) -> tuple[dict | None, str]:
+    """GET a GitHub API path, returning (parsed_json, error_message) without shared mutable state."""
     try:
-        # 客户端是懒加载的共享连接池：代理配置异常时构造阶段就会抛，
-        # 因此连客户端获取一起放进 try，让面板降级而不是 500。
         from app.utils.http_client import get_async_client
 
         client = await get_async_client()
@@ -258,37 +263,38 @@ async def _github_get(path: str) -> dict | None:
             headers=_github_headers(),
             timeout=6.0,
         )
-    except Exception as exc:  # 网络不可达 / DNS / 超时 / 代理配置异常
+    except Exception as exc:
         log("warning", f"部署信息: 访问 GitHub API 失败（{path}）: {exc}")
-        _last_error = f"无法访问 GitHub（{type(exc).__name__}），请检查网络或代理"
-        return None
+        return None, f"无法访问 GitHub（{type(exc).__name__}），请检查网络或代理"
     if response.status_code == 200:
         try:
-            return response.json()
+            return response.json(), ""
         except Exception:
-            _last_error = "GitHub 返回的内容无法解析"
-            return None
+            return None, "GitHub 返回的内容无法解析"
     if response.status_code == 404:
         log("warning", f"部署信息: GitHub API 404（{path}）——分支或仓库不存在")
-        _last_error = "上游仓库或分支不存在（HTTP 404），请确认 DEPLOY_REPO / DEPLOY_BRANCH"
-        return None
-    log(
-        "warning",
-        f"部署信息: GitHub API 返回 HTTP {response.status_code}（{path}）",
-    )
+        return None, "上游仓库或分支不存在（HTTP 404），请确认 DEPLOY_REPO / DEPLOY_BRANCH"
+    log("warning", f"部署信息: GitHub API 返回 HTTP {response.status_code}（{path}）")
     if response.status_code in (403, 429):
-        # 匿名调用按出口 IP 限流，共享 IP 很容易被拒；配 token 即可恢复。
-        _last_error = (
+        return (
+            None,
             f"GitHub API 返回 HTTP {response.status_code}（匿名调用被限流），"
-            "在「部署信息」卡片里填入 GitHub Token 即可恢复"
+            "在「部署信息」卡片里填入 GitHub Token 即可恢复",
         )
-    elif response.status_code == 401:
-        _last_error = (
-            "GitHub Token 无效或已过期（HTTP 401），请在「部署信息」卡片中重新设置"
-        )
-    else:
-        _last_error = f"GitHub API 返回 HTTP {response.status_code}"
-    return None
+    if response.status_code == 401:
+        return None, "GitHub Token 无效或已过期（HTTP 401），请在「部署信息」卡片中重新设置"
+    return None, f"GitHub API 返回 HTTP {response.status_code}"
+
+
+async def _github_get(path: str) -> tuple[dict | None, str]:
+    """GET a GitHub API path; returns (data, error)."""
+    return await _github_get_with_error(path)
+
+
+def _unpack_github_result(result) -> tuple[dict | None, str]:
+    if isinstance(result, tuple) and len(result) == 2:
+        return result[0], str(result[1] or "")
+    return (result if isinstance(result, dict) else None), ""
 
 
 def _now_iso() -> str:
@@ -296,22 +302,16 @@ def _now_iso() -> str:
 
 
 async def check_upstream(force: bool = False) -> dict:
-    """Compare the local commit with the GitHub branch head.
-
-    Returns a dict with the upstream commit and the ahead/behind relationship.
-    Network failures degrade to ``status: "unknown"`` plus an ``error`` string
-    instead of raising — the panel should still show the local branch.
-    """
-    global _upstream_cache, _upstream_at, _last_error
+    """Compare the local commit with the GitHub branch head."""
+    global _upstream_cache, _upstream_at
 
     now = time.monotonic()
     if _upstream_cache is not None:
-        # 普通轮询吃 60 秒缓存；显式「检查」只受 10 秒最小间隔约束。
         age = now - _upstream_at
         if age < (_MIN_INTERVAL if force else _CACHE_TTL):
             return _upstream_cache
 
-    local = local_build_info()
+    local = _local_cache if _local_cache is not None else await asyncio.to_thread(local_build_info)
     repo, branch = local["repo"], local["branch"]
 
     payload: dict = {
@@ -327,10 +327,9 @@ async def check_upstream(force: bool = False) -> dict:
         "checked_at": _now_iso(),
     }
 
-    _last_error = ""
-    head = await _github_get(f"/repos/{repo}/commits/{branch}")
+    head, err = _unpack_github_result(await _github_get(f"/repos/{repo}/commits/{branch}"))
     if not head:
-        payload["error"] = _last_error or "无法读取 GitHub 上游分支，请检查网络或仓库地址"
+        payload["error"] = err or "无法读取 GitHub 上游分支，请检查网络或仓库地址"
         _upstream_cache, _upstream_at = payload, now
         return payload
 
@@ -353,8 +352,8 @@ async def check_upstream(force: bool = False) -> dict:
         payload["status"] = "identical"
         payload["up_to_date"] = True
     else:
-        comparison = await _github_get(
-            f"/repos/{repo}/compare/{local_commit}...{branch}"
+        comparison, cmp_err = _unpack_github_result(
+            await _github_get(f"/repos/{repo}/compare/{local_commit}...{branch}")
         )
         if comparison:
             status = comparison.get("status", "unknown")
@@ -363,10 +362,9 @@ async def check_upstream(force: bool = False) -> dict:
             payload["behind_by"] = int(comparison.get("behind_by") or 0)
             payload["up_to_date"] = status == "identical"
         else:
-            # 比对接口失败（例如本地提交不在上游）：退化成"提交不同"。
             payload["status"] = "diverged"
             payload["up_to_date"] = False
-            payload["error"] = _last_error or "无法比对提交历史，仅能确认本地与上游提交不同"
+            payload["error"] = cmp_err or "无法比对提交历史，仅能确认本地与上游提交不同"
 
     if payload["status"] == "identical":
         payload["up_to_date"] = True
@@ -381,12 +379,11 @@ async def check_upstream(force: bool = False) -> dict:
 
 async def deploy_payload(force: bool = False) -> dict:
     """Local build info merged with (cached) upstream comparison."""
-    local = local_build_info()
+    local = _local_cache if _local_cache is not None else await asyncio.to_thread(local_build_info)
     upstream = await check_upstream(force=force)
     token = github_token()
     return {
         **local,
-        # 只回传"是否配置 + 首尾提示"，完整 token 永不出后端。
         "github_token_set": bool(token),
         "github_token_hint": mask_token(token),
         "github_token_source": github_token_source(),

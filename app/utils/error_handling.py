@@ -172,10 +172,10 @@ def extract_retry_delay(response) -> float | None:
             continue
         raw = raw.strip().lower()
         try:
-            if raw.endswith("s"):
-                seconds = float(raw[:-1])
-            elif raw.endswith("ms"):
+            if raw.endswith("ms"):
                 seconds = float(raw[:-2]) / 1000.0
+            elif raw.endswith("s"):
+                seconds = float(raw[:-1])
             elif raw.endswith("m"):
                 seconds = float(raw[:-1]) * 60.0
             elif raw.endswith("h"):
@@ -189,22 +189,51 @@ def extract_retry_delay(response) -> float | None:
     return None
 
 
-def summarize_upstream_error(response, *, max_len: int = 400) -> str:
-    """从上游错误响应提取脱敏后的摘要（供日志使用）。
-
-    Round 6（报错详细日志）：此前非 200 响应体被 aread() 消费后直接
-    丢弃，日志里只剩 URL + 状态码 —— 429 的配额维度（PerMinute 还是
-    PerDay）、5xx 的详细 message 全部丢失，排障与冷却决策都缺数据。
-    现在提取 error.message + quota 维度，经 sanitize_string 脱敏后
-    返回单行摘要。失败时返回空串（不影响调用方）。响应体可能很大，
-    摘要截断到 max_len。
-    """
+def _safe_response_json(response) -> dict | None:
     if response is None:
-        return ""
+        return None
     try:
         body = response.json()
+        return body if isinstance(body, dict) else None
     except Exception:
+        return None
+
+
+def _extract_retry_delay_from_body(body: dict | None, response) -> float | None:
+    if body is not None:
+        err = body.get("error") or {}
+        details = err.get("details") if isinstance(err, dict) else None
+        if isinstance(details, list):
+            for detail in details:
+                if not isinstance(detail, dict):
+                    continue
+                raw = detail.get("retryDelay")
+                if not isinstance(raw, str) or not raw:
+                    continue
+                raw = raw.strip().lower()
+                try:
+                    if raw.endswith("ms"):
+                        seconds = float(raw[:-2]) / 1000.0
+                    elif raw.endswith("s"):
+                        seconds = float(raw[:-1])
+                    elif raw.endswith("m"):
+                        seconds = float(raw[:-1]) * 60.0
+                    elif raw.endswith("h"):
+                        seconds = float(raw[:-1]) * 3600.0
+                    else:
+                        seconds = float(raw)
+                except ValueError:
+                    continue
+                if seconds > 0:
+                    return min(max(seconds, 5.0), 3600.0)
+    return extract_retry_delay(response)
+
+
+def summarize_upstream_error(response, *, max_len: int = 400, parsed_body: dict | None = None) -> str:
+    """从上游错误响应提取脱敏后的摘要（供日志使用）。"""
+    if response is None:
         return ""
+    body = parsed_body if parsed_body is not None else _safe_response_json(response)
     if not isinstance(body, dict):
         return ""
     err = body.get("error") or {}
@@ -229,33 +258,24 @@ def summarize_upstream_error(response, *, max_len: int = 400) -> str:
     return summary
 
 
-def schedule_key_cooldown(error, api_key: str) -> None:
-    """Fire-and-forget: place the failing key on cooldown per its failure kind.
-
-    Safe to call from sync contexts inside a running event loop (which is
-    always the case for the request handlers).  No-op when there is no
-    running loop (e.g. unit tests calling handle_gemini_error directly).
-
-    Round 7（key 亲和重试）：只有配额耗尽（429）与密钥失效（401/403）
-    才冷却并轮换 key —— 500/503 与网络类错误不再触发冷却，重试循环
-    会带着退避继续用原 key（见模块顶部 _COOLDOWN_ELIGIBLE_STATUS
-    注释）。429 仍优先采纳响应体的 retryDelay。
-    """
+def schedule_key_cooldown(
+    error,
+    api_key: str,
+    *,
+    retry_delay: float | None = None,
+    block_reason: str | None = None,
+) -> None:
+    """Fire-and-forget: place the failing key on cooldown per its failure kind."""
     if not api_key:
         return
     status_code = _extract_status_code(error)
-    retry_delay = None
-    if status_code == 429:
-        response = getattr(error, "response", None)
-        retry_delay = extract_retry_delay(response)
     if status_code not in _COOLDOWN_ELIGIBLE_STATUS:
-        # transient（500/503/网络错误/未知）：不冷却、不换 key。
         return
-    # 401/403 会被登记为「自动禁用」并落盘，把上游 message 摘要一并带上，
-    # 面板上就能直接看到是「密钥无效」还是「权限/开通状态」问题。
-    block_reason = None
-    if status_code in (401, 403):
-        block_reason = summarize_upstream_error(getattr(error, "response", None)) or None
+    response = getattr(error, "response", None)
+    if status_code == 429 and retry_delay is None:
+        retry_delay = extract_retry_delay(response)
+    if status_code in (401, 403) and block_reason is None:
+        block_reason = summarize_upstream_error(response) or None
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -269,7 +289,7 @@ def schedule_key_cooldown(error, api_key: str) -> None:
                 api_key, status_code, cooldown_seconds=retry_delay, reason=block_reason
             )
         except Exception:  # pragma: no cover - defensive
-            logger.debug(f"记录密钥失败状态时发生错误", exc_info=True)
+            logger.debug("记录密钥失败状态时发生错误", exc_info=True)
 
     try:
         task = loop.create_task(_mark())
@@ -280,115 +300,72 @@ def schedule_key_cooldown(error, api_key: str) -> None:
 
 
 def _key_id(api_key: str) -> str:
-    """Return a stable hash-based key identifier for logging.
-
-    Previously this returned api_key[:4]...api_key[-6:], but the first 4
-    chars of a Gemini key are always "AIza" — logging that prefix is
-    effectively equivalent to logging "this is a Gemini key" to anyone
-    reading the logs.  Switch to a hash identifier.
-    """
+    """Return a hash-based key identifier for logging."""
     if not api_key:
         return "key#unknown"
     return "key#" + str(hash(api_key) & 0xFFFFFF)
 
 
+_API_KEY_PATTERN = re.compile(
+    r"(AIza[A-Za-z0-9\-_]{35})|(AQ\.[A-Za-z0-9_-]{20,})"
+)
+
+
 def sanitize_string(text: str) -> str:
-    """Redact suspected API keys embedded in upstream error strings.
-
-    Hardening: previously this returned `AIza.....abcdef` (preserving
-    the `AIza` prefix and 6 trailing chars) for every matched key.
-    But `AIza` is exactly the 4-char prefix that marks a string as a
-    Google Gemini API key — keeping it in client-facing messages is
-    effectively equivalent to telling the client "this is a Gemini
-    key".  We now replace matched keys with a hash identifier so no
-    part of the real key reaches the client.
-
-    Round 4: 2025 起 Google AI Studio 签发的新版 `AQ.` 前缀密钥（见
-    api_key.py 的 NEW_FORMAT_KEY_PATTERN）此前不在脱敏范围内——若
-    上游错误串里嵌有该格式密钥，会原样泄露给客户端。现在两种
-    已知格式都会被替换为 hash 标识。
-    """
-    # 经典格式：AIza + 35 位（总长 39）；新版格式：AQ. + 至少 20 位
-    api_key_pattern = re.compile(
-        r"(AIza[A-Za-z0-9\-_]{35})|(AQ\.[A-Za-z0-9_-]{20,})"
-    )
-
+    """Redact suspected API keys embedded in upstream error strings."""
     def redact_key(match):
         key = match.group(1) or match.group(2)
-        # Use a stable hash identifier — no part of the real key is
-        # preserved, and the `key#` prefix mirrors the logging format
-        # used elsewhere so logs and client-facing messages stay
-        # consistent.
         return f"key#{hash(key) & 0xFFFFFF:06x}"
 
-    return api_key_pattern.sub(redact_key, text)
+    return _API_KEY_PATTERN.sub(redact_key, text)
 
 
 def handle_gemini_error(error, current_api_key) -> str:
-    """
-    统一处理来自Gemini的错误，并返回一个对用户友好的、清洗过的错误信息。
-
-    所有返回给客户端的错误信息都不再包含 "Gemini API" 字样，避免
-    暴露上游服务供应商的身份。
-
-    Round 4: 这里同时调度密钥冷却（schedule_key_cooldown）——历史上
-    冷却机制只存在于从未被调用的 handle_api_error() 里（该死函数已
-    删除），曾导致 429 密钥反复被选中（详见模块顶部注释）。
-
-    Round 7: 入口处**同步**记录失败类别（quota/dead/transient）——
-    重试循环用它决定下一批是否继续用原 key；冷却标记仍是
-    fire-and-forget（时序不保证），两者职责分离。
-    """
-    # Round 7: 同步记录失败类别（重试循环的换 key 决策依据）。
+    """统一处理来自上游的错误，记录失败类别/冷却并返回脱敏后的客户端错误消息。"""
     if current_api_key:
         _key_failure_kinds[current_api_key] = _classify_failure(error)
-    # 再调度冷却标记（fire-and-forget，不阻塞错误处理本身）
-    schedule_key_cooldown(error, current_api_key)
 
-    # 清洗完整的错误字符串
+    resp = error.response if isinstance(error, httpx.HTTPStatusError) else getattr(error, "response", None)
+    status_code = getattr(resp, "status_code", None) if resp is not None else None
+    parsed_body = _safe_response_json(resp) if resp is not None else None
+    retry_delay = _extract_retry_delay_from_body(parsed_body, resp) if status_code == 429 else None
+    summary = summarize_upstream_error(resp, parsed_body=parsed_body) if resp is not None else ""
+
+    schedule_key_cooldown(
+        error,
+        current_api_key,
+        retry_delay=retry_delay,
+        block_reason=(summary or None) if status_code in (401, 403) else None,
+    )
+
     sanitized_full_error_str = sanitize_string(str(error))
     key_for_log = _key_id(current_api_key)
 
-    # httpx HTTP 错误（旧 requests 分支已删除，见文件头注释）
     if isinstance(error, httpx.HTTPStatusError):
-        status_code = error.response.status_code
         log_extra = {"key": key_for_log, "status_code": status_code}
-        error_message = ""  # 初始化 error_message
 
         if status_code == 400:
-            try:
-                error_data = error.response.json()
-                if "error" in error_data:
-                    if error_data["error"].get("code") == "invalid_argument":
-                        error_message = "请求参数无效"
-                        log(
-                            "ERROR",
-                            f"{key_for_log} → 无效参数",
-                            extra=log_extra,
-                        )
-                        return error_message
-
-                    # 处理其他400错误
-                    detail_message = sanitize_string(
-                        error_data["error"].get("message", "Bad Request")
-                    )
-                    error_message = f"400 请求参数错误：{detail_message}"
-                    log("WARNING", error_message, extra=log_extra)
-                    return error_message
-                # 如果 'error' 键不存在，提供一个通用的400错误信息
-                error_message = "400 请求参数错误：上游响应结构异常"
-                log("WARNING", error_message, extra=log_extra)
-                return error_message
-            except (ValueError, json.JSONDecodeError):
+            if parsed_body is None:
                 error_message = "400 请求参数错误：上游未返回有效 JSON"
                 log("WARNING", error_message, extra=log_extra)
                 return error_message
+            if "error" in parsed_body and isinstance(parsed_body["error"], dict):
+                if parsed_body["error"].get("code") == "invalid_argument":
+                    error_message = "请求参数无效"
+                    log("ERROR", f"{key_for_log} → 无效参数", extra=log_extra)
+                    return error_message
+                detail_message = sanitize_string(
+                    parsed_body["error"].get("message", "Bad Request")
+                )
+                error_message = f"400 请求参数错误：{detail_message}"
+                log("WARNING", error_message, extra=log_extra)
+                return error_message
+            error_message = "400 请求参数错误：上游响应结构异常"
+            log("WARNING", error_message, extra=log_extra)
+            return error_message
 
         elif status_code == 403:
             error_message = "访问被拒绝，请检查密钥权限和服务开通状态"
-            # Round 6（详细日志）：403 的上游 message 能区分
-            # "key 无效" / "API 未开启" / "地区限制"等不同原因。
-            summary = summarize_upstream_error(error.response)
             log(
                 "ERROR",
                 f"{error_message}: {summary}" if summary else error_message,
@@ -398,12 +375,6 @@ def handle_gemini_error(error, current_api_key) -> str:
 
         elif status_code == 429:
             error_message = "请求受限或配额已耗尽"
-            # Round 6（详细日志 + 冷却精度）：429 摘要包含配额维度
-            # （PerMinute/PerDay）与 retryDelay，运维能直接看出是哪种
-            # 配额耗尽；冷却时长已由 schedule_key_cooldown 按
-            # retryDelay 调整。
-            summary = summarize_upstream_error(error.response)
-            retry_delay = extract_retry_delay(error.response)
             delay_hint = f"，建议等待 {retry_delay:.0f} 秒后重试" if retry_delay else ""
             log(
                 "WARNING",
@@ -413,9 +384,7 @@ def handle_gemini_error(error, current_api_key) -> str:
             return error_message
 
         elif status_code == 500:
-            # 不再在返回给客户端的消息里写 "Gemini API 内部错误"
             error_message = "上游服务内部错误"
-            summary = summarize_upstream_error(error.response)
             log(
                 "WARNING",
                 f"{error_message}: {summary}" if summary else error_message,
@@ -425,7 +394,6 @@ def handle_gemini_error(error, current_api_key) -> str:
 
         elif status_code == 503:
             error_message = "上游服务暂时不可用"
-            summary = summarize_upstream_error(error.response)
             log(
                 "WARNING",
                 f"{error_message}: {summary}" if summary else error_message,

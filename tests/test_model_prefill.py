@@ -140,7 +140,6 @@ def load_gemini_module(fake_settings_attrs=None):
     fake_stealth = types.ModuleType("app.utils.stealth")
     fake_stealth.build_gemini_headers = lambda *a, **k: {}
     fake_stealth.build_key_probe_headers = lambda *a, **k: {}
-    fake_stealth.gen_anthropic_thinking_signature = lambda: "x" * 64
     sys.modules["app.utils.stealth"] = fake_stealth
 
     # 真实的 model_mapping（补丁判断本体）注册进包链。
