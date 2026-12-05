@@ -39,7 +39,6 @@ type Record struct {
 
 	// Go 侧扩展（Python 中分别由 finalize_and_save 的参数、模块级 _store_provider 与路径推断提供）
 	store          *Store
-	owner          *Collector
 	sourceProtocol string
 	snapshot       map[string]any
 }
@@ -424,9 +423,6 @@ func (r *Record) FinalizeAndSave(reportSnapshot map[string]any) bool {
 	r.saved = true
 	store := r.store
 	r.mu.Unlock()
-	if r.owner != nil {
-		r.owner.forget(r.requestID)
-	}
 	defer r.release()
 	if store == nil {
 		store = DefaultStore

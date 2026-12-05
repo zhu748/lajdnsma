@@ -1,0 +1,5527 @@
+[
+ {
+  "input": "[1",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1\u0001 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1\u0002, 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1\" 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1\", 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1: 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1:, 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1I 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1I, 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1N 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1N, 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1[ 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1\\ 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1\\, 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1n 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1x 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1x, 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1{ 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1} 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1}, 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1é 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 2
+ },
+ {
+  "input": "[1 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 3
+ },
+ {
+  "input": "[1 2]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 3
+ },
+ {
+  "input": "[\"k\": -Infinity}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "[1\n 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "[1  2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "[11 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "[NaN",
+  "msg": "Expecting ',' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "[1, 2",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2\u0001 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2\u0002, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2\" 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2\", 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2: 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2:, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2I 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2I, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2N 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2N, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2[ 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2\\ 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2\\, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2n 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2x 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2x, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2{ 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2} 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2}, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2é 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 6
+ },
+ {
+  "input": "[1e999",
+  "msg": "Expecting ',' delimiter",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\":1-Infinity}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2\n 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2  3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "[1, 21 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "{\"a\": 1",
+  "msg": "Expecting ',' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "{\"a\": 1.}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "{\"a\": 1e+}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "{\"a\": 1e}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "{\"k\": 1Infinity}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "[\"model\": \"x\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3\u0001",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3\u0002]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3\"",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3\"]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3:",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3:]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3I",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3I]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3N",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3N]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3[",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3\\",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3\\]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3n",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3x",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3x]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3{",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3}]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3é",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"a\": 1 \"b\": 2}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"k\": -1nfinity}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3\n",
+  "msg": "Expecting ',' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "[1, 2, 3 ",
+  "msg": "Expecting ',' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "[1, 2, 31",
+  "msg": "Expecting ',' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "[1, 2, []",
+  "msg": "Expecting ',' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "[1, 2,[3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "[1,[2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "{\"a\": 0.0.0}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "{\"a\": NaN",
+  "msg": "Expecting ',' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "{\"a\": NaNx}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "[-Infinity",
+  "msg": "Expecting ',' delimiter",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\":1\"x\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 10
+ },
+ {
+  "input": "[-Infinity x]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"a\": 1e999",
+  "msg": "Expecting ',' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"a\": 1e999.5}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": 1x\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\":\"\"x\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": \"\"\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 12
+ },
+ {
+  "input": "{\"model\": \"\"x\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 12
+ },
+ {
+  "input": "{\"model\":\" \"x\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 12
+ },
+ {
+  "input": "{\"model\": \"x\"",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"\u0001",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"\u0002}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"\"",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"1",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\":",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\":}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"I",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"I}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"N",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"N}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"[",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"\\",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"\\}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"]}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"n",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"x",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"x}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"{",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": \"x\"é",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\": NaN",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"model\":[\"x\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "[NaN, Infinity",
+  "msg": "Expecting ',' delimiter",
+  "pos": 14
+ },
+ {
+  "input": "{\"model\": \"x\"\n",
+  "msg": "Expecting ',' delimiter",
+  "pos": 14
+ },
+ {
+  "input": "{\"model\": \"x\" ",
+  "msg": "Expecting ',' delimiter",
+  "pos": 14
+ },
+ {
+  "input": "{\"a\": -Infinity]}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"a\": Infinity \"b\": 1}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity\u0001",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity\u0002}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity\"",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity1",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity:",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity:}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -InfinityI",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -InfinityI}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -InfinityN",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -InfinityN}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity[",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity\\",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity\\}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity]}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinityn",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinityx",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinityx}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinity{",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": -Infinityé",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\": [Infinity}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"k\":[-Infinity}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 15
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [1",
+  "msg": "Expecting ',' delimiter",
+  "pos": 16
+ },
+ {
+  "input": "{\"k\": -Infinity\n",
+  "msg": "Expecting ',' delimiter",
+  "pos": 16
+ },
+ {
+  "input": "{\"k\": -Infinity ",
+  "msg": "Expecting ',' delimiter",
+  "pos": 16
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [1, 2",
+  "msg": "Expecting ',' delimiter",
+  "pos": 19
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [1, 2, 3",
+  "msg": "Expecting ',' delimiter",
+  "pos": 22
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [1, 2, 3]",
+  "msg": "Expecting ',' delimiter",
+  "pos": 23
+ },
+ {
+  "input": "{\"nested\": [[[{\"k\": \"v\"",
+  "msg": "Expecting ',' delimiter",
+  "pos": 23
+ },
+ {
+  "input": "{\"nested\": [[[{\"k\": \"v\"}",
+  "msg": "Expecting ',' delimiter",
+  "pos": 24
+ },
+ {
+  "input": "{\"\"\": -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 3
+ },
+ {
+  "input": "{\"\"k\": -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 3
+ },
+ {
+  "input": "{\"\"model\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 3
+ },
+ {
+  "input": "{\"\"odel\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 3
+ },
+ {
+  "input": "{\"a\"",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"\u0001 -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"\u0002: -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"\" -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"\": -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\", -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\",: -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"1 -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"I -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"I: -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"N -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"N: -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"[ -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"\\ -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"\\: -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"] -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"]: -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"n -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"x -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"x: -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"{ -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"} -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"}: -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\"é -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"m\"del\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"m\"odel\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"t\"",
+  "msg": "Expecting ':' delimiter",
+  "pos": 4
+ },
+ {
+  "input": "{\"a\" 1}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\" -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "{\"mo\"del\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "{\"mo\"el\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\"\n -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\"  -Infinity}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 6
+ },
+ {
+  "input": "{\"mod\"el\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 6
+ },
+ {
+  "input": "{\"mod\"l\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 6
+ },
+ {
+  "input": "{\"mode\"\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "{\"mode\"l\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 7
+ },
+ {
+  "input": "{\"model\"",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"\u0001 \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"\u0002: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"\" \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\", \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\",: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"1 \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"I \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"I: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"N \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"N: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"[ \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"\\ \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"\\: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"] \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"]: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"n \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"x \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"x: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"{ \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"} \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"}: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\"é \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 8
+ },
+ {
+  "input": "{\"model\" \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "{\"nested\"",
+  "msg": "Expecting ':' delimiter",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\"\n \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\"  \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 10
+ },
+ {
+  "input": "{\"model: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 10
+ },
+ {
+  "input": "{\"mode\\\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model : \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model,: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model1: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model:: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"modelI: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"modelN: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model[: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model]: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"modeln: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"modelx: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model{: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"model}: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"modelé: \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 11
+ },
+ {
+  "input": "{\"a\": 1, \"b\"",
+  "msg": "Expecting ':' delimiter",
+  "pos": 12
+ },
+ {
+  "input": "{\"model\\\": \"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 12
+ },
+ {
+  "input": "{\"model\":{\"x\"}",
+  "msg": "Expecting ':' delimiter",
+  "pos": 13
+ },
+ {
+  "input": "{\"a\": NaN, \"b\"",
+  "msg": "Expecting ':' delimiter",
+  "pos": 14
+ },
+ {
+  "input": "{\"nested\": [[[{\"k\"",
+  "msg": "Expecting ':' delimiter",
+  "pos": 18
+ },
+ {
+  "input": "{",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{\u0001k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{\u0001model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{\u0002\"k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{\u0002\"model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{'a': 1}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{,\"k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{,\"model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{,k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{,model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{1, 2, 3]",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{1k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{1model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{:\"k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{:\"model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{:k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{:model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{I\"k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{I\"model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{Ik\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{Imodel\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{N\"k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{N\"model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{Nk\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{Nmodel\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{[k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{[model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{\\\"k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{\\\"model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{\\k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{\\model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{]\"k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{]\"model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{]k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{]model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{nk\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{nmodel\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{x\"k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{x\"model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{xk\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{xmodel\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{{k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{{model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{ék\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "{émodel\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 1
+ },
+ {
+  "input": "[{, 2, 3]",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 2
+ },
+ {
+  "input": "{\nk\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 2
+ },
+ {
+  "input": "{\nmodel\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 2
+ },
+ {
+  "input": "{ k\": -Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 2
+ },
+ {
+  "input": "{ model\": \"x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 2
+ },
+ {
+  "input": "[1,{2, 3]",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 4
+ },
+ {
+  "input": "[1, {, 3]",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":{-Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,{3]",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 7
+ },
+ {
+  "input": "{\"a\": {]}}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 7
+ },
+ {
+  "input": "{\"k\": {Infinity}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, {]",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 8
+ },
+ {
+  "input": "{\"a\": 1,",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 8
+ },
+ {
+  "input": "{\"a\": 1,}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 8
+ },
+ {
+  "input": "{\"a\": 1, ",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 9
+ },
+ {
+  "input": "{\"a\": NaN,",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 10
+ },
+ {
+  "input": "{\"a\": NaN, ",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": {x\"}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": \"x\",",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 14
+ },
+ {
+  "input": "{\"model\": \"x\",}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 14
+ },
+ {
+  "input": "{\"model\": NaN,",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 14
+ },
+ {
+  "input": "{\"model\": NaN, ",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 15
+ },
+ {
+  "input": "{\"nested\": [[[{",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 15
+ },
+ {
+  "input": "{\"a\": -Infinity,}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 16
+ },
+ {
+  "input": "{\"k\": -Infinity,",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 16
+ },
+ {
+  "input": "{\"k\": -Infinity,}",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 16
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [1, 2, 3],",
+  "msg": "Expecting property name enclosed in double quotes",
+  "pos": 24
+ },
+ {
+  "input": "",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\u0001\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\u0001\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\u00011, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\u0002[1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\u0002{\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\u0002{\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ",\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ",\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ",1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ",[1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ",{\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ",{\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "-Inf",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "-NaN",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ":\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ":\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ":1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ":[1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ":{\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": ":{\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "I\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "I\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "I1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "I[1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "Inf",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "I{\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "I{\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "N\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "N\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "N1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "NAN",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "N[1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "N{\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "N{\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\\",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\\\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\\\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\\1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\\[1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\\{\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "\\{\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "]\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "]\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "]1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "][1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "]{\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "]{\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "infinity",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "n\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "n\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "n1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "x\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "x\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "x1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "x[1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "x{\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "x{\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "}\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "}\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "}1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "}[1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "}{\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "}{\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "é\"k\": -Infinity}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "é\"model\": \"x\"}",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": "é1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 0
+ },
+ {
+  "input": " ",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[\u0001, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[\u00021, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[,, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[,1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[--Infinity]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[:, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[:1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[I, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[I1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[N",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[N, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[N1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[Na",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[Na N]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[\\, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[\\1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[n, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[x, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[x1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[}, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[}1, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "[é, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 1
+ },
+ {
+  "input": "\n\n",
+  "msg": "Expecting value",
+  "pos": 2
+ },
+ {
+  "input": "[\n, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 2
+ },
+ {
+  "input": "[ , 2, 3]",
+  "msg": "Expecting value",
+  "pos": 2
+ },
+ {
+  "input": "[[, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 2
+ },
+ {
+  "input": "   ",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,\u00012, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,\u0002 2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,, 2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,,2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,: 2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,:2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,I 2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,I2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,N 2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,N2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,\\ 2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,\\2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,] 2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,]2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,n2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,x 2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,x2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,} 2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,}2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1,é2, 3]",
+  "msg": "Expecting value",
+  "pos": 3
+ },
+ {
+  "input": "[1, ",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, \u0001, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, \u00022, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, , 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, ,, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, ,2, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, :, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, :2, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, I, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, I2, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, N, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, N2, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, \\, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, \\2, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, ], 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, ]2, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, n, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, x, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, x2, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, }, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, }2, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, é, 3]",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[[[[",
+  "msg": "Expecting value",
+  "pos": 4
+ },
+ {
+  "input": "[1, \n, 3]",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "[1,  , 3]",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "[1, [, 3]",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "[NaN,",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"a\":",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":\u0001-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":\u0002 -Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":, -Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":,-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":: -Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\"::-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":I -Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":I-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":N -Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":N-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":\\ -Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":\\-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":] -Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":]-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":n-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":x -Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":x-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":} -Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":}-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":é-Infinity}",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "{\"t\":",
+  "msg": "Expecting value",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2,",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,\u00013]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,\u0002 3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,, 3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,,3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,: 3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,:3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,I 3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,I3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,N 3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,N3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,\\ 3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,\\3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,] 3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,]3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,n3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,x 3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,x3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,} 3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,}3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,é3]",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[NaN, ",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[NaN, I",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[NaN, In",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[NaN, Inf",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[NaN, Infi",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[NaN, Infin",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[NaN, Infini",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[NaN, Infinit",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": ",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": +1}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": --1}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": -}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": .5}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": Infin}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": N",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": Na",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": nul}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": tru}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": ",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": \u0001Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": \u0002-Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": ,-Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": ,Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -\u0001nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -\u0002Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -\nnfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": - Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": - nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -\"Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -\"nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -,Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -,nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -:Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -:nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I\u0001finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I\u0002nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I\nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I\"finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I\"nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I,finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I,nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I1finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I:finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I:nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -IIfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -IInfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -INfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -INnfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I[finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I\\finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I\\nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I]finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I]nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Ifinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In\u0001inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In\u0002finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In\ninity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In\"finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In\"inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In,finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In,inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In1inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In:finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In:inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InIfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InIinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InNfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InNinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In[inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In\\finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In\\inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In]finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In]inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf\u0001nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf\u0002inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf\nnity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf\"inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf\"nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf,inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf,nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf1nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf:inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf:nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfIinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfInity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfNinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfNnity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf[nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf\\inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf\\nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf]inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf]nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi\u0001ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi\u0002nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi\nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi\"ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi\"nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi,ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi,nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi1ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi:ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi:nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfiIity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfiInity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfiNity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfiNnity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi[ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi\\ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi\\nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi]ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi]nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infiity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin\u0001ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin\u0002ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin\nty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin\"ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin\"ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin,ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin,ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin1ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin:ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin:ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfinIity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfinIty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfinNity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfinNty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin[ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin\\ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin\\ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin]ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin]ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini\u0001y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini\u0002ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini\ny}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini\"ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini\"y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini,ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini,y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini1y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini:ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini:y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfiniIty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfiniIy}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfiniNty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfiniNy}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini[y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini\\ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini\\y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini]ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini]y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infininy}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit\u0001}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit\u0002y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit\n}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit }",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit\"y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit\"}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit,y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit,}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit1}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit:y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit:}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfinitIy}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfinitI}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfinitNy}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -InfinitN}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit[}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit\\y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit\\}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit]y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit]}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinitn}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinitxy}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinitx}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit{}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit}y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinit}}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinité}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinixty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinixy}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infiniy}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini{y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini}ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infini}y}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infiniéy}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinnty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinxity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinxty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin{ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin}ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infin}ty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infinéty}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infixity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infixnity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi{ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi}ity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infi}nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infiéity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infnity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infnnity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infxinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infxnity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf{nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf}inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inf}nity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Infénity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Ininity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inninity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inxfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inxinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In{inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In}finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -In}inity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Inéinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Ixfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Ixnfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I{finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I}finity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -I}nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Iéfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -NInfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -Nnfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -[nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -\\Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -\\nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -]Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -]nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -nnfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -xInfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -xnfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -{nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -}Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -}nfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": -énfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": :-Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": :Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": I-Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": IInfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": N-Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": NInfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": \\-Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": \\Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": ]-Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": ]Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": nInfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": x-Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": xInfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": }-Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": }Infinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": éInfinity}",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": ",
+  "msg": "Expecting value",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2, ",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, \u0001]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, \u00023]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, ,3]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, ,]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, :3]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, :]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, I3]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, I]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, N3]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, N]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, \\3]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, \\]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, ]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, ]3]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, ]]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, n]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, x3]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, x]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, }3]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, }]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, é]",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "{\"a\": [}",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "{\"模型\": nope}",
+  "msg": "Expecting value",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, \n]",
+  "msg": "Expecting value",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2,  ]",
+  "msg": "Expecting value",
+  "pos": 8
+ },
+ {
+  "input": "[1, 2, 3,",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "[1, 2, 3,]",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":\u0001\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":\u0002 \"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":, \"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":,\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":: \"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\"::\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":I \"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":I\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":N \"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":N\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":\\ \"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":\\\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":] \"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":]\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":n\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":x \"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":x\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":} \"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":}\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\":é\"x\"}",
+  "msg": "Expecting value",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\": ",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \u0001x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \u0002\"x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": ,\"x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": ,x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": :\"x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": :x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": I\"x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": Ix\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": N",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": N\"x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": Na",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": Nx\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \\\"x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \\x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": ]\"x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": ]x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": nx\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": x\"x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": xx\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": }\"x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": }x\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": éx\"}",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"nested\":",
+  "msg": "Expecting value",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \nx\"}",
+  "msg": "Expecting value",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\":  x\"}",
+  "msg": "Expecting value",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": [x\"}",
+  "msg": "Expecting value",
+  "pos": 11
+ },
+ {
+  "input": "{\"nested\": ",
+  "msg": "Expecting value",
+  "pos": 11
+ },
+ {
+  "input": "{\"nested\": [",
+  "msg": "Expecting value",
+  "pos": 12
+ },
+ {
+  "input": "{\"a\": 1, \"b\":",
+  "msg": "Expecting value",
+  "pos": 13
+ },
+ {
+  "input": "{\"nested\": [[",
+  "msg": "Expecting value",
+  "pos": 13
+ },
+ {
+  "input": "{\"a\": 1, \"b\": ",
+  "msg": "Expecting value",
+  "pos": 14
+ },
+ {
+  "input": "{\"nested\": [[[",
+  "msg": "Expecting value",
+  "pos": 14
+ },
+ {
+  "input": "[NaN, Infinity,",
+  "msg": "Expecting value",
+  "pos": 15
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [",
+  "msg": "Expecting value",
+  "pos": 15
+ },
+ {
+  "input": "{\"a\": NaN, \"b\":",
+  "msg": "Expecting value",
+  "pos": 15
+ },
+ {
+  "input": "[NaN, Infinity, ",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "[NaN, Infinity, -",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "[NaN, Infinity, -I",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "[NaN, Infinity, -In",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "[NaN, Infinity, -Inf",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "[NaN, Infinity, -Infi",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "[NaN, Infinity, -Infin",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "[NaN, Infinity, -Infini",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "[NaN, Infinity, -Infinit",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "{\"a\": NaN, \"b\": ",
+  "msg": "Expecting value",
+  "pos": 16
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [1,",
+  "msg": "Expecting value",
+  "pos": 17
+ },
+ {
+  "input": "{\"a\": NaN, \"b\": [",
+  "msg": "Expecting value",
+  "pos": 17
+ },
+ {
+  "input": "{\"a\": NaN, \"b\": [I",
+  "msg": "Expecting value",
+  "pos": 17
+ },
+ {
+  "input": "{\"a\": NaN, \"b\": [In",
+  "msg": "Expecting value",
+  "pos": 17
+ },
+ {
+  "input": "{\"a\": NaN, \"b\": [Inf",
+  "msg": "Expecting value",
+  "pos": 17
+ },
+ {
+  "input": "{\"a\": NaN, \"b\": [Infi",
+  "msg": "Expecting value",
+  "pos": 17
+ },
+ {
+  "input": "{\"a\": NaN, \"b\": [Infin",
+  "msg": "Expecting value",
+  "pos": 17
+ },
+ {
+  "input": "{\"a\": NaN, \"b\": [Infini",
+  "msg": "Expecting value",
+  "pos": 17
+ },
+ {
+  "input": "{\"a\": NaN, \"b\": [Infinit",
+  "msg": "Expecting value",
+  "pos": 17
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [1, ",
+  "msg": "Expecting value",
+  "pos": 18
+ },
+ {
+  "input": "{\"nested\": [[[{\"k\":",
+  "msg": "Expecting value",
+  "pos": 19
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [1, 2,",
+  "msg": "Expecting value",
+  "pos": 20
+ },
+ {
+  "input": "{\"nested\": [[[{\"k\": ",
+  "msg": "Expecting value",
+  "pos": 20
+ },
+ {
+  "input": "{\"a\": 1, \"b\": [1, 2, ",
+  "msg": "Expecting value",
+  "pos": 21
+ },
+ {
+  "input": "01",
+  "msg": "Extra data",
+  "pos": 1
+ },
+ {
+  "input": "01.5",
+  "msg": "Extra data",
+  "pos": 1
+ },
+ {
+  "input": "1\"k\": -Infinity}",
+  "msg": "Extra data",
+  "pos": 1
+ },
+ {
+  "input": "1\"model\": \"x\"}",
+  "msg": "Extra data",
+  "pos": 1
+ },
+ {
+  "input": "1, 2, 3]",
+  "msg": "Extra data",
+  "pos": 1
+ },
+ {
+  "input": "1x",
+  "msg": "Extra data",
+  "pos": 1
+ },
+ {
+  "input": "\n1, 2, 3]",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": " 1, 2, 3]",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "\"\"k\": -Infinity}",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "\"\"model\": \"x\"}",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "11, 2, 3]",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "[], 2, 3]",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "[]1, 2, 3]",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "{}\"k\": -Infinity}",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "{}\"model\": \"x\"}",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "{}k\": -Infinity}",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "{}model\": \"x\"}",
+  "msg": "Extra data",
+  "pos": 2
+ },
+ {
+  "input": "\"k\": -Infinity}",
+  "msg": "Extra data",
+  "pos": 3
+ },
+ {
+  "input": "\"{\"k\": -Infinity}",
+  "msg": "Extra data",
+  "pos": 3
+ },
+ {
+  "input": "\"{\"model\": \"x\"}",
+  "msg": "Extra data",
+  "pos": 3
+ },
+ {
+  "input": "NaNx",
+  "msg": "Extra data",
+  "pos": 3
+ },
+ {
+  "input": "[1], 2, 3]",
+  "msg": "Extra data",
+  "pos": 3
+ },
+ {
+  "input": "{} {}",
+  "msg": "Extra data",
+  "pos": 3
+ },
+ {
+  "input": "\n\"k\": -Infinity}",
+  "msg": "Extra data",
+  "pos": 4
+ },
+ {
+  "input": " \"k\": -Infinity}",
+  "msg": "Extra data",
+  "pos": 4
+ },
+ {
+  "input": "[1] 2, 3]",
+  "msg": "Extra data",
+  "pos": 4
+ },
+ {
+  "input": "1e999x",
+  "msg": "Extra data",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2], 3]",
+  "msg": "Extra data",
+  "pos": 6
+ },
+ {
+  "input": "\"model\": \"x\"}",
+  "msg": "Extra data",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2] 3]",
+  "msg": "Extra data",
+  "pos": 7
+ },
+ {
+  "input": "\n\"model\": \"x\"}",
+  "msg": "Extra data",
+  "pos": 8
+ },
+ {
+  "input": " \"model\": \"x\"}",
+  "msg": "Extra data",
+  "pos": 8
+ },
+ {
+  "input": "{\"a\": 1}\u0000",
+  "msg": "Extra data",
+  "pos": 8
+ },
+ {
+  "input": "-Infinityx",
+  "msg": "Extra data",
+  "pos": 9
+ },
+ {
+  "input": "[1, 2, 3]]",
+  "msg": "Extra data",
+  "pos": 9
+ },
+ {
+  "input": "{\"a\": \"b\"}x",
+  "msg": "Extra data",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x\"}}",
+  "msg": "Extra data",
+  "pos": 14
+ },
+ {
+  "input": "{\"k\": -Infinity}}",
+  "msg": "Extra data",
+  "pos": 16
+ },
+ {
+  "input": "{\"\\k\": -Infinity}",
+  "msg": "Invalid \\escape",
+  "pos": 2
+ },
+ {
+  "input": "{\"\\model\": \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 2
+ },
+ {
+  "input": "{\"\\odel\": \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 2
+ },
+ {
+  "input": "{\"k\\: -Infinity}",
+  "msg": "Invalid \\escape",
+  "pos": 3
+ },
+ {
+  "input": "{\"m\\del\": \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 3
+ },
+ {
+  "input": "{\"m\\odel\": \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 3
+ },
+ {
+  "input": "{\"mo\\del\": \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 4
+ },
+ {
+  "input": "{\"mo\\el\": \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 4
+ },
+ {
+  "input": "{\"mod\\el\": \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 5
+ },
+ {
+  "input": "{\"mod\\l\": \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 5
+ },
+ {
+  "input": "{\"mode\\l\": \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": \"\\q\"}",
+  "msg": "Invalid \\escape",
+  "pos": 7
+ },
+ {
+  "input": "{\"model\\: \"x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 7
+ },
+ {
+  "input": "{\"model\": \"\\x\"}",
+  "msg": "Invalid \\escape",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": \"x\\}",
+  "msg": "Invalid \\escape",
+  "pos": 12
+ },
+ {
+  "input": "{\"a\": \"\\u\"}",
+  "msg": "Invalid \\uXXXX escape",
+  "pos": 8
+ },
+ {
+  "input": "{\"a\": \"\\u12z\"}",
+  "msg": "Invalid \\uXXXX escape",
+  "pos": 8
+ },
+ {
+  "input": "{\"t\": \"a\\u",
+  "msg": "Invalid \\uXXXX escape",
+  "pos": 9
+ },
+ {
+  "input": "{\"t\": \"a\\u0",
+  "msg": "Invalid \\uXXXX escape",
+  "pos": 9
+ },
+ {
+  "input": "{\"t\": \"a\\u00",
+  "msg": "Invalid \\uXXXX escape",
+  "pos": 9
+ },
+ {
+  "input": "{\"t\": \"a\\u00e",
+  "msg": "Invalid \\uXXXX escape",
+  "pos": 9
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9",
+  "msg": "Invalid \\uXXXX escape",
+  "pos": 9
+ },
+ {
+  "input": "{\"\u0001\": -Infinity}",
+  "msg": "Invalid control character at",
+  "pos": 2
+ },
+ {
+  "input": "{\"\u0001odel\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 2
+ },
+ {
+  "input": "{\"\u0002k\": -Infinity}",
+  "msg": "Invalid control character at",
+  "pos": 2
+ },
+ {
+  "input": "{\"\u0002model\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 2
+ },
+ {
+  "input": "{\"\n\": -Infinity}",
+  "msg": "Invalid control character at",
+  "pos": 2
+ },
+ {
+  "input": "{\"\nodel\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 2
+ },
+ {
+  "input": "{\"k\u0001: -Infinity}",
+  "msg": "Invalid control character at",
+  "pos": 3
+ },
+ {
+  "input": "{\"k\u0002\": -Infinity}",
+  "msg": "Invalid control character at",
+  "pos": 3
+ },
+ {
+  "input": "{\"k\n: -Infinity}",
+  "msg": "Invalid control character at",
+  "pos": 3
+ },
+ {
+  "input": "{\"m\u0001del\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 3
+ },
+ {
+  "input": "{\"m\u0002odel\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 3
+ },
+ {
+  "input": "{\"m\ndel\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 3
+ },
+ {
+  "input": "{\"mo\u0001el\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 4
+ },
+ {
+  "input": "{\"mo\u0002del\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 4
+ },
+ {
+  "input": "{\"mo\nel\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 4
+ },
+ {
+  "input": "{\"mod\u0001l\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 5
+ },
+ {
+  "input": "{\"mod\u0002el\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 5
+ },
+ {
+  "input": "{\"mod\nl\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 5
+ },
+ {
+  "input": "{\"mode\u0001\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 6
+ },
+ {
+  "input": "{\"mode\u0002l\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 6
+ },
+ {
+  "input": "{\"mode\n\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 6
+ },
+ {
+  "input": "{\"model\u0001: \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 7
+ },
+ {
+  "input": "{\"model\u0002\": \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 7
+ },
+ {
+  "input": "{\"model\n: \"x\"}",
+  "msg": "Invalid control character at",
+  "pos": 7
+ },
+ {
+  "input": "{\"model\": \"\u0001\"}",
+  "msg": "Invalid control character at",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": \"\u0002x\"}",
+  "msg": "Invalid control character at",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": \"\n\"}",
+  "msg": "Invalid control character at",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": \"x\u0001}",
+  "msg": "Invalid control character at",
+  "pos": 12
+ },
+ {
+  "input": "{\"model\": \"x\u0002\"}",
+  "msg": "Invalid control character at",
+  "pos": 12
+ },
+ {
+  "input": "{\"model\": \"x\n}",
+  "msg": "Invalid control character at",
+  "pos": 12
+ },
+ {
+  "input": "﻿{}",
+  "msg": "Unexpected UTF-8 BOM (decode using utf-8-sig)",
+  "pos": 0
+ },
+ {
+  "input": "\"",
+  "msg": "Unterminated string starting at",
+  "pos": 0
+ },
+ {
+  "input": "\"1, 2, 3]",
+  "msg": "Unterminated string starting at",
+  "pos": 0
+ },
+ {
+  "input": "\"[1, 2, 3]",
+  "msg": "Unterminated string starting at",
+  "pos": 0
+ },
+ {
+  "input": "[\", 2, 3]",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "[\"1, 2, 3]",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"\\\": -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"a",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k : -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k,: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k1: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k:: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"kI: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"kN: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k[: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k\\\": -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k]: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"kn: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"kx: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k{: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"k}: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"ké: -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"m",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"mo",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"mod",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"mode",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"model",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"n",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"ne",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"nes",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"nest",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"neste",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"nested",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "{\"t",
+  "msg": "Unterminated string starting at",
+  "pos": 1
+ },
+ {
+  "input": "[1,\" 2, 3]",
+  "msg": "Unterminated string starting at",
+  "pos": 3
+ },
+ {
+  "input": "[1,\"2, 3]",
+  "msg": "Unterminated string starting at",
+  "pos": 3
+ },
+ {
+  "input": "[1, \", 3]",
+  "msg": "Unterminated string starting at",
+  "pos": 4
+ },
+ {
+  "input": "[1, \"2, 3]",
+  "msg": "Unterminated string starting at",
+  "pos": 4
+ },
+ {
+  "input": "{\"k\":\" -Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 5
+ },
+ {
+  "input": "{\"k\":\"-Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 5
+ },
+ {
+  "input": "[1, 2,\" 3]",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2,\"3]",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"a\": \"\\",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": \"-Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"k\": \"Infinity}",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\n",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\n\\",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\n\\t",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\n\\t\\",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\n\\t\\\\",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\n\\t\\\\ ",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\n\\t\\\\ \\",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\n\\t\\\\ \\\"",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "{\"t\": \"a\\u00e9\\n\\t\\\\ \\\" ",
+  "msg": "Unterminated string starting at",
+  "pos": 6
+ },
+ {
+  "input": "[1, 2, \"3]",
+  "msg": "Unterminated string starting at",
+  "pos": 7
+ },
+ {
+  "input": "[1, 2, \"]",
+  "msg": "Unterminated string starting at",
+  "pos": 7
+ },
+ {
+  "input": "{\"a\": 1, \"",
+  "msg": "Unterminated string starting at",
+  "pos": 9
+ },
+ {
+  "input": "{\"a\": 1, \"b",
+  "msg": "Unterminated string starting at",
+  "pos": 9
+ },
+ {
+  "input": "{\"model\": \"",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"\\\"}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"abc",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"g",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"ge",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gem",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemi",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemin",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemini",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemini-",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemini-2",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemini-2.",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemini-2.5",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemini-2.5-",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemini-2.5-f",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"gemini-2.5-fl",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x }",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x,}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x1}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x:}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"xI}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"xN}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x[}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x\\\"}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x]}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"xn}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"xx}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x{}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"x}}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"model\": \"xé}",
+  "msg": "Unterminated string starting at",
+  "pos": 10
+ },
+ {
+  "input": "{\"a\": NaN, \"",
+  "msg": "Unterminated string starting at",
+  "pos": 11
+ },
+ {
+  "input": "{\"a\": NaN, \"b",
+  "msg": "Unterminated string starting at",
+  "pos": 11
+ },
+ {
+  "input": "{\"model\": NaN, \"",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"model\": NaN, \"m",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"model\": NaN, \"me",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"model\": NaN, \"mes",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"model\": NaN, \"mess",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"model\": NaN, \"messa",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"model\": NaN, \"messag",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"model\": NaN, \"message",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"model\": NaN, \"messages",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"nested\": [[[{\"",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"nested\": [[[{\"k",
+  "msg": "Unterminated string starting at",
+  "pos": 15
+ },
+ {
+  "input": "{\"nested\": [[[{\"k\": \"",
+  "msg": "Unterminated string starting at",
+  "pos": 20
+ },
+ {
+  "input": "{\"nested\": [[[{\"k\": \"v",
+  "msg": "Unterminated string starting at",
+  "pos": 20
+ }
+]

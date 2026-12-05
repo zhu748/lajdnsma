@@ -148,11 +148,16 @@ func (rt *Runtime) handleNonstreamTaskStatus(ctx context.Context, task *keyedTas
 				Stream:           false,
 				IncludeReasoning: &includeReasoning,
 			})
-			// 路由声明了 response_model=ChatCompletionResponse：缺省字段以 null 形式出现在响应里。
-			payload = openai.ApplyChatCompletionResponseModel(payload)
 		}
 		if serializeJSON {
+			// 保活路径以 StreamingResponse 直发 payload，不经 response_model
+			// 序列化，因此不补缺省 null 字段（Python nonstream_status_handlers.py:41-55）。
 			return "success", nil, marshalString(payload), emptyCount
+		}
+		if !isGemini {
+			// 直连非流式：路由声明了 response_model=ChatCompletionResponse，
+			// 缺省字段以 null 形式出现在响应里。
+			payload = openai.ApplyChatCompletionResponseModel(payload)
 		}
 		result := jsonResult(200, payload)
 		result.gemini = task.response

@@ -496,3 +496,40 @@ func TestConvertOpenAIMessagesValidationError(t *testing.T) {
 		t.Fatalf("validation error = %#v", ve)
 	}
 }
+
+// Python 的 thought_signature 回退链不要求 extra_content 存在：
+// 客户端把签名直接放在 tool_calls[].thought_signature 时必须透传
+// （gemini_messages.py:133-139），而不是退化为 skip 占位符。
+func TestConvertToolCallThoughtSignatureWithoutExtraContent(t *testing.T) {
+	got := convertAssistantToolCalls(map[string]any{
+		"role": "assistant",
+		"tool_calls": []any{
+			map[string]any{
+				"id": "call_9", "type": "function",
+				"function":          map[string]any{"name": "fn", "arguments": "{}"},
+				"thought_signature": "DIRECT-SIG",
+			},
+		},
+	})
+	part, ok := got[0].(map[string]any)
+	if !ok {
+		t.Fatalf("part type %T", got[0])
+	}
+	if part["thoughtSignature"] != "DIRECT-SIG" {
+		t.Fatalf("thoughtSignature = %v, want DIRECT-SIG", part["thoughtSignature"])
+	}
+	// 驼峰别名同样生效。
+	got = convertAssistantToolCalls(map[string]any{
+		"role": "assistant",
+		"tool_calls": []any{
+			map[string]any{
+				"id": "call_9", "type": "function",
+				"function":         map[string]any{"name": "fn", "arguments": "{}"},
+				"thoughtSignature": "CAMEL-SIG",
+			},
+		},
+	})
+	if part, _ := got[0].(map[string]any); part["thoughtSignature"] != "CAMEL-SIG" {
+		t.Fatalf("thoughtSignature = %v, want CAMEL-SIG", part["thoughtSignature"])
+	}
+}

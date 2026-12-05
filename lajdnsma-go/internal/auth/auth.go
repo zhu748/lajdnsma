@@ -43,12 +43,11 @@ func APIKeyFromRequest(r *http.Request) string {
 	return ""
 }
 
-// VerifyPassword 校验请求凭据；PUBLIC_MODE 下放行。
+// VerifyPassword 校验请求凭据。PUBLIC_MODE 在 Python 侧（app/utils/auth.py
+// custom_verify_password）并不豁免鉴权，只影响请求合并与保活策略，
+// 因此这里同样始终比较密码。
 func VerifyPassword(r *http.Request) bool {
 	s := config.Get()
-	if s.PublicMode {
-		return true
-	}
 	return PasswordMatches(APIKeyFromRequest(r), s.Password)
 }
 

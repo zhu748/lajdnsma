@@ -933,7 +933,7 @@ func TestFinalizeGeminiResponse_Empty(t *testing.T) {
 		t.Fatalf("want exactly one log line, got %q", lines)
 	}
 	// Python 的 key#<id> 来自进程内随机的 hash()，Go 使用稳定哈希：只断言形状与逐字的中文文案。
-	if want := regexp.MustCompile(`\[WARNING\] \[key#[0-9]+\]-chat-\[m1\]-: key#[0-9]+ 返回空响应$`); !want.MatchString(lines[0]) {
+	if want := regexp.MustCompile(`\[警告\] \[key#[0-9]+\]-chat-\[m1\]-: key#[0-9]+ 返回空响应$`); !want.MatchString(lines[0]) {
 		t.Fatalf("log line:\n got: %s", lines[0])
 	}
 	if len(cache.stored) != 0 || len(stats) != 0 {
@@ -985,7 +985,7 @@ func TestFinalizeGeminiResponse_CacheFailure(t *testing.T) {
 		t.Fatalf("cache failure must not fail the response: %q %v", status, out)
 	}
 	lines := logLines(buf)
-	if want := "[WARNING] []--[m1]-: 响应缓存写入失败，继续返回已完成的响应"; len(lines) != 1 || !strings.HasSuffix(lines[0], want) {
+	if want := "[警告] []--[m1]-: 响应缓存写入失败，继续返回已完成的响应"; len(lines) != 1 || !strings.HasSuffix(lines[0], want) {
 		t.Fatalf("log lines:\n got: %q\nwant suffix: %s", lines, want)
 	}
 	if len(stats) != 0 {

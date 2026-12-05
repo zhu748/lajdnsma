@@ -319,3 +319,37 @@ func TestEnvFloatSpecialValues(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeOrderedDict(t *testing.T) {
+	values, order := DecodeOrderedDict([]byte(`{"zzz":"1","aaa":"2","mmm":{"k":true}}`))
+	assertSliceEqual(t, "order", order, []string{"zzz", "aaa", "mmm"})
+	if values["zzz"] != "1" || values["aaa"] != "2" {
+		t.Fatalf("values = %v", values)
+	}
+	inner, _ := values["mmm"].(map[string]any)
+	if inner["k"] != true {
+		t.Fatalf("nested value = %v", values["mmm"])
+	}
+
+	// 与 Python json.loads 一致：重复键保留首次位置、取最后一次的值。
+	dupValues, dupOrder := DecodeOrderedDict([]byte(`{"a":1,"b":2,"a":3}`))
+	assertSliceEqual(t, "duplicate order", dupOrder, []string{"a", "b"})
+	if dupValues["a"] != float64(3) {
+		t.Fatalf("duplicate value = %v", dupValues["a"])
+	}
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"空输入", ``},
+		{"数组", `[1,2]`},
+		{"标量", `"x"`},
+		{"尾随内容", `{"a":1}{"b":2}`},
+		{"语法错误", `{"a":}`},
+	} {
+		if _, got := DecodeOrderedDict([]byte(tc.raw)); len(got) != 0 {
+			t.Errorf("%s: order = %v, want 空", tc.name, got)
+		}
+	}
+}

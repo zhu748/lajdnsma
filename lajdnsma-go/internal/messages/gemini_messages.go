@@ -293,14 +293,17 @@ func convertAssistantToolCalls(message map[string]any) []any {
 		if truthy(toolCall["id"]) {
 			functionCall["id"] = toolCall["id"]
 		}
+		// Python（gemini_messages.py:133-139）的完整回退链不依赖 extra_content
+		// 是否存在：extra_content 缺失时仍读取 tool_call 上的 thought_signature。
 		var thoughtSignature any
-		if extra, ok := asMap(toolCall["extra_content"]); ok && truthy(toolCall["extra_content"]) {
+		if extra, ok := asMap(toolCall["extra_content"]); ok {
 			googleExtra := map[string]any{}
 			if g, isMap := extra["google"].(map[string]any); isMap {
 				googleExtra = g
 			}
-			thoughtSignature = firstTruthy(googleExtra["thought_signature"], googleExtra["thoughtSignature"], toolCall["thought_signature"], toolCall["thoughtSignature"])
+			thoughtSignature = firstTruthy(googleExtra["thought_signature"], googleExtra["thoughtSignature"])
 		}
+		thoughtSignature = firstTruthy(thoughtSignature, toolCall["thought_signature"], toolCall["thoughtSignature"])
 		if !truthy(thoughtSignature) {
 			thoughtSignature = skipThoughtSignatureValidator
 		}

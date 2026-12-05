@@ -136,6 +136,11 @@ func (m *Manager) loadModelsConfig(ctx context.Context, refresh bool) *modelsCon
 		catalog.Unlock()
 		return models
 	}
+	firstLoad := catalog.models == nil
+	if !refresh && firstLoad {
+		// model_loader.py:84：get_models_config 首次访问且缓存为空。
+		infoLog(ctx, "模型缓存为空，正在获取配置")
+	}
 	if pending := catalog.loading; pending != nil && pending.url == address {
 		catalog.Unlock()
 		select {
@@ -154,8 +159,13 @@ func (m *Manager) loadModelsConfig(ctx context.Context, refresh bool) *modelsCon
 	catalog.Lock()
 	if catalog.loading == load {
 		catalog.loading = nil
-		if load.result != nil {
+		switch {
+		case load.result != nil:
 			catalog.url, catalog.models = address, load.result
+		case !refresh && firstLoad:
+			// model_loader.py:91-94：首次拉取失败也缓存空配置，避免每个请求重拉。
+			warnLog(ctx, "模型配置获取或解析失败，使用默认空配置")
+			catalog.url, catalog.models = address, &modelsConfig{}
 		}
 	}
 	close(load.done)
@@ -164,7 +174,13 @@ func (m *Manager) loadModelsConfig(ctx context.Context, refresh bool) *modelsCon
 }
 
 // RefreshModelsConfigCache refreshes the current source, preserving the last
-// valid catalog if the refresh fails.
+// valid catalog if the refresh fails（model_loader.py:109-121 的三条日志）。
 func (m *Manager) RefreshModelsConfigCache(ctx context.Context) bool {
-	return m.loadModelsConfig(ctx, true) != nil
+	infoLog(ctx, "正在刷新模型配置缓存")
+	if m.loadModelsConfig(ctx, true) != nil {
+		infoLog(ctx, "模型配置缓存刷新成功")
+		return true
+	}
+	errorLog(ctx, "模型配置缓存刷新失败")
+	return false
 }

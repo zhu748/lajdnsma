@@ -13,7 +13,9 @@ import (
 )
 
 // trivialContentPattern 对应 re.compile(r"[\s.,]|(and)|(和)|(与)", re.IGNORECASE)。
-var trivialContentPattern = regexp.MustCompile(`(?i)[\s.,]|(and)|(和)|(与)`)
+// Python 的 \s 对 str 是 Unicode 空白（含 \u3000、\u00a0、\x85 等），Go 的
+// \s 只匹配 ASCII，这里补 \p{Zs}、NEL 与文件分隔符以对齐。
+var trivialContentPattern = regexp.MustCompile(`(?i)[\s\p{Zs}\x{85}\x{1c}-\x{1f}.,]|(and)|(和)|(与)`)
 
 // obfuscateWord 对应 obfuscate_word：在词中间插入 ♩。
 func obfuscateWord(word string) string {

@@ -13,6 +13,7 @@ import (
 	"lajdnsma-go/internal/cache"
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/fnmatch"
 	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/keypool"
 	"lajdnsma-go/internal/logging"
@@ -68,7 +69,7 @@ func (rt *Runtime) CheckUserAgent(r *http.Request) error {
 		userAgent = strings.ToLower(r.Header.Get("User-Agent"))
 	}
 	for _, pattern := range patterns {
-		if fnmatchCase(userAgent, pattern) {
+		if fnmatch.MatchCase(userAgent, pattern) {
 			return nil
 		}
 	}

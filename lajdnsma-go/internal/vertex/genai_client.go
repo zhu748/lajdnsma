@@ -296,7 +296,9 @@ func buildGenerateContentRequest(contents any, genConfig map[string]any) map[str
 		case "automatic_function_calling":
 			// SDK 专用选项（禁用自动执行），REST 不接受。
 		case "safety_settings":
-			generationConfig["safetySettings"] = value
+			// REST GenerateContentRequest 的 safetySettings 是请求顶层字段
+			//（GenerateContentRequestSafetySetting），放进 generationConfig 会被拒。
+			body["safetySettings"] = value
 		case "thinking_config":
 			generationConfig["thinkingConfig"] = normalizeThinkingConfig(value)
 		case "response_mime_type":
@@ -409,8 +411,10 @@ func normalizeThinkingConfig(value any) any {
 
 // truncateText 截断错误文本，避免日志与响应过大。
 func truncateText(text string, limit int) string {
-	if len(text) <= limit {
+	// Python 截断按字符（[:limit]），Go 字节截断可能切断 UTF-8 多字节序列。
+	runes := []rune(text)
+	if len(runes) <= limit {
 		return text
 	}
-	return text[:limit]
+	return string(runes[:limit])
 }

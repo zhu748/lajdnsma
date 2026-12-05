@@ -514,6 +514,14 @@ func (p *Pool) FailureKind(key string) string {
 // ShouldRetrySameKey 最近失败是否为暂时性（允许同 key 重试）。
 func (p *Pool) ShouldRetrySameKey(key string) bool { return p.FailureKind(key) == "transient" }
 
+// ClearFailureKinds 清空全部失败类别记录（对应 error_handling.reset_key_failure_kinds）。
+// 密钥重测通过后，陈旧的 dead/quota 标记不应继续影响 PVP 的同 key 重试决策。
+func (p *Pool) ClearFailureKinds() {
+	p.mu.Lock()
+	p.failKinds = map[string]string{}
+	p.mu.Unlock()
+}
+
 // HandleUpstreamError 组合 upstreamerr.Handle 与本池。
 func (p *Pool) HandleUpstreamError(ctx context.Context, err error, key string) string {
 	return upstreamerr.Handle(ctx, err, key, p)
@@ -731,7 +739,15 @@ func (p *Pool) SelectValidKeys(ctx context.Context, batchNum int, requestType, m
 	}
 
 	polling := strings.EqualFold(strings.TrimSpace(s.KeyRotationStrategy), "polling")
-	additional := p.selectKeysLocked(batchNum-len(selected), polling, func(key string) bool {
+	want := batchNum - len(selected)
+	if !polling && want > 1 {
+		// Fill 模式下 Python 的 get_available_key 每次只返回粘住的栈顶
+		//（api_key.py:420-436），select 循环第二次取到同一 key 即 break
+		//（api_key_selection.py:244-246），因此每批除亲和重试外只补 1 个
+		// 新密钥——这是有意的反风控设计（per-key RPM 更像单一真实用户）。
+		want = 1
+	}
+	additional := p.selectKeysLocked(want, polling, func(key string) bool {
 		if slices.Contains(selected, key) || !p.isKeyEligibleLocked(ctx, key, requestType, model, rpmThreshold, s.APIKeyDailyLimit) {
 			return false
 		}

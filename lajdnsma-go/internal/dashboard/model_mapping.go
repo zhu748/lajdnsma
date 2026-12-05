@@ -3,6 +3,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -114,12 +115,29 @@ func hasSpace(text string) bool {
 type mappingValidator func(defaultModel, aliases any) (string, map[string]any, error)
 
 // updateModelMapping 原子更新某一协议的默认模型 + 别名表。
+// aliasesOrderFromBody 取请求体里 "aliases" 对象的键序；取不到时返回 nil，
+// 此时下游会退回按字符串排序的确定性顺序。
+func aliasesOrderFromBody(raw []byte) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var probe struct {
+		Aliases json.RawMessage `json:"aliases"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil || len(probe.Aliases) == 0 {
+		return nil
+	}
+	_, order := config.DecodeOrderedDict(probe.Aliases)
+	return order
+}
+
 func (h *Handler) updateModelMapping(
 	r *http.Request,
 	body map[string]any,
 	validate mappingValidator,
 	defaultSetter func(*config.Settings, string),
 	aliasesSetter func(*config.Settings, map[string]any),
+	aliasesOrderSetter func(*config.Settings, []string),
 	responsePrefix, logLabel string,
 ) (map[string]any, error) {
 	// Python: validate(config_data.get("default_model", ""),
@@ -137,9 +155,15 @@ func (h *Handler) updateModelMapping(
 	if err != nil {
 		return nil, err
 	}
+	// 别名表的键序有语义（select_alias_model 取第一个匹配的通配模式），
+	// 但请求体已解析成 map，只能回到原始 JSON 里取声明顺序。
+	order := aliasesOrderFromBody(bodyRaw(r))
 	if err := config.UpdateAndSave(func(s *config.Settings) {
 		defaultSetter(s, cleanedDefault)
 		aliasesSetter(s, cleanedAliases)
+		if aliasesOrderSetter != nil {
+			aliasesOrderSetter(s, order)
+		}
 	}); err != nil {
 		return nil, err
 	}
@@ -165,6 +189,7 @@ func (h *Handler) handleUpdateResponsesModelMapping(w http.ResponseWriter, r *ht
 		h.validateResponsesModelMapping,
 		func(s *config.Settings, value string) { s.ResponsesDefaultModel = value },
 		func(s *config.Settings, aliases map[string]any) { s.ResponsesModelAliases = aliases },
+		func(s *config.Settings, order []string) { s.ResponsesModelAliasesOrder = order },
 		"responses", "Responses")
 	if err != nil {
 		if isAPIError(err) {
@@ -183,6 +208,7 @@ func (h *Handler) handleUpdateClaudeModelMapping(w http.ResponseWriter, r *http.
 		h.validateClaudeModelMapping,
 		func(s *config.Settings, value string) { s.ClaudeDefaultModel = value },
 		func(s *config.Settings, aliases map[string]any) { s.ClaudeModelAliases = aliases },
+		func(s *config.Settings, order []string) { s.ClaudeModelAliasesOrder = order },
 		"claude", "Claude")
 	if err != nil {
 		if isAPIError(err) {

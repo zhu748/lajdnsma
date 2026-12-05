@@ -140,9 +140,21 @@ func TestSelectValidKeysSkipsCooledAndPrefers(t *testing.T) {
 	p.SetStats(m)
 	keys := p.Keys()
 	p.MarkFailure(keys[0], 429, nil, "")
+	// Fill 模式（默认）：每批除亲和重试外只补 1 个密钥（对齐 Python
+	// get_available_key 的粘性栈顶语义，api_key_selection.py:244-246）。
 	got := p.SelectValidKeys(t.Context(), 2, "stream", "gemini-2.5-flash", nil)
+	if len(got) != 1 {
+		t.Fatalf("fill mode should select exactly one fresh key, got %d", len(got))
+	}
+	if got[0] == keys[0] {
+		t.Fatalf("cooled key selected")
+	}
+	// Polling 模式：一批可选多个不同密钥。
+	s.KeyRotationStrategy = "polling"
+	config.Set(s)
+	got = p.SelectValidKeys(t.Context(), 2, "stream", "gemini-2.5-flash", nil)
 	if len(got) != 2 || got[0] == got[1] {
-		t.Fatalf("expected two distinct keys, got %d", len(got))
+		t.Fatalf("polling expected two distinct keys, got %d", len(got))
 	}
 	for _, k := range got {
 		if k == keys[0] {

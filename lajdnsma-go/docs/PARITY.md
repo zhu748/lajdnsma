@@ -107,6 +107,14 @@
 | `User-Agent` | Python 为 `google-genai-sdk/1.52.0 gl-python/3.12.<补丁号>`（取决于运行环境的 Python 版本），Go 固定为 `gl-python/3.12` |
 | 流式分片的 `model` 字段 | 原实现的 `openAI_from_Gemini` 没有 model 参数，原生流式分片的 `model` 恒为 `gemini`（非流式为请求的模型名）。Go 保持这一行为；如需"修正"应两边同时改 |
 | Claude 协议不输出 thinking 块 | 原实现的 `claude_request_to_chat_request` 总是显式传入 `expose_reasoning=False`，因此即使请求开启了 thinking，Claude 响应也不带 `thinking` 块。Go 保持一致 |
+| Python NaN 字面量的 422 | FastAPI 对 `{"model": NaN}` 这类"CPython 合法、Go encoding/json 拒绝"的载荷实际返回 **500**（Starlette 序列化 422 中的 NaN 时崩溃，走全局处理器）。Go 用 `pyJSONScan`+`pyParseJSON` 判定合法后走同样的字段校验路径，序列化失败时返回同形 500（`handlers/pyjson_value.go`）。`{"messages":[NaN]}`、`"temperature": NaN` 在 Python 侧被 pydantic 接受并透传上游，Go 侧报同形 500——已登记的接受差异 |
+| 数字回显格式 | 普通数字 Go 一律解析为 float64，`"1"` 回显 `1`（Python 是 `1.0`/`1` 取决于字面量）；超过 15 位的整数用 `PyInt` 原文回显；`1e999`→`Infinity`、`-1e999`→`-Infinity`、`1e-999`→`0.0`（`pyParseJSON`） |
+| 孤立 UTF-16 代理项 | Python 序列化回显时抛异常（500），Go 替换为 U+FFFD（`pyParseJSON` 的 `parseString`） |
+| vertex 日志格式 | Python 的 `vertex_log_manager` 有 `[vertex_id]-[operation]-[status]` 专用格式化模板；Go 复用统一的 `FormatEntry`，只以 `request_type=vertex` 标注（面板显示 “Vertex” 类别）。**缓冲已对齐**：Go 与 Python 一样分成两个各 200 条的环形缓冲，面板合并后取尾 |
+| 面板密钥检测的三态语义 | Python 的“检测 API 密钥”按钮 finally 段无条件清空冷却与失败分类；Go 保留冷却/禁用登记——面板探测只验证 models 列表，无法证伪生成接口的 401/403/限流，清空会把不可用密钥重新放回轮换（对应 Python 侧缺陷）。`ClearFailureKinds` 已提供 |
+| 限流分钟桶 | 两侧均按请求路径分桶；Go 的日重置时刻用 UTC epoch-day（与 Python `time.time()//86400` 一致） |
+| CORS 预检 | 与 Starlette CORSMiddleware 实测一致：允许 → 200 “OK” + `Access-Control-Max-Age: 600`；不允许 → 400 “Disallowed CORS origin” |
+
 
 ## 3.1 移植过程中修掉的真实缺陷
 
@@ -114,6 +122,11 @@
 
 | 位置 | 问题 | 修复 |
 | --- | --- | --- |
+| `internal/core/types.go` | `MarshalJSON` 无条件把 `\u2028`/`\u2029` 换成裸字符，连载荷里的**字面文本** `\u2028`（编码器输出 `\\u2028`）也被替换，产出 `{"s":"\` + 裸 U+2028 + `"}` 这种非法转义；模型输出或工具参数里出现该文本即触发，客户端 JSON 解析失败 | 新增 `unescapeLineSeparators`：逐字节扫描，前置反斜杠个数为奇数则跳过（该反斜杠本身已被转义）。`MarshalIndent` 原先完全不做还原（与 `json.dumps(indent=4, ensure_ascii=False)` 不一致），一并补上；顺带去掉一次全量拷贝 |
+| `internal/fnmatch`（新） | `fnmatchcase` 有三份各自为政的实现（`messages/detector.go`、`orchestrator/util.go`、`gemini/model_mapping.go`），且都缺起始锚——Python 调用方是 `re.match`（锚定开头），Go 的 `MatchString` 是任意位置搜索，模式 `abc` 会匹配 `xabc`；后两者还把 `^` 当作取反符（Python 只认 `!`） | 合并为单一 `internal/fnmatch`（含 `sync.Map` 编译缓存），`Translate` 输出加 `\A` 起始锚，三处调用点统一 |
+| `internal/orchestrator/protocol.go` | Responses 流的 `response.created`/`response.in_progress` 被延迟到首个上游分片才发；Python `responses_stream.py:63-64` 是生成器一启动就 yield。上游慢时客户端长时间无事件，上游首包即错时客户端先收到 `response.failed` 却从未见过 `response.created` | `streamEncoder.prologue()` 增加 Responses 分支，提前写出开场事件（`Start()` 自带幂等守卫） |
+| `internal/stats/stats.go` | `usage_percent` 用「乘 10000 加 0.5 再截断」，在 `2.675`、`1.005` 这类二进制无法精确表示的边界上比 Python 的 `round(x, 2)` 多进一位 | 改用 `strconv.FormatFloat(v,,2,64)` + `ParseFloat`，与 CPython 的十进制正确舍入、tie 取偶逐位一致 |
+| `internal/logging/logging.go` | 只有一个 200 条面板缓冲，Vertex 启动期的日志会把普通请求日志整批挤掉；Python 是两个独立缓冲（`log_manager` + `vertex_log_manager`）各 200 条再合并 | 拆分 `vertexPanel`，`Snapshot` 合并两缓冲，`PurgeExpired`/`ClearAll` 一并覆盖 |
 | `internal/redact` | PEM 私钥正则缺 `|$` 分支，未闭合的私钥会被原样写进日志 | 与 Python `_RE_PRIVATE_KEY` 对齐（含 EC/OPENSSH 等更宽的超集） |
 | `internal/messages` | `thoughtSignature` 写进 `functionCall` 内部 | 移到 part 级（Python `fc_part["thoughtSignature"]`），带思考签名的工具历史不再 400 |
 | `internal/messages` | `functionResponse` 的 `id` 放在 part 级 | 移入 `functionResponse` 内 |
@@ -136,6 +149,35 @@
 | `internal/handlers`、`internal/embedding` | 缺失字段的 `input` 应是"去掉该字段的请求体"；`input: ""` / `[]` 的文案与 `ctx`；Union 列表元素的错误形状 | 与 pydantic 2.11 实测一致 |
 | `internal/protocol/openai`（调用方） | 非流式响应缺少 `reasoning_content: null`、`tool_calls: null`，`usage` 缺少 `completion_tokens_details: null`（FastAPI `response_model` 的固定形状） | 编排层按 `ChatCompletionResponse` 形状输出 |
 | `internal/web` | 405 响应体是纯文本，FastAPI 是 `{"detail":"Method Not Allowed"}` | 改写并保留 `Allow` 头 |
+| **本轮全面审计（Python 基线 bfe2ebb ↔ Go）发现并修复** | | |
+| `internal/handlers` | `pyJSONError` 靠匹配 encoding/json 的报错文案，Go 工具链升级即失效（Go 1.27 已改文案 → 控制字符/转义错误退化为 "Expecting value"）；合法的 NaN/Infinity 载荷会在 `perr.Pos` 空指针 panic | 自实现 CPython json 扫描器（`pyjson_decode.go`，1105 条 testdata 语料 + 本地 9705 条全量差分）；`ReadJSONObject` 失败后先扫描再决定 422/500 |
+| `internal/handlers`、`internal/auth` | `PUBLIC_MODE=true` 直接免鉴权（Python 的 `custom_verify_password` 从不读该开关） | 删除两处短路；`PUBLIC_MODE` 仅保留合并/保活语义 |
+| `internal/observability` | Anthropic 流式观测三处：`"message-start"` 事件名拼错、`stop_reason`/`incomplete_details.reason` 双重取键恒空 → Claude 流式请求全部误报“响应不完整” | 事件名与取键对齐 `payload_inspector.py`；补回归测试 |
+| `internal/orchestrator` | Claude 非流式 keepalive 分支把 chat.completion 当 Gemini 响应解析 → 开 `NONSTREAM_KEEPALIVE_ENABLED` 后 `/v1/messages` 恒空响应 | keepalive 分支改走 `openai.OpenAIChatToClaudeResponse` |
+| `internal/orchestrator` | keepalive 路径错误地过 `response_model` 序列化 → 响应体多出 `tool_calls:null` 等字段 | 与 Python 一致：keepalive 直出，不经 response_model |
+| `internal/dashboard` | “检测 API 密钥”结果不落盘（重启丢配置）；search_mode 切换后不重置密钥栈、不刷新模型列表 | `config.Update`+`Save`；补 `resetKeyStack`+`refreshAvailableModels` |
+| `internal/app` | 每日重置不清请求记录历史 | `DailyReset` 补 `observability.Default.ClearHistory()` |
+| `internal/dashboard` | `last_24h_tokens` 用 24h 滚动窗口；`stats_period_started_at` 无时区 | 改自重置累计 + `pyISO` 带偏移 |
+| `internal/logging` | 面板日志用英文大写级别标签 | `LEVEL_LABELS`/`TYPE_LABELS` 中文化对齐 |
+| `internal/config` | `WEB_PASSWORD=""` 回退 `PASSWORD`（fail-open） | 显式空串即空密码（fail-closed），与 `env_str` 默认值语义一致 |
+| `internal/keypool` | fill（非轮换）模式一批可选多个密钥，破坏粘性栈顶的反风控设计 | 非 polling 每批恒 1 个 |
+| `internal/retry` | `ReachedEmptyResponseLimit` 带 `count>0` 守卫，`MaxEmptyResponses=0` 语义反转 | 裸 `>=` 对齐 |
+| `internal/protocol/anthropic` | `parallel_tool_calls` 未取反（Claude 的禁用语义是反的） | `enabled := !disable` |
+| `internal/messages` | `thought_signature` 回退链被包进 `if extra_content` | 链移出：googleExtra → toolCall 两侧键名 |
+| `internal/core`、`internal/handlers` | `max_tokens` 缺 `gt=0` 校验；`max_completion_tokens`/`max_tokens` 同传时优先级反了 | 补 422 `greater_than`；别名优先取 `max_completion_tokens`（pydantic AliasChoices） |
+| `internal/protocol/openai` | usage 帧的判据是指针非 nil（全 0 也输出 usage 字段） | 真值判断（0=falsy） |
+| `internal/handlers` | `splitModelAction` 用尾冒号而非首冒号 | 首冒号 + `removeprefix("models/")` |
+| `internal/ratelimit` | 限流桶按“组”合并（/v1/chat/completions 与 /chat/completions 共享 30/min）；embedding 429 形状不对 | 按真实路径分桶；`{"detail":{"message":...}}` |
+| `internal/gemini` | 上游空模型目录 → `/v1/models` 5xx | warning + 200 空列表（探测 200+空=密钥有效） |
+| `internal/handlers`（embedding） | `/v1/embeddings` 无可用密钥返回 503 而非 401；三端点 500 兜底文案不分端点；422 形状（input 双错误、encoding_format:null、literal ctx.expected）不对齐 | 全部对齐 `embedding_routes.py` + pydantic 2.14 实测 |
+| `internal/handlers`、`internal/web` | 全局 500 形状缺 `param`/`code` 的 null；CORS 预检 204 空体 | `ErrorResponse.model_dump()` 平铺（含 `translate_error` 入日志）；Starlette 预检 200/400 |
+| `internal/vertex` | safetySettings 应放请求顶层而非 generationConfig；主应用 Vertex 路径丢 OpenAI 默认值（temperature 0.7 等）；`stop` 字符串未归一为数组；伪流式错误帧在 auto 重试缺失；standalone `/v1/models` 无鉴权、`/health` 缺头 403；express-only 分叉；模型配置预热与失败缓存 | 全部对齐 `vertex` 包 Python 语义（详见 `internal/vertex` 各注释） |
+| `internal/web` | 恰好等于上限的请求体被 413（Python 先读后判） | 读满后下一次 Read 才报超限 |
+| `internal/orchestrator` | keepalive 帧复用同一 id/created | 每次重新生成 |
+| `internal/upstreamerr` | `ExtractRetryDelay` 不接受 `+5s`/`1e3s`（Python `float()` 可解析） | 后缀分派 + `strconv.ParseFloat`（含 inf/nan 语义） |
+| `internal/redact` | `SanitizeKeyString` 每次调用重新编译正则（日志热路径） | 包级预编译 |
+| `internal/gemini`、`internal/config`、`internal/dashboard`、`internal/handlers` | 别名表键序丢失：`SelectAliasModel` 按模式字符串排序取第一个匹配，Python 按 JSON 声明序；`/v1/models` 的别名顺序也随 map 迭代随机 | `Settings` 增 `ClaudeModelAliasesOrder`/`ResponsesModelAliasesOrder`（`DecodeOrderedDict` 从原始 JSON 取序，环境变量、`settings.json`、面板写入三条路径都回填），`SelectAliasModelOrdered`/`orderedAliasKeys` 按声明序取首个匹配；顺带删除 `internal/orchestrator` 里与 `internal/handlers` 重复且输出顺序随机的 `BuildClaudeModelList`/`BuildAistudioModelList` |
+| 死代码清理 | `debugcapture/collector_api.go`（393 行零引用）、`observability/inspect.go`（390 行仅测试）、`openai` FromGeminiChunk*/ChunkSSE 封装、`anthropic.FromGemini`/`StreamEncoder` 死方法、`responses` FromGemini* 包装、`ChatStreamNormalizer.Usage/FinishReason`、`ToolCallDeltas`/`allSlice`、`handlers` HTTPStatus 接口分支、`httpx` WriteTimeout/PoolTimeout、`active.maxSize` | 删除；`upstreamerr.Translate` 接入全局 500 日志（Python `main.py:256` 同款）后不再是死代码 |
 
 ## 4. 回归方式
 

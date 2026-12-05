@@ -228,6 +228,8 @@ func writeValidationError(w http.ResponseWriter, items ...validationItem) {
 
 type bodyContextKey struct{}
 
+type bodyRawContextKey struct{}
+
 // bodyFrom 取出 RequireBodyPassword 解析好的 JSON body。
 func bodyFrom(r *http.Request) map[string]any {
 	if v, ok := r.Context().Value(bodyContextKey{}).(map[string]any); ok {
@@ -237,22 +239,49 @@ func bodyFrom(r *http.Request) map[string]any {
 }
 
 // withBody 把解析好的 JSON body 放进请求上下文。
-func withBody(r *http.Request, body map[string]any) context.Context {
-	return context.WithValue(r.Context(), bodyContextKey{}, body)
+func withBody(r *http.Request, body map[string]any, raw []byte) context.Context {
+	ctx := context.WithValue(r.Context(), bodyContextKey{}, body)
+	return context.WithValue(ctx, bodyRawContextKey{}, raw)
+}
+
+// bodyRaw 返回本次请求的原始 JSON 字节（readJSONObject 存入）；不存在时返回 nil。
+// 别名表的键序有语义，而 map 不保序，只能回到原始 JSON 里取。
+func bodyRaw(r *http.Request) []byte {
+	raw, _ := r.Context().Value(bodyRawContextKey{}).([]byte)
+	return raw
+}
+
+// bodyRawFromContext 从请求上下文里取原始 JSON 字节；configHandler 只拿到 ctx，
+// 取键序时用它。不存在时返回 nil。
+func bodyRawFromContext(ctx context.Context) []byte {
+	raw, _ := ctx.Value(bodyRawContextKey{}).([]byte)
+	return raw
+}
+
+// jsonFieldRaw 取原始 JSON 里某个顶层字段的原始片段；字段不存在或不是对象时返回 nil。
+func jsonFieldRaw(raw []byte, name string) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil
+	}
+	return top[name]
 }
 
 // readJSONObject 解析请求体为 JSON 对象；失败时已写出 FastAPI 形状的 422。
 // Python 对应 FastAPI 对 `body: dict` 的校验。
-func readJSONObject(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+func readJSONObject(w http.ResponseWriter, r *http.Request) (map[string]any, []byte, bool) {
 	raw, ok := web.ReadBody(w, r)
 	if !ok {
-		return nil, false
+		return nil, nil, false
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		writeValidationError(w, validationItem{
 			Type: "missing", Loc: []any{"body"}, Msg: "Field required", Input: nil,
 		})
-		return nil, false
+		return nil, nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -262,7 +291,7 @@ func readJSONObject(w http.ResponseWriter, r *http.Request) (map[string]any, boo
 			Type: "json_invalid", Loc: []any{"body", 0}, Msg: "JSON decode error",
 			Input: map[string]any{}, Ctx: map[string]any{"error": err.Error()},
 		})
-		return nil, false
+		return nil, nil, false
 	}
 	object, ok := value.(map[string]any)
 	if !ok {
@@ -270,9 +299,9 @@ func readJSONObject(w http.ResponseWriter, r *http.Request) (map[string]any, boo
 			Type: "dict_type", Loc: []any{"body"},
 			Msg: "Input should be a valid dictionary", Input: value,
 		})
-		return nil, false
+		return nil, nil, false
 	}
-	return object, true
+	return object, raw, true
 }
 
 // ---- 查询参数（FastAPI Query 校验形状）----
@@ -432,14 +461,6 @@ func pyISO(t time.Time) string {
 	}
 	return local.Format(layout + "-07:00")
 }
-
-// pyNaiveISO 渲染 Python naive datetime 的 isoformat()：本地时间 + 微秒，无时区偏移。
-func pyNaiveISO(t time.Time) string {
-	return t.Format("2006-01-02T15:04:05.000000")
-}
-
-// pyNowISO 对应 datetime.now().astimezone().isoformat()。
-func pyNowISO() string { return pyISO(time.Now()) }
 
 // formatMessage 复刻 Python str.format 的命名占位符替换。
 func formatMessage(template string, pairs ...string) string {

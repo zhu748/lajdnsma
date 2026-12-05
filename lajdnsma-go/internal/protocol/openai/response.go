@@ -112,16 +112,6 @@ func FromGeminiContext(ctx context.Context, rc *core.GeminiResponse, model strin
 	return FromGeminiWithOptions(ctx, rc, model, ConvertOptions{Stream: stream})
 }
 
-// FromGeminiChunk 对应 openAI_from_Gemini(response, stream=True, ...)：生成流式块（map 形式）。
-func FromGeminiChunk(rc *core.GeminiResponse, model string) map[string]any {
-	return FromGeminiChunkContext(context.Background(), rc, model)
-}
-
-// FromGeminiChunkContext 同 FromGeminiChunk，带 ctx。
-func FromGeminiChunkContext(ctx context.Context, rc *core.GeminiResponse, model string) map[string]any {
-	return FromGeminiWithOptions(ctx, rc, model, ConvertOptions{Stream: true})
-}
-
 // FromGeminiWithOptions 完整对应 openAI_from_Gemini 的全部参数。
 func FromGeminiWithOptions(ctx context.Context, rc *core.GeminiResponse, model string, opts ConvertOptions) map[string]any {
 	if rc == nil {
@@ -229,7 +219,9 @@ func FromGeminiWithOptions(ctx context.Context, rc *core.GeminiResponse, model s
 		choice["delta"] = contentChunk
 		formatted["object"] = "chat.completion.chunk"
 		// Preserve usage-only chunks as well as usage on the finish chunk.
-		if rc.FinishReason() != "" || promptRaw != nil || candidatesRaw != nil || totalRaw != nil || reasoningRaw != nil {
+		// Python 用 any((...)) 真值判断（response.py:222）：全 0 的 usage
+		// 不输出该字段——指针非 nil 且值非 0 才算有 usage。
+		if rc.FinishReason() != "" || nonZeroInt(promptRaw) || nonZeroInt(candidatesRaw) || nonZeroInt(totalRaw) || nonZeroInt(reasoningRaw) {
 			formatted["usage"] = usageData
 		}
 		return formatted
@@ -244,6 +236,9 @@ func FromGeminiWithOptions(ctx context.Context, rc *core.GeminiResponse, model s
 	formatted["usage"] = usageData
 	return formatted
 }
+
+// nonZeroInt 复刻 Python 的真值判断：None 与 0 都是 falsy。
+func nonZeroInt(v *int) bool { return v != nil && *v != 0 }
 
 // marshalArgs 对应 json.dumps(args, ensure_ascii=False)（参数缺失时为 {}，显式 null 为 "null"）。
 // 输出与 Python 同样的分隔符；差异仅在于对象键顺序（Go 按字典序，Python 保留插入顺序）。

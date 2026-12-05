@@ -207,7 +207,7 @@ func (h *Handler) requireDashboardToken(r *http.Request) error {
 // password 字段。
 func (h *Handler) RequireBodyPassword(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body, ok := readJSONObject(w, r)
+		body, raw, ok := readJSONObject(w, r)
 		if !ok {
 			return
 		}
@@ -230,7 +230,7 @@ func (h *Handler) RequireBodyPassword(next http.HandlerFunc) http.HandlerFunc {
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "密码错误"})
 				return
 			}
-			next(w, r.WithContext(withBody(r, body)))
+			next(w, r.WithContext(withBody(r, body, raw)))
 			return
 		}
 
@@ -239,7 +239,7 @@ func (h *Handler) RequireBodyPassword(next http.HandlerFunc) http.HandlerFunc {
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "密码错误"})
 				return
 			}
-			next(w, r.WithContext(withBody(r, body)))
+			next(w, r.WithContext(withBody(r, body, raw)))
 			return
 		}
 
@@ -252,7 +252,7 @@ func (h *Handler) RequireBodyPassword(next http.HandlerFunc) http.HandlerFunc {
 				writeJSON(w, http.StatusForbidden, map[string]any{"detail": "跨站请求已被拒绝"})
 				return
 			}
-			next(w, r.WithContext(withBody(r, body)))
+			next(w, r.WithContext(withBody(r, body, raw)))
 			return
 		}
 

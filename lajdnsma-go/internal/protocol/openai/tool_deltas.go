@@ -194,31 +194,6 @@ func toolIndex(v any) (int, bool) {
 	return int(f), true
 }
 
-// ToolCallDeltas 读取事件 delta.tool_calls（[]any 形式）为 []map[string]any，便于适配层消费。
-func ToolCallDeltas(v any) []map[string]any {
-	items := []map[string]any{}
-	for _, raw := range allSlice(v) {
-		if m, ok := raw.(map[string]any); ok {
-			items = append(items, m)
-		}
-	}
-	return items
-}
-
-func allSlice(v any) []any {
-	switch t := v.(type) {
-	case []any:
-		return t
-	case []map[string]any:
-		out := make([]any, len(t))
-		for i, m := range t {
-			out[i] = m
-		}
-		return out
-	}
-	return nil
-}
-
 // toAnySlice 把 []map[string]any 转为通用的 []any（事件内部统一使用 []any）。
 func toAnySlice(items []map[string]any) []any {
 	out := make([]any, len(items))

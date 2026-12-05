@@ -180,7 +180,9 @@ func TestAPIKeyFromRequestPriority(t *testing.T) {
 	}
 }
 
-func TestVerifyPasswordPublicModeBypasses(t *testing.T) {
+// PUBLIC_MODE 不豁免鉴权（与 Python custom_verify_password 一致，该开关
+// 只影响请求合并与保活策略）。凭据不匹配时即便 PUBLIC_MODE 也要拒绝。
+func TestVerifyPasswordPublicModeStillRequiresCredentials(t *testing.T) {
 	withSettings(t, &config.Settings{PublicMode: true, Password: "s3cret"})
 
 	cases := []struct {
@@ -198,10 +200,15 @@ func TestVerifyPasswordPublicModeBypasses(t *testing.T) {
 			for k, v := range tc.headers {
 				r.Header.Set(k, v)
 			}
-			if !VerifyPassword(r) {
-				t.Fatal("PUBLIC_MODE 下应直接放行")
+			if VerifyPassword(r) {
+				t.Fatal("PUBLIC_MODE 不应豁免鉴权")
 			}
 		})
+	}
+	r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	r.Header.Set("Authorization", "Bearer s3cret")
+	if !VerifyPassword(r) {
+		t.Fatal("正确凭据应通过")
 	}
 }
 

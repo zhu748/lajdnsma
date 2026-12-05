@@ -104,13 +104,14 @@ const (
 )
 
 type Manager struct {
-	mu         sync.Mutex
-	panel      []Entry
-	feed       []Entry
-	seq        int64
-	instanceID string
-	out        io.Writer
-	loc        *time.Location
+	mu          sync.Mutex
+	panel       []Entry
+	vertexPanel []Entry
+	feed        []Entry
+	seq         int64
+	instanceID  string
+	out         io.Writer
+	loc         *time.Location
 }
 
 func NewManager(out io.Writer) *Manager {
@@ -215,9 +216,19 @@ func (m *Manager) LogFields(level Level, msg string, fields map[string]any) Entr
 	m.mu.Lock()
 	m.seq++
 	e.Seq = m.seq
-	m.panel = append(m.panel, e)
-	if len(m.panel) > PanelCapacity {
-		m.panel = m.panel[len(m.panel)-PanelCapacity:]
+	// Python 有两个独立的 200 条环形缓冲（logging.py:72 的 LogManager 与
+	// vertex_log_manager），面板接口把两者合并后再取尾部（dashboard/stats.py:61）。
+	// 共用一个缓冲会让 Vertex 启动期的日志把请求日志挤掉。
+	if e.RequestType == "vertex" {
+		m.vertexPanel = append(m.vertexPanel, e)
+		if len(m.vertexPanel) > PanelCapacity {
+			m.vertexPanel = m.vertexPanel[len(m.vertexPanel)-PanelCapacity:]
+		}
+	} else {
+		m.panel = append(m.panel, e)
+		if len(m.panel) > PanelCapacity {
+			m.panel = m.panel[len(m.panel)-PanelCapacity:]
+		}
 	}
 	m.feed = append(m.feed, e)
 	if len(m.feed) > FeedCapacity {
@@ -240,6 +251,25 @@ func strField(m map[string]any, k string) string {
 	return ""
 }
 
+// levelLabelName 复刻 Python LEVEL_LABELS.get(level, level)：
+// 已知级别渲染中文标签，未知级别原样返回。
+func levelLabelName(level string) string {
+	switch level {
+	case "DEBUG":
+		return "调试"
+	case "INFO":
+		return "信息"
+	case "WARNING":
+		return "警告"
+	case "ERROR":
+		return "错误"
+	case "CRITICAL":
+		return "严重错误"
+	default:
+		return level
+	}
+}
+
 // FormatEntry 对应 format_log_message。
 func FormatEntry(e Entry) string {
 	var b strings.Builder
@@ -248,7 +278,7 @@ func FormatEntry(e Entry) string {
 	if e.StatusCode != nil {
 		status = fmt.Sprint(e.StatusCode)
 	}
-	fmt.Fprintf(&b, "[%s] [%s] [%s]-%s-[%s]-%s: %s", ts, e.Level, e.Key, e.RequestType, e.Model, status, e.Message)
+	fmt.Fprintf(&b, "[%s] [%s] [%s]-%s-[%s]-%s: %s", ts, levelLabelName(e.Level), e.Key, TypeLabel(e.RequestType), e.Model, status, e.Message)
 	if e.ErrorMessage != nil {
 		if s := fmt.Sprint(e.ErrorMessage); s != "" && s != "<nil>" {
 			b.WriteString("｜错误详情：")
@@ -256,7 +286,7 @@ func FormatEntry(e Entry) string {
 		}
 	}
 	rid, path := strField(e.Fields, "request_id"), strField(e.Fields, "path")
-	if rid != "" || path != "" {
+	if rid != "" {
 		fmt.Fprintf(&b, "｜请求编号 %s｜路径 %s", rid, path)
 	}
 	if aid := strField(e.Fields, "attempt_id"); aid != "" {
@@ -335,10 +365,16 @@ func (m *Manager) GetFeed(after int64, retentionHours float64) Feed {
 }
 
 // Snapshot 返回面板日志副本（最新在后）。
+//
+// 对应 dashboard/stats.py:61 的 log_manager + vertex_log_manager 合并：两个
+// 环形缓冲各自保留 PanelCapacity 条，合并后由调用方排序取尾。
 func (m *Manager) Snapshot() []Entry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]Entry(nil), m.panel...)
+	out := make([]Entry, 0, len(m.panel)+len(m.vertexPanel))
+	out = append(out, m.panel...)
+	out = append(out, m.vertexPanel...)
+	return out
 }
 
 // PurgeExpired 清理超过保留期的日志，返回清理条数。
@@ -349,10 +385,11 @@ func (m *Manager) PurgeExpired(hours float64) int {
 	cutoff := time.Now().Add(-time.Duration(hours * float64(time.Hour))).UnixNano()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := len(m.panel) + len(m.feed)
+	n := len(m.panel) + len(m.vertexPanel) + len(m.feed)
 	m.panel = filterSince(m.panel, cutoff)
+	m.vertexPanel = filterSince(m.vertexPanel, cutoff)
 	m.feed = filterSince(m.feed, cutoff)
-	return n - len(m.panel) - len(m.feed)
+	return n - len(m.panel) - len(m.vertexPanel) - len(m.feed)
 }
 
 func filterSince(in []Entry, cutoff int64) []Entry {
@@ -369,6 +406,7 @@ func filterSince(in []Entry, cutoff int64) []Entry {
 func (m *Manager) ClearAll(reason string) {
 	m.mu.Lock()
 	m.panel = nil
+	m.vertexPanel = nil
 	m.feed = nil
 	m.instanceID = randomHex(12)
 	m.mu.Unlock()

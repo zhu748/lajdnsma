@@ -90,16 +90,18 @@ func (a *App) StartBackground(ctx context.Context) {
 	a.Sched.Start(ctx)
 }
 
-// DailyReset 对应 maintenance.py 的每日 15:00 清理：重置统计、清空运行日志并持久化设置。
+// DailyReset 对应 maintenance.py 的每日 15:00 清理：重置统计、清空请求
+// 记录与历史、清空运行日志并持久化设置。
 func DailyReset() {
+	logging.Infof(context.Background(), "开始重置API调用统计数据")
 	stats.Default.Reset()
 	observability.Default.Reset()
+	observability.Default.ClearHistory()
 	logging.Default.ClearAll("每日定时清理：运行日志已清空")
+	logging.Infof(context.Background(), "API调用统计数据已成功重置")
 	if err := config.Save(); err != nil {
 		logging.Warnf(context.Background(), fmt.Sprintf("保存设置失败: %v", err))
 	}
-	logging.Infof(context.Background(), "开始重置API调用统计数据")
-	logging.Infof(context.Background(), "API调用统计数据已成功重置")
 }
 
 func (a *App) loadModelsFor(ctx context.Context, keys ...string) string {

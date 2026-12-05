@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 
 	"lajdnsma-go/internal/auth"
 	"lajdnsma-go/internal/config"
@@ -9,13 +10,12 @@ import (
 )
 
 // verifyPassword 对应 app/utils/auth.py:custom_verify_password：
-// PUBLIC_MODE 放行，否则比较 x-api-key / x-goog-api-key / ?key / Bearer。
+// 比较 x-api-key / x-goog-api-key / ?key / Bearer 与配置密码。
+// 注意：PUBLIC_MODE 在 Python 侧只影响请求合并与保活（chat_orchestrator.py），
+// 不豁免鉴权——这里同样不做豁免。
 func verifyPassword(s *config.Settings, r *http.Request) bool {
 	if s == nil {
 		s = config.Get()
-	}
-	if s.PublicMode {
-		return true
 	}
 	return auth.PasswordMatches(auth.APIKeyFromRequest(r), s.Password)
 }
@@ -39,7 +39,7 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 		WriteDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !h.allowGeneration(w, r, "chat") {
+	if !h.allowGeneration(w, r) {
 		return
 	}
 	s := h.settings()
@@ -71,7 +71,7 @@ func (h *Handler) AIStudioChat(w http.ResponseWriter, r *http.Request) {
 		WriteDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !h.allowGeneration(w, r, "chat") {
+	if !h.allowGeneration(w, r) {
 		return
 	}
 	res, err := h.deps.Runtime.HandleAistudioChat(r.Context(), req, r)
@@ -96,7 +96,7 @@ func (h *Handler) VertexChat(w http.ResponseWriter, r *http.Request) {
 		WriteDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !h.allowGeneration(w, r, "chat") {
+	if !h.allowGeneration(w, r) {
 		return
 	}
 	res, err := h.deps.Runtime.HandleVertexChat(r.Context(), req, r)
@@ -123,7 +123,7 @@ func (h *Handler) GeminiGenerate(w http.ResponseWriter, r *http.Request) {
 	if !okBody {
 		return
 	}
-	if !h.allowGeneration(w, r, "gemini") {
+	if !h.allowGeneration(w, r) {
 		return
 	}
 	req := core.NewGeminiRequest(payload, model, action == "streamGenerateContent", apiVersion)
@@ -140,30 +140,24 @@ func isGeminiAPIVersion(v string) bool {
 	return false
 }
 
-// splitModelAction 拆分 "model:action"，并去掉 "models/" 前缀。
+// splitModelAction 拆分 "model:action"（protocol_routes.py:75-77）：
+// Python 在首个冒号处 split(":", 1)，再用 removeprefix 剥 "models/"，
+// 剥完为空或 action 不在白名单都拒绝（因此 "a:b:generateContent" 400）。
 func splitModelAction(raw string) (model string, action string, ok bool) {
-	for i := len(raw) - 1; i >= 0; i-- {
-		if raw[i] == ':' {
-			model = raw[:i]
-			action = raw[i+1:]
-			if model == "" {
-				return "", "", false
-			}
-			if action != "generateContent" && action != "streamGenerateContent" {
-				return "", "", false
-			}
-			return stripModelsPrefix(model), action, true
-		}
+	i := strings.Index(raw, ":")
+	if i < 0 {
+		return "", "", false
 	}
-	return "", "", false
+	model = strings.TrimPrefix(raw[:i], "models/")
+	action = raw[i+1:]
+	if model == "" || (action != "generateContent" && action != "streamGenerateContent") {
+		return "", "", false
+	}
+	return model, action, true
 }
 
 func stripModelsPrefix(model string) string {
-	const prefix = "models/"
-	if len(model) > len(prefix) && model[:len(prefix)] == prefix {
-		return model[len(prefix):]
-	}
-	return model
+	return strings.TrimPrefix(model, "models/")
 }
 
 // finish 统一处理处理器返回与错误。
@@ -171,10 +165,6 @@ func (h *Handler) finish(w http.ResponseWriter, res *Result, err error) {
 	if err != nil {
 		if ve, isVE := err.(*ValidationErrors); isVE {
 			WriteValidation(w, ve)
-			return
-		}
-		if re, isRE := err.(interface{ HTTPStatus() int }); isRE {
-			WriteDetail(w, re.HTTPStatus(), err.Error())
 			return
 		}
 		WriteDetail(w, http.StatusInternalServerError, "Internal Server Error. Please retry later.")

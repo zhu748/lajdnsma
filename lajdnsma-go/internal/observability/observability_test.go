@@ -228,51 +228,41 @@ func TestRecordResponseUsage(t *testing.T) {
 	}
 }
 
-func TestInspectRequest(t *testing.T) {
-	payload := map[string]any{
-		"model":  "gemini-2.5-flash",
-		"stream": true,
-		"messages": []any{
-			map[string]any{"role": "system", "content": "be nice"},
-			map[string]any{"role": "user", "content": "hi"},
-			map[string]any{"role": "assistant", "content": []any{
-				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://x/y.png"}},
-			}},
+func TestInspectAnthropicStreamEvents(t *testing.T) {
+	start := InspectPayload(map[string]any{
+		"type": "message_start",
+		"message": map[string]any{
+			"id":    "msg_1",
+			"role":  "assistant",
+			"model": "claude-3-5-sonnet",
+			"usage": map[string]any{"input_tokens": 10, "output_tokens": 1},
 		},
-		"tools":       []any{map[string]any{"type": "function", "function": map[string]any{"name": "f"}}},
-		"tool_choice": "auto",
-		"max_tokens":  float64(256),
-		"temperature": 0.5,
-		"top_p":       0.9,
+	}, true)
+	if start.Model != "claude-3-5-sonnet" {
+		t.Fatalf("message_start 未提取 model：%q", start.Model)
 	}
-	got := InspectRequest(payload)
-	if got.Model != "gemini-2.5-flash" || !got.Stream {
-		t.Fatalf("model/stream = %q/%v", got.Model, got.Stream)
-	}
-	if got.MessageCount != 3 {
-		t.Fatalf("message_count = %d", got.MessageCount)
-	}
-	if !got.HasSystemPrompt {
-		t.Fatal("has_system_prompt 应为 true")
-	}
-	if got.ImageCount != 1 {
-		t.Fatalf("image_count = %d", got.ImageCount)
-	}
-	if got.ToolsCount != 1 || got.ToolChoice != "auto" {
-		t.Fatalf("tools = %d tool_choice = %q", got.ToolsCount, got.ToolChoice)
-	}
-	if got.MaxOutputTokens == nil || *got.MaxOutputTokens != 256 {
-		t.Fatalf("max_output_tokens = %v", got.MaxOutputTokens)
-	}
-	if got.Temperature == nil || *got.Temperature != 0.5 {
-		t.Fatalf("temperature = %v", got.Temperature)
-	}
-	if got.Protocol == "" {
-		t.Fatal("protocol 不应为空")
+	if start.Tokens["input_tokens"] != 10 {
+		t.Fatalf("message_start 未提取 input tokens：%d", start.Tokens["input_tokens"])
 	}
 
-	// 空 payload 安全。
-	if empty := InspectRequest(nil); empty.Model != "" || empty.MessageCount != 0 {
-		t.Fatalf("nil payload = %+v", empty)
+	delta := InspectPayload(map[string]any{
+		"type":  "message_delta",
+		"delta": map[string]any{"stop_reason": "end_turn"},
+	}, true)
+	if delta.FinishReason != "end_turn" {
+		t.Fatalf("message_delta 未提取 stop_reason：%q", delta.FinishReason)
+	}
+}
+
+// TestInspectResponsesIncompleteDetails：Responses 对象的 incomplete_details.reason
+// 应成为结束原因（曾因双重取键恒为空而落入 status 分支）。
+func TestInspectResponsesIncompleteDetails(t *testing.T) {
+	obs := InspectPayload(map[string]any{
+		"object":             "response",
+		"status":             "incomplete",
+		"incomplete_details": map[string]any{"reason": "max_output_tokens"},
+	}, false)
+	if obs.FinishReason != "max_output_tokens" {
+		t.Fatalf("incomplete_details.reason 未成为结束原因：%q", obs.FinishReason)
 	}
 }

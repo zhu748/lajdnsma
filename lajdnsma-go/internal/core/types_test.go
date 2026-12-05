@@ -225,7 +225,8 @@ func TestChatCompletionRequestUnmarshalJSON(t *testing.T) {
 	}{
 		{name: "max_tokens", body: `{"max_tokens":10}`, wantMax: 10, wantMaxSet: true},
 		{name: "max_completion_tokens alias", body: `{"max_completion_tokens":20}`, wantMax: 20, wantMaxSet: true},
-		{name: "max_tokens wins", body: `{"max_tokens":10,"max_completion_tokens":20}`, wantMax: 10, wantMaxSet: true},
+		// AliasChoices：max_completion_tokens 优先（pydantic 取第一个命中别名）。
+		{name: "max_completion_tokens wins", body: `{"max_tokens":10,"max_completion_tokens":20}`, wantMax: 20, wantMaxSet: true},
 		{name: "neither", body: `{}`},
 		{name: "expose true", body: `{"expose_reasoning":true}`, wantExpose: true, wantProvided: true},
 		{name: "expose false is provided", body: `{"expose_reasoning":false}`, wantExpose: false, wantProvided: true},
@@ -376,5 +377,40 @@ func TestWrapGeminiEdgeCases(t *testing.T) {
 	var nilResp *GeminiResponse
 	if !nilResp.IsEmpty() {
 		t.Fatal("nil response must be empty")
+	}
+}
+
+// TestMarshalJSONLineSeparators：Python json.dumps(ensure_ascii=False) 不转义
+// U+2028/U+2029，Go 需要还原；但载荷里“字面文本 \u2028”必须保持转义状态，
+// 否则会拼出非法 JSON（回归：曾经把 \\u2028 误还原成反斜杠+裸 U+2028）。
+func TestMarshalJSONLineSeparators(t *testing.T) {
+	// 真实的行分隔符：还原为原始 UTF-8 字节。
+	got, err := MarshalJSON(map[string]any{"s": "a\u2028b\u2029c"})
+	if err != nil {
+		t.Fatalf("MarshalJSON: %v", err)
+	}
+	if want := "{\"s\":\"a\u2028b\u2029c\"}"; string(got) != want {
+		t.Fatalf("real separators = %q, want %q", string(got), want)
+	}
+
+	// 字面文本：保持编码器输出，且必须是合法 JSON。
+	for _, literal := range []string{`\u2028`, `\u2029`, `\\u2028`, `x\u2028`} {
+		got, err := MarshalJSON(map[string]any{"s": literal})
+		if err != nil {
+			t.Fatalf("MarshalJSON(%q): %v", literal, err)
+		}
+		v, err := Unmarshal(got)
+		if err != nil {
+			t.Fatalf("literal %q produced invalid JSON %q: %v", literal, string(got), err)
+		}
+		if back, _ := v.(map[string]any)["s"].(string); back != literal {
+			t.Fatalf("literal %q roundtrip = %q (%s)", literal, back, string(got))
+		}
+	}
+
+	// 没有行分隔符时不额外分配（结果应与编码器输出逐字节相同）。
+	plain, _ := MarshalJSON(map[string]any{"a": float64(1)})
+	if string(plain) != `{"a":1}` {
+		t.Fatalf("plain = %q", string(plain))
 	}
 }

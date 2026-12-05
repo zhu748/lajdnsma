@@ -1279,3 +1279,30 @@ func jsonOf(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+// TestSelectAliasModelOrderedFirstMatchWins 覆盖 select_alias_model 的取值顺序：
+// Python 按 dict 插入序遍历通配模式、返回第一个匹配项，所以声明顺序改变结果。
+func TestSelectAliasModelOrderedFirstMatchWins(t *testing.T) {
+	aliases := map[string]any{"a*": "A", "ab*": "AB"}
+
+	// CPython: select_alias_model('abc', {'a*':'A','ab*':'AB'}) == 'A'
+	if got := SelectAliasModelOrdered("abc", aliases, []string{"a*", "ab*"}); got != "A" {
+		t.Errorf("声明 a* 在前 = %q, want A", got)
+	}
+	// CPython: select_alias_model('abc', {'ab*':'AB','a*':'A'}) == 'AB'
+	if got := SelectAliasModelOrdered("abc", aliases, []string{"ab*", "a*"}); got != "AB" {
+		t.Errorf("声明 ab* 在前 = %q, want AB", got)
+	}
+	// 没有键序时退回排序（确定但可能与声明序不同）。
+	if got := SelectAliasModel("abc", aliases); got != "A" {
+		t.Errorf("无键序回退 = %q, want A", got)
+	}
+	// 键序里出现别名表中不存在的键时跳过，剩余键排序补后。
+	if got := SelectAliasModelOrdered("abc", aliases, []string{"zzz", "ab*"}); got != "AB" {
+		t.Errorf("跳过未知键 = %q, want AB", got)
+	}
+	// 精确别名优先于任何通配模式。
+	if got := SelectAliasModelOrdered("abc", map[string]any{"abc": "exact", "a*": "wild"}, []string{"a*"}); got != "exact" {
+		t.Errorf("精确别名 = %q, want exact", got)
+	}
+}

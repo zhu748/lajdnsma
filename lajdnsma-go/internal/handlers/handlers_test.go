@@ -188,7 +188,7 @@ func TestModelsListShapes(t *testing.T) {
 		t.Fatalf("whitelist filter = %+v", data)
 	}
 
-	claude := buildClaudeModelList(available, nil, nil, map[string]any{"claude-3-5-sonnet": "gemini-2.5-pro", "wild*": "gemini-2.0-flash"}, "")
+	claude := buildClaudeModelList(available, nil, nil, map[string]any{"claude-3-5-sonnet": "gemini-2.5-pro", "wild*": "gemini-2.0-flash"}, nil, "")
 	cdata, _ := claude["data"].([]map[string]any)
 	if len(cdata) != 1 || cdata[0]["id"] != "claude-3-5-sonnet" || cdata[0]["type"] != "model" {
 		t.Fatalf("claude list = %+v", cdata)
@@ -204,10 +204,10 @@ func TestEmbeddingsRequiresKey(t *testing.T) {
 	h := newTestHandler(t, rt)
 	rec := doRequest(h.Embeddings, http.MethodPost, "/v1/embeddings", `{"input":"hi","model":"text-embedding-004"}`,
 		map[string]string{"Authorization": "Bearer secret"})
-	if rec.Code != http.StatusServiceUnavailable {
+	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Service is still initializing") {
+	if !strings.Contains(rec.Body.String(), "No available API keys") {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
@@ -237,5 +237,46 @@ func TestModelDiscoveryMatchesVertexGenerationBackend(t *testing.T) {
 			!strings.Contains(rec.Body.String(), tc.modelType) {
 			t.Errorf("%s = %d %s", tc.path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// TestBuildClaudeModelListOrderAndFallbacks 覆盖键序与两条兜底路径。
+func TestBuildClaudeModelListOrderAndFallbacks(t *testing.T) {
+	aliases := map[string]any{
+		"claude-3-5-sonnet": "gemini-2.5-pro",
+		"claude-3-opus":     "gemini-2.5-pro",
+		"claude-*":          "gemini-2.0-flash",
+		"unknown":           "not-available",
+	}
+	available := []string{"gemini-2.5-pro", "gemini-2.0-flash"}
+
+	// 声明顺序决定输出顺序（Python dict 插入序）；通配别名与目标不可用的别名被跳过。
+	ordered := buildClaudeModelList(available, nil, nil, aliases, []string{"claude-3-opus", "claude-3-5-sonnet"}, "")
+	data, _ := ordered["data"].([]map[string]any)
+	if len(data) != 2 || data[0]["id"] != "claude-3-opus" || data[1]["id"] != "claude-3-5-sonnet" {
+		t.Fatalf("ordered list = %+v", data)
+	}
+
+	// 没有键序信息时也必须稳定（不能每次请求都换顺序）。
+	first, _ := buildClaudeModelList(available, nil, nil, aliases, nil, "")["data"].([]map[string]any)
+	for i := 0; i < 20; i++ {
+		again, _ := buildClaudeModelList(available, nil, nil, aliases, nil, "")["data"].([]map[string]any)
+		for j := range first {
+			if first[j]["id"] != again[j]["id"] {
+				t.Fatalf("无键序时输出不稳定: %v vs %v", first, again)
+			}
+		}
+	}
+
+	// 没有可用别名时退回默认模型。
+	fallback, _ := buildClaudeModelList(available, nil, nil, nil, nil, "gemini-2.5-pro")["data"].([]map[string]any)
+	if len(fallback) != 1 || fallback[0]["id"] != "gemini-2.5-pro" {
+		t.Fatalf("default fallback = %+v", fallback)
+	}
+
+	// 完全为空时 first_id / last_id 为 null。
+	empty := buildClaudeModelList(nil, nil, nil, nil, nil, "")
+	if empty["first_id"] != nil || empty["last_id"] != nil {
+		t.Fatalf("empty list must have nil first/last: %+v", empty)
 	}
 }

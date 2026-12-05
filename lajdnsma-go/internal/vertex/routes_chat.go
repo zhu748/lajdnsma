@@ -49,7 +49,8 @@ func (m *Manager) credentialManagerForRequest(ctx context.Context) *CredentialMa
 		return existing
 	}
 	warnLog(ctx, "应用状态中没有凭证管理器，正在新建")
-	created := newCredentialManager(ctx, m.Config().StorageDir, "")
+	// 潜伏错误修复：凭证目录是 CredentialsDir（= StorageDir/credentials），不是 StorageDir。
+	created := newCredentialManager(ctx, m.Config().CredentialsDir, "")
 	m.setCredentialManager(created)
 	return created
 }

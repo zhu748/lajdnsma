@@ -484,12 +484,6 @@ func NewChatStreamNormalizer() *ChatStreamNormalizer {
 	}
 }
 
-// Usage 返回到目前为止合并的 usage。
-func (n *ChatStreamNormalizer) Usage() map[string]any { return n.usage }
-
-// FinishReason 返回上游给出的 finish_reason（nil 表示尚未出现）。
-func (n *ChatStreamNormalizer) FinishReason() any { return n.finishReason }
-
 // Push 对应 async for parsed in events 的循环体：处理一个已解析的上游事件。
 //   - events：应向下发射的事件；
 //   - stop：流在此终止（上游 error 事件透传后结束）；

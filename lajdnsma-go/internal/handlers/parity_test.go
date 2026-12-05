@@ -141,6 +141,55 @@ func TestJSONDecodeErrorsMatchCPython(t *testing.T) {
 	}
 }
 
+// TestNaNBodyDoesNotPanic：CPython 接受 NaN / Infinity 字面量，而
+// encoding/json 拒绝。lenient 解析后这类请求进入字段校验，而不是崩溃。
+// 字段类型错误（model: NaN → string_type）时，Python 在序列化 422 的
+// input 时因 Starlette allow_nan=False 抛 ValueError，全局处理器兜底成
+// 500 {"message":"Internal Server Error. Please retry later.",...}；Go 用
+// 同样的 500 对齐。数字溢出的整数字面量两侧都能完整回显（422）。
+func TestNaNBodyDoesNotPanic(t *testing.T) {
+	h := newTestHandler(t, &fakeRuntime{allowUA: true})
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"model 为 NaN", `{"model": NaN, "messages": []}`},
+		{"model 为 Infinity", `{"model": Infinity, "messages": []}`},
+		{"model 为 -Infinity", `{"model": -Infinity, "messages": []}`},
+		{"model 为溢出数字", `{"model": 1e999, "messages": []}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := doRequest(h.ChatCompletions, http.MethodPost, "/v1/chat/completions", tc.body, parityAuth)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d (%s), want 500（对齐 Python 的序列化崩溃）", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), "Internal Server Error. Please retry later.") {
+				t.Fatalf("body = %s", rec.Body.String())
+			}
+		})
+	}
+	// 超长整数字面量：Python 422 回显原文，Go 用 PyInt 保留原文。
+	big := "1"
+	for i := 0; i < 400; i++ {
+		big += "0"
+	}
+	rec := doRequest(h.ChatCompletions, http.MethodPost, "/v1/chat/completions",
+		`{"model": `+big+`, "messages": []}`, parityAuth)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d (%s), want 422", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), big) {
+		t.Fatalf("422 未回显原文：%s", rec.Body.String())
+	}
+	// 数字溢出出现在已接受的数值字段：Go 报 500（Python 放行、由上游拒绝），
+	// 是记录在案的差异；这里只断言不 panic、有响应。
+	rec = doRequest(h.ChatCompletions, http.MethodPost, "/v1/chat/completions",
+		`{"model": "m", "messages": [{"role":"user","content":"hi"}], "temperature": 1e999}`, parityAuth)
+	if rec.Code == 0 {
+		t.Fatal("无响应（疑似 panic）")
+	}
+}
+
 // TestModelListsRequirePassword：Python 的全部模型列表路由都依赖 custom_verify_password。
 func TestModelListsRequirePassword(t *testing.T) {
 	h := newTestHandler(t, &fakeRuntime{allowUA: true})
@@ -179,8 +228,8 @@ func TestEmbeddingAuthOrderMatchesPython(t *testing.T) {
 		t.Fatalf("非法 JSON 且无密钥时 status = %d, want 422 (%s)", rec.Code, rec.Body.String())
 	}
 	rec = doRequest(h.Embeddings, http.MethodPost, "/v1/embeddings", body, parityAuth)
-	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "Service is still initializing (no API keys loaded), please retry shortly") {
-		t.Fatalf("无密钥时 status = %d (%s), want 503", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "Unauthorized: No available API keys") {
+		t.Fatalf("无密钥时 status = %d (%s), want 401", rec.Code, rec.Body.String())
 	}
 }
 

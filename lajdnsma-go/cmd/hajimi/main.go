@@ -177,7 +177,9 @@ func openBrowser(ctx context.Context, listenAddr string, settings *config.Settin
 	}
 	path := "/"
 	if url := strings.TrimSpace(settings.DashboardURL); url != "" {
-		path = "/" + strings.TrimLeft(url, "/")
+		// 与 web.go dashboardPath 的 Trim 语义保持一致（两侧斜杠都裁），
+		// 否则 DASHBOARD_URL=/dash/ 时路由注册 /dash 而浏览器打开 /dash/。
+		path = "/" + strings.Trim(url, "/")
 	}
 	target := localURL(listenAddr, path)
 	candidates := [][]string{{"xdg-open", target}, {"open", target}}

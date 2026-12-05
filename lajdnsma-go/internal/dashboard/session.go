@@ -10,7 +10,7 @@ import (
 
 // handleLogin 对应 POST /auth/login：校验管理密码并签发 HttpOnly 持久会话 Cookie。
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) error {
-	body, ok := readJSONObject(w, r)
+	body, _, ok := readJSONObject(w, r)
 	if !ok {
 		return nil
 	}

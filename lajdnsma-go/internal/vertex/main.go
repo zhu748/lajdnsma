@@ -121,11 +121,19 @@ func (m *Manager) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 }
 
 // handleListModels 对应 models_api.list_models 的 HTTP 层。
+// models_api.py:28：`api_key: str = Depends(get_api_key)`——与 chat 同一鉴权
+// （auth.py:12-15：401 “Unauthorized: Invalid token”）。
 func (m *Manager) handleListModels(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		_, _ = w.Write([]byte(`{"detail":"Method Not Allowed"}`))
+		return
+	}
+	if _, err := apiKeyFromRequest(r); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"detail":"Unauthorized: Invalid token"}`))
 		return
 	}
 	payload, err := ListModels(r.Context(), m)
@@ -140,11 +148,18 @@ func (m *Manager) handleListModels(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(mustJSON(payload))
 }
 
-// handleHealth 对应 /vertex/health（需要 Bearer 令牌）。
+// handleHealth 对应 /vertex/health（HTTPBearer）。
+// main.py:66-72：缺 Authorization 头/非 Bearer 方案 → 403
+// “Not authenticated”；Bearer 令牌校验失败 → 401 “Invalid API key”。
 func (m *Manager) handleHealth(w http.ResponseWriter, r *http.Request) {
-	token, err := apiKeyFromRequest(r)
 	w.Header().Set("Content-Type", "application/json")
-	if err != nil || !validateAPIKey(token) {
+	token, err := apiKeyFromRequest(r)
+	if err != nil {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"detail":"Not authenticated"}`))
+		return
+	}
+	if !validateAPIKey(token) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"detail":"Invalid API key"}`))
 		return

@@ -12,7 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
+
+	"lajdnsma-go/internal/fnmatch"
 )
 
 const (
@@ -85,7 +86,7 @@ func prefillPatternMatches(m, pattern string) bool {
 	if pattern == "" {
 		return false
 	}
-	return m == pattern || strings.HasPrefix(m, pattern) || fnMatchCase(m, pattern)
+	return m == pattern || strings.HasPrefix(m, pattern) || fnmatch.MatchCase(m, pattern)
 }
 
 // stripModelDecorations 对应 detector._strip_model_decorations。
@@ -250,145 +251,4 @@ func logPrefillFix(logFn func(level, msg string), msg string) {
 	if logFn != nil {
 		logFn("INFO", msg)
 	}
-}
-
-// ---- fnmatch.fnmatchcase 的移植（Python 3.12 Lib/fnmatch.py translate） ----
-
-var fnmatchCache sync.Map // pattern string → *regexp.Regexp
-
-const (
-	fnmatchStar       = "\x00*"
-	fnmatchNeverMatch = `[^\x00-\x{10FFFF}]` // 对应 Python 的 (?!)；RE2 不支持空前瞻
-)
-
-var fnmatchSetOps = regexp.MustCompile(`([&~|])`)
-
-// fnMatchCase 对应 fnmatch.fnmatchcase(name, pat)（区分大小写）。
-func fnMatchCase(name, pattern string) bool {
-	if compiled, ok := fnmatchCache.Load(pattern); ok {
-		return compiled.(*regexp.Regexp).MatchString(name)
-	}
-	compiled := regexp.MustCompile(fnmatchTranslate(pattern))
-	fnmatchCache.Store(pattern, compiled)
-	return compiled.MatchString(name)
-}
-
-// fnmatchTranslate 对应 fnmatch.translate。Python 用原子组 (?>.*?fixed) 禁止回溯，
-// RE2 不支持原子组；由于每个片段之后的匹配都从当前位置向后独立搜索，普通 .*? 与之等价。
-func fnmatchTranslate(pat string) string {
-	var res []string
-	i, n := 0, len(pat)
-	for i < n {
-		c := pat[i]
-		i++
-		switch c {
-		case '*':
-			// 连续的 * 合并为一个
-			if len(res) == 0 || res[len(res)-1] != fnmatchStar {
-				res = append(res, fnmatchStar)
-			}
-		case '?':
-			res = append(res, ".")
-		case '[':
-			j := i
-			if j < n && pat[j] == '!' {
-				j++
-			}
-			if j < n && pat[j] == ']' {
-				j++
-			}
-			for j < n && pat[j] != ']' {
-				j++
-			}
-			if j >= n {
-				res = append(res, `\[`)
-				continue
-			}
-			stuff := pat[i:j]
-			if !strings.Contains(stuff, "-") {
-				stuff = strings.ReplaceAll(stuff, `\`, `\\`)
-			} else {
-				chunks := []string{}
-				k := i + 1
-				if pat[i] == '!' {
-					k = i + 2
-				}
-				for k < j {
-					rel := strings.Index(pat[k:j], "-")
-					if rel < 0 {
-						break
-					}
-					k += rel
-					chunks = append(chunks, pat[i:k])
-					i = k + 1
-					k = k + 3
-				}
-				if chunk := pat[i:j]; chunk != "" {
-					chunks = append(chunks, chunk)
-				} else if len(chunks) > 0 {
-					chunks[len(chunks)-1] += "-"
-				}
-				// 删除空区间（在正则里非法）
-				for k := len(chunks) - 1; k > 0; k-- {
-					prev, cur := chunks[k-1], chunks[k]
-					if prev == "" || cur == "" {
-						continue
-					}
-					if prev[len(prev)-1] > cur[0] {
-						chunks[k-1] = prev[:len(prev)-1] + cur[1:]
-						chunks = append(chunks[:k], chunks[k+1:]...)
-					}
-				}
-				escaped := make([]string, 0, len(chunks))
-				for _, s := range chunks {
-					escaped = append(escaped, strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "-", `\-`))
-				}
-				stuff = strings.Join(escaped, "-")
-			}
-			stuff = fnmatchSetOps.ReplaceAllString(stuff, `\$1`)
-			i = j + 1
-			switch {
-			case stuff == "":
-				res = append(res, fnmatchNeverMatch)
-			case stuff == "!":
-				res = append(res, ".")
-			default:
-				if stuff[0] == '!' {
-					stuff = "^" + stuff[1:]
-				} else if stuff[0] == '^' || stuff[0] == '[' {
-					stuff = `\` + stuff
-				}
-				res = append(res, "["+stuff+"]")
-			}
-		default:
-			res = append(res, regexp.QuoteMeta(string(c)))
-		}
-	}
-
-	// 处理 *：开头固定片段原样输出；"* 固定 * 固定 …" 逐段展开。
-	var out []string
-	i, n = 0, len(res)
-	for i < n && res[i] != fnmatchStar {
-		out = append(out, res[i])
-		i++
-	}
-	for i < n {
-		i++ // 跳过 *
-		if i == n {
-			out = append(out, ".*")
-			break
-		}
-		var fixed []string
-		for i < n && res[i] != fnmatchStar {
-			fixed = append(fixed, res[i])
-			i++
-		}
-		joined := strings.Join(fixed, "")
-		if i == n {
-			out = append(out, ".*", joined)
-		} else {
-			out = append(out, ".*?", joined)
-		}
-	}
-	return `(?s:` + strings.Join(out, "") + `)\z`
 }

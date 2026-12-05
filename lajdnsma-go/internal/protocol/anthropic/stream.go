@@ -1,7 +1,6 @@
 package anthropic
 
 import (
-	"context"
 	"strings"
 
 	"lajdnsma-go/internal/core"
@@ -64,7 +63,6 @@ func (s *contentBlockState) stop() map[string]any {
 type StreamEncoder struct {
 	model     string
 	messageID string
-	ctx       context.Context
 
 	normalizer      *openai.ChatStreamNormalizer
 	latestUsage     map[string]any
@@ -87,7 +85,6 @@ func NewStreamEncoder(model string) *StreamEncoder {
 	return &StreamEncoder{
 		model:       model,
 		messageID:   stealth.GenAnthropicMessageID(),
-		ctx:         context.Background(),
 		normalizer:  openai.NewChatStreamNormalizer(),
 		latestUsage: map[string]any{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
 		thinking:    newContentBlockState(map[string]any{"type": "thinking", "thinking": "", "signature": ""}),
@@ -96,13 +93,6 @@ func NewStreamEncoder(model string) *StreamEncoder {
 		toolOrder:   nil,
 		chunkID:     stealth.GenOpenAIChunkID(),
 		created:     openai.NowTS(),
-	}
-}
-
-// SetContext 设置后续分块转换使用的 context（usage 记录等）。
-func (e *StreamEncoder) SetContext(ctx context.Context) {
-	if ctx != nil {
-		e.ctx = ctx
 	}
 }
 
@@ -138,31 +128,6 @@ func (e *StreamEncoder) Start() string {
 			"usage":         map[string]any{"input_tokens": 0, "output_tokens": 0},
 		},
 	})
-}
-
-// Encode 把一个上游 Gemini 分块编码为 SSE 事件文本（可能包含多个 event/data 块）。
-// 对应 openAI_from_Gemini(chunk, stream=True, include_reasoning=False, ...) 后逐事件处理。
-func (e *StreamEncoder) Encode(chunk *core.GeminiResponse) string {
-	return e.EncodeChunk(chunk, false)
-}
-
-// EncodeChunk 与 Encode 相同，但允许显式指定 include_reasoning（Python 的 Claude 路径固定为 false）。
-func (e *StreamEncoder) EncodeChunk(chunk *core.GeminiResponse, includeReasoning bool) string {
-	if e.finished {
-		return ""
-	}
-	parsed := openai.FromGeminiWithOptions(e.ctx, chunk, e.model, openai.ConvertOptions{
-		Stream:           true,
-		IncludeReasoning: &includeReasoning,
-		ChunkID:          e.chunkID,
-		Created:          &e.created,
-		ToolIndexOffset:  e.toolCount,
-		HasToolCalls:     e.toolCount > 0,
-	})
-	if chunk != nil {
-		e.toolCount += len(chunk.FunctionCalls())
-	}
-	return e.Push(parsed)
 }
 
 // Push 处理一个已解析的上游 Chat Completions chunk（对应 async for parsed in events 的循环体）。

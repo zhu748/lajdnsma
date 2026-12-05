@@ -250,6 +250,19 @@ type KeyStat struct {
 	ModelStats   map[string]ModelStat `json:"model_stats"`
 }
 
+// roundPy2 等价于 Python 的 round(v, 2)：按十进制正确舍入、tie 取偶。
+//
+// 不能直接用 math.Round(v*100)/100 —— 那是「先乘再四舍五入」，在 2.675 这类
+// 二进制无法精确表示的边界上会比 CPython 多进一位。strconv.FormatFloat 做的是
+// 正确舍入的定点数转换（tie 取偶），与 CPython 的 _Py_dg_dtoa 结果逐位一致。
+func roundPy2(v float64) float64 {
+	f, err := strconv.ParseFloat(strconv.FormatFloat(v, 'f', 2, 64), 64)
+	if err != nil {
+		return v
+	}
+	return f
+}
+
 // APIKeyStats 汇总每个密钥的用量，按 usage_percent 降序。
 func (m *Manager) APIKeyStats(keys []string, dailyLimit int) []KeyStat {
 	m.mu.Lock()
@@ -267,7 +280,7 @@ func (m *Manager) APIKeyStats(keys []string, dailyLimit int) []KeyStat {
 			st.ModelStats[model] = ModelStat{Calls: c, Tokens: m.apiModelTokens[key][model]}
 		}
 		if dailyLimit > 0 {
-			st.UsagePercent = float64(int64(float64(st.Calls24H)/float64(dailyLimit)*10000+0.5)) / 100
+			st.UsagePercent = roundPy2(float64(st.Calls24H) / float64(dailyLimit) * 100)
 		}
 		out = append(out, st)
 	}

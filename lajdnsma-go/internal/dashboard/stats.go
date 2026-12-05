@@ -120,7 +120,7 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 
 	data := map[string]any{
 		"monitor":                        nil,
-		"stats_period_started_at":        pyNaiveISO(stats.Default.PeriodStartedAt()),
+		"stats_period_started_at":        pyISO(stats.Default.PeriodStartedAt()),
 		"key_count":                      len(keys),
 		"disabled_key_count":             len(blockMap),
 		"model_count":                    len(models),
@@ -134,7 +134,7 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 		"last_24h_calls":                 stats.Default.CallsLast24H(),
 		"hourly_calls":                   stats.Default.CallsLastHour(),
 		"minute_calls":                   stats.Default.CallsLastMinute(),
-		"last_24h_tokens":                stats.Default.TokensLast24H(),
+		"last_24h_tokens":                stats.Default.TokensLast24HTotal(),
 		"hourly_tokens":                  stats.Default.TokensLastHour(),
 		"minute_tokens":                  stats.Default.TokensLastMinute(),
 		"calls_time_series":              callsSeries,

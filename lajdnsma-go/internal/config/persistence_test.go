@@ -448,3 +448,51 @@ func TestLoadAllInvalidFileKeepsSnapshot(t *testing.T) {
 		t.Fatal("LoadAll() 出错时不应替换当前快照")
 	}
 }
+
+func TestLoadPersistedRestoresAliasOrder(t *testing.T) {
+	dir := isolateStorage(t)
+	restoreCurrentSettings(t)
+	writeSettingsFile(t, dir, `{"CLAUDE_MODEL_ALIASES":{"zzz-*":"gemini-2.5-pro","aaa-*":"gemini-2.0-flash"},`+
+		`"RESPONSES_MODEL_ALIASES":{"yyy-*":"gemini-2.5-pro","bbb-*":"gemini-2.0-flash"}}`)
+
+	s := Load()
+	if _, err := LoadPersisted(s); err != nil {
+		t.Fatalf("LoadPersisted: %v", err)
+	}
+	// map 不保序，键序必须从原始 JSON 里补回（select_alias_model 依赖声明序）。
+	assertSliceEqual(t, "ClaudeModelAliasesOrder", s.ClaudeModelAliasesOrder, []string{"zzz-*", "aaa-*"})
+	assertSliceEqual(t, "ResponsesModelAliasesOrder", s.ResponsesModelAliasesOrder, []string{"yyy-*", "bbb-*"})
+}
+
+func TestSaveLoadPersistedKeepsAliasOrder(t *testing.T) {
+	dir := isolateStorage(t)
+	restoreCurrentSettings(t)
+
+	s := Load()
+	s.ClaudeModelAliases = map[string]any{"zzz-*": "gemini-2.5-pro", "aaa-*": "gemini-2.0-flash"}
+	s.ClaudeModelAliasesOrder = []string{"zzz-*", "aaa-*"}
+	Set(s)
+	if err := Save(); err != nil {
+		t.Fatalf("Save() 错误: %v", err)
+	}
+
+	// 落盘顺序必须与声明顺序一致（Go 的 map 编码恒按字典序）。
+	raw, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatalf("读取 settings.json: %v", err)
+	}
+	text := string(raw)
+	zzz, aaa := strings.Index(text, "zzz-*"), strings.Index(text, "aaa-*")
+	if zzz < 0 || aaa < 0 || zzz > aaa {
+		t.Fatalf("settings.json 未保留声明序（zzz=%d aaa=%d）: %s", zzz, aaa, text)
+	}
+
+	restored := Load()
+	if _, err := LoadPersisted(restored); err != nil {
+		t.Fatalf("LoadPersisted: %v", err)
+	}
+	assertSliceEqual(t, "ClaudeModelAliasesOrder", restored.ClaudeModelAliasesOrder, []string{"zzz-*", "aaa-*"})
+	if restored.ClaudeModelAliases["zzz-*"] != "gemini-2.5-pro" {
+		t.Fatalf("aliases = %v", restored.ClaudeModelAliases)
+	}
+}

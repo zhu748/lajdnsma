@@ -423,11 +423,6 @@ func (m *CredentialManager) GetRandomCredentials(ctx context.Context) (*Credenti
 				infoLog(ctx, fmt.Sprintf("使用项目 %s 的内存凭证，来源=%s", entry.ProjectID, entry.Source))
 				return entry.Credential, entry.ProjectID
 			}
-			errorSource := "未知"
-			if entry != nil && entry.Source != "" {
-				errorSource = entry.Source
-			}
-			_ = errorSource
 			warnLog(ctx, fmt.Sprintf("第 %d 个内存凭证缺少凭证对象或项目编号，已跳过", source.originalIndex))
 		}
 	}

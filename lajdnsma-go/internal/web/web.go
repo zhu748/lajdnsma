@@ -19,6 +19,7 @@ import (
 
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/logging"
+	"lajdnsma-go/internal/upstreamerr"
 )
 
 // MaxRequestBodyBytes 对应 Python app/main.py 的 MAX_REQUEST_BODY_BYTES = 50MB。
@@ -249,8 +250,21 @@ type limitedBody struct {
 }
 
 func (b *limitedBody) Read(p []byte) (int, error) {
-	if b.n <= 0 {
+	if b.n < 0 {
 		return 0, errBodyTooLarge
+	}
+	if b.n == 0 {
+		// 恰好读满上限：对齐 Python（middleware.py 只在 received > max 时
+		// 拒绝），还需读出额外数据才算超限；读不到数据则透传 EOF/底层错误。
+		if len(p) == 0 {
+			return 0, nil
+		}
+		n, err := b.r.Read(p[:1])
+		if n > 0 {
+			b.n = -1
+			return 0, errBodyTooLarge
+		}
+		return 0, err
 	}
 	if int64(len(p)) > b.n {
 		p = p[:b.n]
@@ -315,31 +329,39 @@ func corsMiddleware(next http.Handler, origins []string) http.Handler {
 			allowed[o] = true
 		}
 	}
+	// Starlette CORSMiddleware 的预检行为（实测）：允许 → 200 “OK”（text/plain）
+	// + Max-Age 600 + 回显请求头；不允许 → 400 “Disallowed CORS origin”。
 	preflight := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Max-Age", "600")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		origin := r.Header.Get("Origin")
 		if origin == "" {
+			// 无 Origin 的 OPTIONS 不是预检，交给后续路由（Starlette 直接放行）。
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("OK"))
 			return
 		}
 		if !allowAll && !allowed[origin] {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte("Disallowed CORS origin"))
 			return
 		}
 		if allowAll {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		} else {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Vary", "Origin")
 		}
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		if reqHeaders := r.Header.Get("Access-Control-Request-Headers"); reqHeaders != "" {
 			w.Header().Set("Access-Control-Allow-Headers", reqHeaders)
 		}
-		w.Header().Set("Access-Control-Expose-Headers", "X-Request-Id")
-		w.Header().Add("Vary", "Access-Control-Request-Headers")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("OK"))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 			preflight(w, r)
-			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" && (allowAll || allowed[origin]) {
@@ -355,20 +377,22 @@ func corsMiddleware(next http.Handler, origins []string) http.Handler {
 	})
 }
 
-// recoveryMiddleware 对应 app/main.py 的全局 Exception handler：
-// 500 {"error":{"message":"Internal Server Error. Please retry later.","type":"internal_error"}}。
+// recoveryMiddleware 对应 app/main.py:253-266 的全局 Exception handler：
+// 500 平铺 ErrorResponse.model_dump()
+// {"message":"Internal Server Error. Please retry later.","type":"internal_error","param":null,"code":null}。
 func recoveryMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
-				logging.Errorf(r.Context(), fmt.Sprintf("未捕获的异常: %v", rec))
+				// main.py:256-258：先 translate_error 再入日志（正文固定为通用 500）。
+				logging.Errorf(r.Context(), fmt.Sprintf("未处理异常：%s", upstreamerr.Translate(fmt.Sprintf("%v", rec))))
 				if rw, ok := w.(*responseRecorder); ok && rw.wroteHeader {
 					// 流式响应已开始，无法再改写状态码。
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":{"message":"Internal Server Error. Please retry later.","type":"internal_error"}}`))
+				_, _ = w.Write([]byte(`{"message":"Internal Server Error. Please retry later.","type":"internal_error","param":null,"code":null}`))
 			}
 		}()
 		next.ServeHTTP(w, r)

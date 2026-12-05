@@ -24,8 +24,6 @@ import (
 const (
 	ConnectTimeout = 10 * time.Second
 	ReadTimeout    = 300 * time.Second
-	WriteTimeout   = 60 * time.Second
-	PoolTimeout    = 10 * time.Second
 )
 
 // Default 是进程级共享客户端。

@@ -85,6 +85,7 @@ func (h *Handler) runAPIKeyTest(keys []string) {
 			logging.Infof(ctx, fmt.Sprintf("API密钥 %s 有效", redact.KeyHexID(key)))
 		case keypool.ProbeRejected:
 			rejected = append(rejected, key)
+			logging.Warnf(ctx, fmt.Sprintf("API密钥 %s 无效", redact.KeyHexID(key)))
 		}
 		p.update(func(s *testProgressSnapshot) {
 			s.Completed++
@@ -113,6 +114,17 @@ func (h *Handler) runAPIKeyTest(keys []string) {
 		s.GeminiAPIKeys = strings.Join(finalKeys, ",")
 		s.InvalidAPIKeys = strings.Join(dedupeStrings(append(invalid, rejected...)), ",")
 	})
+	// save_settings()：检测结果落盘（重启后仍然生效）。
+	if err := config.Save(); err != nil {
+		logging.Warnf(ctx, fmt.Sprintf("保存设置失败: %v", err))
+	}
+	// Python finally 段（api_keys.py:147-171）会清空冷却 / 禁用登记 /
+	// 失败类别；Go 的探测语义是三态（ProbeUnverified），冷却与禁用登记
+	// 只在拿到确定性结论时才变化——面板探测（models 列表）无法证伪
+	// 生成接口的 401/403 或限流，因此保留既有状态（见 TestKeyDetection
+	// PreservesUnverifiedState 与 docs/PARITY.md 的差异记录）。
+	// 密钥栈仍按 Python 的 _reset_key_stack() 无条件重建。
+	h.resetKeyStack()
 	h.keyUpdateMu.Unlock()
 	if len(gemini.GetAvailableModels()) == 0 && len(valid) > 0 {
 		h.refreshAvailableModels(ctx, valid,
@@ -122,8 +134,8 @@ func (h *Handler) runAPIKeyTest(keys []string) {
 			"获取可用模型列表时发生错误: {error}")
 	}
 	progress := p.snapshot()
-	logging.Infof(ctx, fmt.Sprintf("API密钥检测完成。有效密钥: %d，无效密钥: %d，暂未确认: %d",
-		progress.Valid, progress.Invalid, progress.Unverified))
+	logging.Infof(ctx, fmt.Sprintf("API密钥检测完成。有效密钥: %d，无效密钥: %d",
+		progress.Valid, progress.Invalid))
 }
 
 // keys 返回密钥池（New 已保证非 nil）。

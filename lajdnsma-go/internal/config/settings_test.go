@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"reflect"
 	"testing"
 )
@@ -409,10 +410,17 @@ func TestUpdateKeepsConcurrentChanges(t *testing.T) {
 	}
 }
 
-func TestEmptyWebPasswordUsesAPIPassword(t *testing.T) {
+func TestWebPasswordFallbackSemantics(t *testing.T) {
 	t.Setenv("PASSWORD", "local-password")
+	// 未设置 WEB_PASSWORD → 回退 PASSWORD（settings.py:23 env_str 默认值）。
 	t.Setenv("WEB_PASSWORD", "")
+	os.Unsetenv("WEB_PASSWORD")
 	if !Load().WebPasswordMatches("local-password") {
-		t.Fatal("空 WEB_PASSWORD 应使用 PASSWORD")
+		t.Fatal("未设置 WEB_PASSWORD 应回退 PASSWORD")
+	}
+	// 显式设为空串 → 保持空串（Python fail-closed：面板密码为空无法登录）。
+	t.Setenv("WEB_PASSWORD", "")
+	if pw := Load().WebPassword; pw != "" {
+		t.Fatalf("显式空 WEB_PASSWORD 应保持空串，得到 %q", pw)
 	}
 }

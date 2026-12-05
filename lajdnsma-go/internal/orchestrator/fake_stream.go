@@ -72,9 +72,16 @@ func (rt *Runtime) generateFakeStreamResponse(ctx context.Context, req *core.Req
 // runFakeStreamBatchUntilSuccess 对应 fake_stream_batch_runner.run_fake_stream_batch_until_success。
 func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *keyedBatch, pending []*keyedTask, req *core.Request, isGemini bool, emptyCount int, interval float64, target streamTarget) batchOutcome {
 	outcome := batchOutcome{emptyResponseCount: emptyCount, remaining: pending}
-	keepalive := core.SSEData(keepalivePayload(req, isGemini))
-	if err := target.onChunk(nil, keepalive); err != nil {
-		batch.cancelPending()
+	// Python 每次发送都重新构造 keepalive chunk（新的随机 id/created，
+	// fake_stream_batch_runner.py:24-42），不复用同一帧。
+	sendKeepalive := func() bool {
+		if err := target.onChunk(nil, core.SSEData(keepalivePayload(req, isGemini))); err != nil {
+			batch.cancelPending()
+			return false
+		}
+		return true
+	}
+	if !sendKeepalive() {
 		return outcome
 	}
 	current := pending
@@ -87,8 +94,7 @@ func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *ke
 			return outcome
 		}
 		if timedOut {
-			if err := target.onChunk(nil, keepalive); err != nil {
-				batch.cancelPending()
+			if !sendKeepalive() {
 				return outcome
 			}
 			continue

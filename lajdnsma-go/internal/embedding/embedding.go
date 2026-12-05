@@ -118,11 +118,21 @@ func ParseEmbeddingRequest(payload map[string]any) (*EmbeddingRequest, error) {
 		})
 	}
 
-	// input: str | list[str]，min_length=1
-	input, hasInput := payload["input"]
+	// input: str | list[str]，min_length=1（pydantic 2.14.3 实测错误形状）
+	input := payload["input"]
 	switch value := input.(type) {
 	case nil:
-		add("missing", "input", "Field required", withoutKey(payload, "input"))
+		if _, has := payload["input"]; !has {
+			add("missing", "input", "Field required", withoutKey(payload, "input"))
+		} else {
+			// 显式 null：Union 两分支各报一条（string_type + list_type）。
+			errs = append(errs,
+				map[string]any{"type": "string_type", "loc": []any{"body", "input", "str"},
+					"msg": "Input should be a valid string", "input": input},
+				map[string]any{"type": "list_type", "loc": []any{"body", "input", "list[str]"},
+					"msg": "Input should be a valid list", "input": input},
+			)
+		}
 	case string:
 		// Union[str, List[str]] 的长度约束：pydantic 对两个分支都用同一文案（field_type 为 Value）。
 		if len([]rune(value)) < 1 {
@@ -133,30 +143,34 @@ func ParseEmbeddingRequest(payload map[string]any) (*EmbeddingRequest, error) {
 		if len(value) < 1 {
 			addTooShort(value)
 		}
+		strBranchReported := false
 		for i, item := range value {
 			if _, ok := item.(string); !ok {
-				// pydantic 对 Union 的两个分支各报一条：str 分支以整个列表为 input，list[str] 分支定位到元素。
-				errs = append(errs,
-					map[string]any{
-						"type":  "string_type",
-						"loc":   []any{"body", "input", "str"},
-						"msg":   "Input should be a valid string",
-						"input": value,
-					},
-					map[string]any{
-						"type":  "string_type",
-						"loc":   []any{"body", "input", "list[str]", i},
-						"msg":   "Input should be a valid string",
-						"input": item,
-					},
-				)
+				// pydantic smart-union：str 分支只报一条（以整个列表为
+				// input），list[str] 分支逐元素定位。
+				if !strBranchReported {
+					strBranchReported = true
+					errs = append(errs, map[string]any{
+						"type": "string_type", "loc": []any{"body", "input", "str"},
+						"msg": "Input should be a valid string", "input": value,
+					})
+				}
+				errs = append(errs, map[string]any{
+					"type": "string_type", "loc": []any{"body", "input", "list[str]", i},
+					"msg": "Input should be a valid string", "input": item,
+				})
 			}
 		}
 		request.Input = value
 	default:
-		add("string_type", "input", "Input should be a valid string", input)
+		// 非 str 非 list：Union 两分支各报一条。
+		errs = append(errs,
+			map[string]any{"type": "string_type", "loc": []any{"body", "input", "str"},
+				"msg": "Input should be a valid string", "input": input},
+			map[string]any{"type": "list_type", "loc": []any{"body", "input", "list[str]"},
+				"msg": "Input should be a valid list", "input": input},
+		)
 	}
-	_ = hasInput
 
 	// model: str（必填）
 	if model, ok := payload["model"]; !ok {
@@ -168,10 +182,15 @@ func ParseEmbeddingRequest(payload map[string]any) (*EmbeddingRequest, error) {
 	}
 
 	// encoding_format: Literal["float", "base64"] = "float"
-	if raw, ok := payload["encoding_format"]; ok && raw != nil {
+	// 显式 null 同样报 literal_error（pydantic 实测：None 不匹配字面量）。
+	if raw, ok := payload["encoding_format"]; ok {
 		text, isStr := raw.(string)
 		if !isStr || (text != "float" && text != "base64") {
-			add("literal_error", "encoding_format", "Input should be 'float' or 'base64'", raw)
+			errs = append(errs, map[string]any{
+				"type": "literal_error", "loc": []any{"body", "encoding_format"},
+				"msg": "Input should be 'float' or 'base64'", "input": raw,
+				"ctx": map[string]any{"expected": "'float' or 'base64'"},
+			})
 		} else {
 			request.EncodingFormat = text
 		}
@@ -299,15 +318,6 @@ func encodeBase64Float32(values []any) string {
 	return base64.StdEncoding.EncodeToString(buf)
 }
 
-// CreateEmbeddingsWithKey 对应 create_embeddings_with_key。
-func CreateEmbeddingsWithKey(ctx context.Context, keys *keypool.Pool, request *EmbeddingRequest) (*EmbeddingResponse, error) {
-	apiKey, ok := keys.GetAvailableKey()
-	if !ok || apiKey == "" {
-		return nil, &RequestError{StatusCode: http.StatusUnauthorized, Detail: "Unauthorized: No available API keys"}
-	}
-	return NewClient(apiKey).CreateEmbeddings(ctx, request)
-}
-
 // vectorBody 对应 _vector_body：请求体必须是含非空 model 的 JSON 对象。
 func vectorBody(payload map[string]any) error {
 	if payload == nil {
@@ -406,15 +416,22 @@ func HandleVectorInsert(ctx context.Context, payload map[string]any, keys *keypo
 
 // ErrorBody 把 embedding 包的错误转成 HTTP 状态码与响应体（与 Python 的 HTTPException 一致）。
 func ErrorBody(err error) (int, map[string]any) {
+	return ErrorBodyWith(err, "An unexpected error occurred. Please try again later.")
+}
+
+// ErrorBodyWith 同 ErrorBody，但未预期错误使用端点各自的兜底文案
+// （embedding_routes.py:49-50/84-85/116-117：“An unexpected error occurred” /
+// “…during vector query” / “…during vector insert”）。
+func ErrorBodyWith(err error, serverErr string) (int, map[string]any) {
 	switch e := err.(type) {
 	case *RequestError:
 		return e.StatusCode, map[string]any{"detail": e.Detail}
 	case *ValidationError:
 		return http.StatusUnprocessableEntity, map[string]any{"detail": e.Detail}
 	case *UpstreamStatusError:
-		return http.StatusInternalServerError, map[string]any{"detail": "An unexpected error occurred. Please try again later."}
+		return http.StatusInternalServerError, map[string]any{"detail": serverErr}
 	}
-	return http.StatusInternalServerError, map[string]any{"detail": "An unexpected error occurred. Please try again later."}
+	return http.StatusInternalServerError, map[string]any{"detail": serverErr}
 }
 
 // withoutKey 返回去掉某个键后的请求体副本：pydantic 的 missing 错误以“去掉缺失字段的对象”作为 input。

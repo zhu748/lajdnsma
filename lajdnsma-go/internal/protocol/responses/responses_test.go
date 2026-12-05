@@ -191,6 +191,16 @@ func wantRequestError(t *testing.T, err error, status int, detail string) {
 
 // ---------- ConvertRequest ----------
 
+func testFromGemini(rc *core.GeminiResponse, model string) map[string]any {
+	chat := openai.FromGeminiContext(context.Background(), rc, model, false)
+	return openai.OpenAIChatToResponseAPI(chat, nil)
+}
+
+func testFromGeminiWithRequest(rc *core.GeminiResponse, model string, payload map[string]any) map[string]any {
+	chat := openai.FromGeminiContext(context.Background(), rc, model, false)
+	return openai.OpenAIChatToResponseAPI(chat, payload)
+}
+
 func TestConvertRequestInputString(t *testing.T) {
 	withAvailableModels(t)
 	req, err := ConvertRequest(context.Background(), map[string]any{"model": "gpt-4.1", "input": "Hello"})
@@ -586,7 +596,7 @@ func TestFromGeminiTextAndThinking(t *testing.T) {
 		map[string]any{"text": "Let me think", "thought": true},
 		map[string]any{"text": "Hello"},
 	}, "STOP", map[string]any{"promptTokenCount": 3, "candidatesTokenCount": 4, "totalTokenCount": 7, "thoughtsTokenCount": 2})
-	out := FromGemini(rc, "gemini-2.5-pro")
+	out := testFromGemini(rc, "gemini-2.5-pro")
 
 	wantPrefix(t, out["id"], "resp_", "id")
 	if len(out["id"].(string)) != len("resp_")+30 {
@@ -660,7 +670,7 @@ func TestFromGeminiFunctionCallAndEcho(t *testing.T) {
 		"parallel_tool_calls":  true,
 		"previous_response_id": nil,
 	}
-	out := FromGeminiWithRequest(rc, "gemini-2.5-flash", payload)
+	out := testFromGeminiWithRequest(rc, "gemini-2.5-flash", payload)
 	wantString(t, out["status"], "completed", "status")
 	wantString(t, out["model"], "gemini-2.5-flash", "model")
 
@@ -701,22 +711,22 @@ func TestFromGeminiFunctionCallAndEcho(t *testing.T) {
 }
 
 func TestFromGeminiIncompleteAndEmpty(t *testing.T) {
-	out := FromGemini(gemini([]any{map[string]any{"text": "Truncated"}}, "MAX_TOKENS", nil), "m")
+	out := testFromGemini(gemini([]any{map[string]any{"text": "Truncated"}}, "MAX_TOKENS", nil), "m")
 	wantString(t, out["status"], "incomplete", "status")
 	wantString(t, jsonOf(t, out["incomplete_details"]), `{"reason":"max_output_tokens"}`, "incomplete_details")
 	wantString(t, sub(t, out, "output", "0", "status"), "incomplete", "output[0].status")
 
-	out = FromGemini(gemini([]any{map[string]any{"text": "x"}}, "SAFETY", nil), "m")
+	out = testFromGemini(gemini([]any{map[string]any{"text": "x"}}, "SAFETY", nil), "m")
 	wantString(t, out["status"], "incomplete", "status")
 	wantString(t, jsonOf(t, out["incomplete_details"]), `{"reason":"content_filter"}`, "incomplete_details")
 
 	// 空响应：没有 message 项，输出为空列表。
-	out = FromGemini(gemini(nil, "", nil), "m")
+	out = testFromGemini(gemini(nil, "", nil), "m")
 	wantString(t, jsonOf(t, out["output"]), `[]`, "output")
 	wantString(t, out["status"], "completed", "status")
 
 	// model 为空时沿用响应自身的模型名。
-	out = FromGemini(gemini([]any{map[string]any{"text": "x"}}, "STOP", nil), "")
+	out = testFromGemini(gemini([]any{map[string]any{"text": "x"}}, "STOP", nil), "")
 	wantString(t, out["model"], "gemini", "model")
 }
 

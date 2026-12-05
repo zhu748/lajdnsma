@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"sync"
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
@@ -12,6 +13,15 @@ import (
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/ratelimit"
 )
+
+// streamBufPool 复用流式转发的读取缓冲：每条并发流原本都要独立分配 32 KiB，
+// 高并发时纯属浪费（io.Pipe 的 Read 一次只返回一个写入片段，通常远小于该值）。
+var streamBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, 32*1024)
+		return &buf
+	},
+}
 
 // Result 是处理器的统一返回：要么是完整响应体，要么是流式读取器。
 type Result struct {
@@ -113,11 +123,12 @@ func writeResult(w http.ResponseWriter, res *Result) {
 			w.WriteHeader(res.StatusCode)
 		}
 		flusher, _ := w.(http.Flusher)
-		buf := make([]byte, 32*1024)
+		buf := streamBufPool.Get().(*[]byte)
+		defer streamBufPool.Put(buf)
 		for {
-			n, err := res.Stream.Read(buf)
+			n, err := res.Stream.Read(*buf)
 			if n > 0 {
-				if _, werr := w.Write(buf[:n]); werr != nil {
+				if _, werr := w.Write((*buf)[:n]); werr != nil {
 					return
 				}
 				if flusher != nil {

@@ -68,9 +68,10 @@ func DecreaseConcurrency(current, decreaseBy int) int {
 	return v
 }
 
-// ReachedEmptyResponseLimit 对应 reached_empty_response_limit。
+// ReachedEmptyResponseLimit 对应 reached_empty_response_limit
+// （retry_state.py:102-103）：裸 >= 比较，无 count>0 守卫。
 func ReachedEmptyResponseLimit(emptyResponseCount, maxEmptyResponses int) bool {
-	return emptyResponseCount > 0 && emptyResponseCount >= maxEmptyResponses
+	return emptyResponseCount >= maxEmptyResponses
 }
 
 // LogConcurrencyIncrease 对应 log_concurrency_increase。

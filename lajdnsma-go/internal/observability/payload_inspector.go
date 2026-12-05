@@ -338,8 +338,8 @@ func inspectResponsesObject(obs *PayloadObservation, payload map[string]any) {
 		obs.TextOps = append(obs.TextOps, TextOp{Text: strings.Join(reasoning, ""), IsThinking: true, Replace: true})
 	}
 	finish := any(nil)
-	if truthy(payload["incomplete_details"]) {
-		finish = core.GetMap(core.AsMap(payload["incomplete_details"]), "reason")["reason"]
+	if idm := core.AsMap(payload["incomplete_details"]); idm != nil {
+		finish = idm["reason"]
 	}
 	if !truthy(finish) {
 		finish = payload["status"]
@@ -436,12 +436,12 @@ func InspectPayloadInto(payload any, stream bool, obs *PayloadObservation) *Payl
 				}
 			}
 		}
-	case "message-start":
+	case "message_start":
 		InspectPayloadInto(m["message"], false, obs)
 	case "message_delta":
 		var stop any
-		if truthy(m["delta"]) {
-			stop = core.GetMap(core.AsMap(m["delta"]), "stop_reason")["stop_reason"]
+		if dm := core.AsMap(m["delta"]); dm != nil {
+			stop = dm["stop_reason"]
 		}
 		if truthy(stop) {
 			obs.FinishReason = pyStr(stop)

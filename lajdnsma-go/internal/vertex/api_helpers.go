@@ -81,7 +81,13 @@ func createGenerationConfig(request *core.ChatCompletionRequest) (map[string]any
 		generationConfig["top_k"] = *request.TopK
 	}
 	if request.Stop != nil {
-		generationConfig["stop_sequences"] = request.Stop
+		// 字符串 stop 归一为列表（主应用链路在 buildVertexRequest 已归一；
+		// 此处兜底 standalone 形态，避免把非法标量类型发给上游）。
+		if stop, isStr := request.Stop.(string); isStr {
+			generationConfig["stop_sequences"] = []string{stop}
+		} else {
+			generationConfig["stop_sequences"] = request.Stop
+		}
 	}
 	if request.Seed != nil {
 		generationConfig["seed"] = *request.Seed
@@ -284,7 +290,11 @@ func baseFakeStreamEngine(ctx context.Context, writer io.Writer, response map[st
 
 // geminiFakeStreamGenerator 对应 gemini_fake_stream_generator：
 // 后台非流式调用 + keepalive 心跳 + 分块回放。
-func (m *Manager) geminiFakeStreamGenerator(ctx context.Context, writer io.Writer, client *vertexClient, modelForAPICall string, body map[string]any, request *core.ChatCompletionRequest, prefillEcho string) error {
+// 引擎（_base_fake_stream_engine）在生成器内部恒以 is_auto_attempt=True 调用
+// （api_helpers.py:290），因此引擎错误不写帧、由外层 except 决定：
+// 直连（is_auto_attempt=False）时写 500 “Upstream service error during
+// streaming.” 帧 + [DONE]；auto 尝试静默截断。
+func (m *Manager) geminiFakeStreamGenerator(ctx context.Context, writer io.Writer, client *vertexClient, modelForAPICall string, body map[string]any, request *core.ChatCompletionRequest, prefillEcho string, isAutoAttempt bool) error {
 	infoLog(ctx, fmt.Sprintf("准备 Gemini 伪流式请求：模型=%s，上游模型=%s", request.Model, modelForAPICall))
 	responseID := stealth.GenOpenAIChunkID()
 	createdTS := time.Now().Unix()
@@ -300,7 +310,9 @@ func (m *Manager) geminiFakeStreamGenerator(ctx context.Context, writer io.Write
 	})
 	if err != nil {
 		errorLog(ctx, fmt.Sprintf("Gemini 伪流式响应处理出错，模型=%s，错误=%s: %v", request.Model, typeName(err), err))
-		writeErrorFrames(writer)
+		if !isAutoAttempt {
+			writeErrorFrames(writer)
+		}
 		return nil
 	}
 
@@ -330,6 +342,11 @@ func (m *Manager) geminiFakeStreamGenerator(ctx context.Context, writer io.Write
 	})
 	if baseErr != nil {
 		errorLog(ctx, fmt.Sprintf("Gemini 伪流式引擎出错，模型=%s，错误=%s: %v", request.Model, typeName(baseErr), baseErr))
+		if !isAutoAttempt {
+			// 引擎 re-raise → 外层 except（api_helpers.py:296-306）。
+			errorLog(ctx, fmt.Sprintf("Gemini 伪流式响应处理出错，模型=%s，错误=%s: %v", request.Model, typeName(baseErr), baseErr))
+			writeErrorFrames(writer)
+		}
 	}
 	return nil
 }
@@ -510,7 +527,7 @@ func (m *Manager) executeGeminiCall(ctx context.Context, client *vertexClient, m
 	if request.Stream {
 		if fakeStreamingEnabled {
 			return m.streamResult(ctx, func(streamCtx context.Context, writer io.Writer) error {
-				return m.geminiFakeStreamGenerator(streamCtx, writer, client, modelToCall, body, request, prefillEcho)
+				return m.geminiFakeStreamGenerator(streamCtx, writer, client, modelToCall, body, request, prefillEcho, isAutoAttempt)
 			}, nil), nil
 		}
 		return m.streamResult(ctx, func(streamCtx context.Context, writer io.Writer) error {

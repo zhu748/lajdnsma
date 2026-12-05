@@ -169,12 +169,20 @@ func (m *Manager) Init(ctx context.Context) (err error) {
 		infoLog(ctx, "GOOGLE_CREDENTIALS_JSON 未配置或为空")
 	}
 
+	// P1-6：启动预热模型配置缓存（vertex_ai_init.py:66-79）。
+	infoLog(ctx, "启动时预热模型配置缓存")
+	if m.RefreshModelsConfigCache(ctx) {
+		infoLog(ctx, "模型配置缓存预热成功")
+	} else {
+		warnLog(ctx, "启动预热模型配置失败，将在首次请求时延迟加载")
+	}
+
+	// P1-5：Python 对 refresh 失败无 express 例外（vertex_ai_init.py:141-146）
+	//——express-only（无 SA 凭证）同样返回失败，由调用方记
+	// “备用 Vertex 客户端初始化失败，后续请求可能不可用” 并继续服务。
 	if !manager.refreshCredentialsList(ctx) {
-		if cfg.EnableVertex && len(cfg.ExpressAPIKeys) == 0 {
-			errorLog(ctx, "处理完全部来源后仍无可用凭证")
-			return ErrNoCredentials
-		}
-		return nil
+		errorLog(ctx, "处理完全部来源后仍无可用凭证")
+		return ErrNoCredentials
 	}
 
 	totalCreds := manager.GetTotalCredentials()

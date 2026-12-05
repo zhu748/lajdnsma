@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -56,7 +57,7 @@ func (h *Handler) Models(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) claudeModels(w http.ResponseWriter, available []string) {
 	s := h.settings()
-	writeModelList(w, buildClaudeModelList(available, s.WhitelistModels, s.BlockedModels, s.ClaudeModelAliases, s.ClaudeDefaultModel))
+	writeModelList(w, buildClaudeModelList(available, s.WhitelistModels, s.BlockedModels, s.ClaudeModelAliases, s.ClaudeModelAliasesOrder, s.ClaudeDefaultModel))
 }
 
 func (h *Handler) vertexModels(w http.ResponseWriter, r *http.Request, claude bool) {
@@ -66,7 +67,8 @@ func (h *Handler) vertexModels(w http.ResponseWriter, r *http.Request, claude bo
 	}
 	models, err := h.deps.ListVertexModels(r.Context())
 	if err != nil {
-		WriteDetail(w, http.StatusInternalServerError, "An unexpected error occurred. Please try again later.")
+		// 上游失败 → 未处理异常 → app/main.py:253-266 全局兜底形状。
+		WriteInternalError(w, fmt.Sprintf("列出 Vertex 模型失败: %v", err))
 		return
 	}
 	if claude {
@@ -93,7 +95,8 @@ func (h *Handler) geminiNativeModels(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	payload, err := gemini.NewClientForKey(key).ListNativeModels(r.Context(), key, query.Get("pageSize"), query.Get("pageToken"))
 	if err != nil {
-		WriteDetail(w, http.StatusInternalServerError, "An unexpected error occurred. Please try again later.")
+		// 上游失败 → 未处理异常 → app/main.py:253-266 全局兜底形状。
+		WriteInternalError(w, fmt.Sprintf("列出原生模型失败: %v", err))
 		return
 	}
 	WriteJSON(w, http.StatusOK, "application/json", mustJSON(payload))
@@ -137,21 +140,42 @@ func BuildAistudioModelList(available, whitelist, blocked []string) map[string]a
 	return map[string]any{"object": "list", "data": data}
 }
 
+// orderedAliasKeys 返回别名表的键：先按声明的键序（Python dict 插入序），
+// 未覆盖到的键按字符串排序补在后面，保证输出顺序稳定。
+func orderedAliasKeys(aliases map[string]any, order []string) []string {
+	out := make([]string, 0, len(aliases))
+	seen := make(map[string]struct{}, len(aliases))
+	for _, alias := range order {
+		if _, ok := aliases[alias]; !ok {
+			continue
+		}
+		if _, dup := seen[alias]; dup {
+			continue
+		}
+		seen[alias] = struct{}{}
+		out = append(out, alias)
+	}
+	rest := make([]string, 0, len(aliases))
+	for alias := range aliases {
+		if _, dup := seen[alias]; dup {
+			continue
+		}
+		rest = append(rest, alias)
+	}
+	slices.Sort(rest)
+	return append(out, rest...)
+}
+
 // buildClaudeModelList 对应 model_handlers.py:build_claude_model_list。
 // 优先返回别名（不含通配符且目标在可用列表里）；没有别名时退回默认模型或完整列表。
-func buildClaudeModelList(available, whitelist, blocked []string, aliases map[string]any, defaultModel string) map[string]any {
+func buildClaudeModelList(available, whitelist, blocked []string, aliases map[string]any, aliasOrder []string, defaultModel string) map[string]any {
 	filtered := filterModels(available, whitelist, blocked)
 	inFiltered := make(map[string]bool, len(filtered))
 	for _, name := range filtered {
 		inFiltered[name] = true
 	}
 	aliasModels := make([]string, 0, len(aliases))
-	aliasKeys := make([]string, 0, len(aliases))
-	for alias := range aliases {
-		aliasKeys = append(aliasKeys, alias)
-	}
-	slices.Sort(aliasKeys)
-	for _, alias := range aliasKeys {
+	for _, alias := range orderedAliasKeys(aliases, aliasOrder) {
 		if strings.Contains(alias, "*") {
 			continue
 		}

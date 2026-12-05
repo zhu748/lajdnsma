@@ -22,12 +22,8 @@ func MarshalJSON(v any) ([]byte, error) {
 	if err := enc.Encode(v); err != nil {
 		return nil, err
 	}
-	// Python json.dumps 不转义 U+2028/U+2029，encoding/json 会；还原以保持字节一致。
-	unescaped := bytes.ReplaceAll(buf.Bytes(), []byte(`\u2028`), []byte("\u2028"))
-	unescaped = bytes.ReplaceAll(unescaped, []byte(`\u2029`), []byte("\u2029"))
-	buf.Reset()
-	buf.Write(unescaped)
-	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+	out := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	return unescapeLineSeparators(out), nil
 }
 
 // MarshalIndent 对应 json.dumps(indent=4, ensure_ascii=False)。
@@ -39,7 +35,61 @@ func MarshalIndent(v any) string {
 	if err := enc.Encode(v); err != nil {
 		return fmt.Sprintf("%v", v)
 	}
-	return strings.TrimRight(buf.String(), "\n")
+	out := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	return string(unescapeLineSeparators(out))
+}
+
+// unescapeLineSeparators 把 encoding/json 产出的 `\u2028` / `\u2029` 还原成
+// 对应的原始字符——Python json.dumps(ensure_ascii=False) 不转义这两个字符。
+//
+// 注意必须判断反斜杠的奇偶性：载荷里若本来就含有字面文本 `\u2028`
+// （例如模型输出或工具参数里的一段文本），encoding/json 会把它编码成
+// `\\u2028`，此时 `\u2028` 前面的反斜杠已被转义，不能当作转义序列还原，
+// 否则会生成非法 JSON（`\` + 裸 U+2028）。无匹配时直接返回入参切片，不分配。
+func unescapeLineSeparators(b []byte) []byte {
+	first := -1
+	for i := 0; i+5 < len(b); i++ {
+		if b[i] != '\\' || b[i+1] != 'u' || b[i+2] != '2' || b[i+3] != '0' || b[i+4] != '2' {
+			continue
+		}
+		if b[i+5] != '8' && b[i+5] != '9' {
+			continue
+		}
+		// 统计紧邻其前的连续反斜杠数量：奇数表示这个反斜杠本身已被转义。
+		n := 0
+		for j := i - 1; j >= 0 && b[j] == '\\'; j-- {
+			n++
+		}
+		if n%2 == 0 {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return b
+	}
+	out := make([]byte, 0, len(b))
+	out = append(out, b[:first]...)
+	for i := first; i < len(b); {
+		if i+5 < len(b) && b[i] == '\\' && b[i+1] == 'u' && b[i+2] == '2' && b[i+3] == '0' && b[i+4] == '2' && (b[i+5] == '8' || b[i+5] == '9') {
+			n := 0
+			for j := i - 1; j >= 0 && b[j] == '\\'; j-- {
+				n++
+			}
+			if n%2 == 0 {
+				if b[i+5] == '8' {
+					out = append(out, 0xe2, 0x80, 0xa8) // U+2028 LINE SEPARATOR
+				} else {
+					out = append(out, 0xe2, 0x80, 0xa9) // U+2029 PARAGRAPH SEPARATOR
+				}
+				i += 6
+				continue
+			}
+		}
+		out = append(out, b[i])
+		i++
+	}
+	return out
 }
 
 // Unmarshal 把 JSON 解析为通用 any 结构（数字统一为 float64）。
@@ -220,7 +270,9 @@ func (r *ChatCompletionRequest) UnmarshalJSON(b []byte) error {
 		ExposeReasoning     json.RawMessage `json:"expose_reasoning"`
 	}
 	if err := json.Unmarshal(b, &extra); err == nil {
-		if r.MaxTokens == nil {
+		// AliasChoices 语义：max_completion_tokens 优先于 max_tokens
+		//（pydantic 按别名顺序取第一个命中的值）。
+		if extra.MaxCompletionTokens != nil {
 			r.MaxTokens = extra.MaxCompletionTokens
 		}
 		// 显式 false 同样算“提供了该字段”，只有缺省或 null 才表示未提供。

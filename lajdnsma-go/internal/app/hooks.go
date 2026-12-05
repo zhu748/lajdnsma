@@ -62,11 +62,39 @@ func init() {
 
 // buildVertexRequest 对应 vertex_request_adapter.build_vertex_openai_request：
 // 把 OpenAI 请求包装为 format_type="vertex" 的 core.Request。
+// 主应用链路显式透传 pydantic 模型默认值（schemas.py:8-21：temperature=0.7、
+// presence_penalty=0.0、frequency_penalty=0.0、n=1、tool_choice="auto"）并把
+// 字符串 stop 归一成列表（vertex_request_adapter.py:18-19）——这些字段在
+// Go 里是指针（nil=未提供），不补默认值会让 Vertex 落到自己的默认
+// （temperature=1.0、n=None），改变采样行为。
 func buildVertexRequest(req *core.ChatCompletionRequest) *core.Request {
 	if req == nil {
 		return nil
 	}
-	out := core.NewOpenAIRequest(req)
+	normalized := *req
+	if normalized.Temperature == nil {
+		v := 0.7
+		normalized.Temperature = &v
+	}
+	if normalized.PresencePenalty == nil {
+		v := 0.0
+		normalized.PresencePenalty = &v
+	}
+	if normalized.FrequencyPenalty == nil {
+		v := 0.0
+		normalized.FrequencyPenalty = &v
+	}
+	if normalized.N == nil {
+		v := 1
+		normalized.N = &v
+	}
+	if normalized.ToolChoice == nil {
+		normalized.ToolChoice = "auto"
+	}
+	if stop, isStr := normalized.Stop.(string); isStr {
+		normalized.Stop = []string{stop}
+	}
+	out := core.NewOpenAIRequest(&normalized)
 	out.FormatType = "vertex"
 	return out
 }

@@ -80,10 +80,12 @@ func itoa(v uint64) string {
 	return string(buf[i:])
 }
 
+// keyStringPattern 在热路径（日志脱敏）上复用，避免每次调用重新编译。
+var keyStringPattern = regexp.MustCompile(`AIza[A-Za-z0-9_-]{30,}|AQ\.[A-Za-z0-9_-]{20,}`)
+
 // SanitizeKeyString 把文本中出现的 Google 密钥替换为 key#hex 标识。
 func SanitizeKeyString(text string) string {
-	re := regexp.MustCompile(`AIza[A-Za-z0-9_-]{30,}|AQ\.[A-Za-z0-9_-]{20,}`)
-	return re.ReplaceAllStringFunc(text, func(m string) string { return KeyHexID(m) })
+	return keyStringPattern.ReplaceAllStringFunc(text, func(m string) string { return KeyHexID(m) })
 }
 
 // SanitizeHeaders 返回脱敏后的请求头副本。

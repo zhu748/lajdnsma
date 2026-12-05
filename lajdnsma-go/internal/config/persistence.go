@@ -62,6 +62,80 @@ func UpdateAndSave(fn func(*Settings)) error {
 	return nil
 }
 
+// orderedDict 让 JSON 编码器按给定键序输出对象。
+//
+// Go 的 map 编码恒按字典序，而 Python 的 json.dump 保留 dict 插入序；别名表的
+// 顺序决定 select_alias_model 取哪个通配模式，落盘时必须保序。
+type orderedDict struct {
+	keys   []string
+	values map[string]any
+}
+
+func (o orderedDict) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	written := 0
+	emit := func(key string, value any) error {
+		encodedKey, err := marshalNoEscape(key)
+		if err != nil {
+			return err
+		}
+		encodedValue, err := marshalNoEscape(value)
+		if err != nil {
+			return err
+		}
+		if written > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(encodedKey)
+		buf.WriteByte(':')
+		buf.Write(encodedValue)
+		written++
+		return nil
+	}
+	seen := make(map[string]struct{}, len(o.keys))
+	for _, key := range o.keys {
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		value, ok := o.values[key]
+		if !ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		if err := emit(key, value); err != nil {
+			return nil, err
+		}
+	}
+	// 键序未覆盖的键按字典序补后，保证不丢数据。
+	rest := make([]string, 0, len(o.values))
+	for key := range o.values {
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		rest = append(rest, key)
+	}
+	sort.Strings(rest)
+	for _, key := range rest {
+		if err := emit(key, o.values[key]); err != nil {
+			return nil, err
+		}
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+// marshalNoEscape 与 saveSettings 的外层编码器一致：不转义 HTML 字符。
+func marshalNoEscape(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
 func saveSettings(s *Settings) error {
 	if !s.EnableStorage {
 		return nil
@@ -81,6 +155,13 @@ func saveSettings(s *Settings) error {
 		}
 		if fv, ok := v.(float64); ok {
 			v = pyFloat(fv)
+		}
+		// 别名表的键序有语义，Go 的 map 编码恒按字典序，这里换成保序输出。
+		switch name {
+		case "CLAUDE_MODEL_ALIASES":
+			v = orderedDict{keys: s.ClaudeModelAliasesOrder, values: s.ClaudeModelAliases}
+		case "RESPONSES_MODEL_ALIASES":
+			v = orderedDict{keys: s.ResponsesModelAliasesOrder, values: s.ResponsesModelAliases}
 		}
 		data[name] = v
 	}
@@ -164,7 +245,37 @@ func LoadPersisted(s *Settings) (ignored []string, err error) {
 		}
 		sp.Set(s, v)
 	}
+	// 别名表的键序是有语义的（select_alias_model 取第一个匹配的通配模式），
+	// 但 map 本身不保序，这里从原始 JSON 里补回顺序。只在值确实被加载时生效。
+	for _, name := range []string{"CLAUDE_MODEL_ALIASES", "RESPONSES_MODEL_ALIASES"} {
+		if _, present := parsed[name]; !present {
+			continue
+		}
+		order := persistedKeyOrder(raw, name)
+		if len(order) == 0 {
+			continue
+		}
+		if name == "CLAUDE_MODEL_ALIASES" {
+			s.ClaudeModelAliasesOrder = order
+		} else {
+			s.ResponsesModelAliasesOrder = order
+		}
+	}
 	return ignored, nil
+}
+
+// persistedKeyOrder 取 settings.json 里某个顶层对象字段的键序。
+func persistedKeyOrder(raw []byte, name string) []string {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil
+	}
+	value, ok := top[name]
+	if !ok {
+		return nil
+	}
+	_, order := DecodeOrderedDict(value)
+	return order
 }
 
 // LoadAll 对应 main.py 的 load_settings：环境变量 + 持久化文件，并设为当前快照。

@@ -3,9 +3,6 @@ package orchestrator
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"strings"
-	"sync"
 
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/logging"
@@ -62,71 +59,6 @@ func logEmptyResponseCount(ctx context.Context, apiKey, requestType, model strin
 	}
 	logging.Warnf(ctx, fmt.Sprintf("%s: %d/%d", label, count, maxCount),
 		"key", keyPreview(apiKey), "request_type", requestType, "model", model)
-}
-
-// ---- fnmatch（复刻 Python fnmatch.fnmatchcase，用于 User-Agent 白名单） ----
-
-var fnmatchCache sync.Map // pattern -> *regexp.Regexp
-
-// fnmatchCase 复刻 fnmatch.fnmatchcase：不做大小写折叠，按 *?[] 通配。
-func fnmatchCase(name, pattern string) bool {
-	return fnmatchRegexp(pattern).MatchString(name)
-}
-
-func fnmatchRegexp(pattern string) *regexp.Regexp {
-	if cached, ok := fnmatchCache.Load(pattern); ok {
-		return cached.(*regexp.Regexp)
-	}
-	compiled := regexp.MustCompile("(?s)" + fnmatchTranslate(pattern))
-	fnmatchCache.Store(pattern, compiled)
-	return compiled
-}
-
-// fnmatchTranslate 对应 fnmatch.translate：* → .*、? → .、[...] → 字符类。
-func fnmatchTranslate(pattern string) string {
-	var builder strings.Builder
-	builder.WriteString("^")
-	length := len(pattern)
-	index := 0
-	for index < length {
-		char := pattern[index]
-		index++
-		switch char {
-		case '*':
-			builder.WriteString(".*")
-		case '?':
-			builder.WriteString(".")
-		case '[':
-			end := index
-			if end < length && (pattern[end] == '!' || pattern[end] == '^') {
-				end++
-			}
-			if end < length && pattern[end] == ']' {
-				end++
-			}
-			for end < length && pattern[end] != ']' {
-				end++
-			}
-			if end >= length {
-				builder.WriteString("\\[")
-				continue
-			}
-			stuff := pattern[index:end]
-			index = end + 1
-			escaped := strings.ReplaceAll(stuff, "\\", "\\\\")
-			escaped = strings.ReplaceAll(escaped, "]", "\\]")
-			if strings.HasPrefix(escaped, "!") {
-				escaped = "^" + escaped[1:]
-			} else if strings.HasPrefix(escaped, "^") {
-				escaped = "\\" + escaped
-			}
-			builder.WriteString("[" + escaped + "]")
-		default:
-			builder.WriteString(regexp.QuoteMeta(string(char)))
-		}
-	}
-	builder.WriteString("$")
-	return builder.String()
 }
 
 // ---- 小工具 ----

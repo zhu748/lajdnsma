@@ -70,49 +70,49 @@ func TestFormatEntry(t *testing.T) {
 			name: "plain",
 			entry: Entry{CreatedNS: createdNS, Level: "INFO", Key: "key1", RequestType: "stream",
 				Model: "gemini-2.5-flash", StatusCode: 200, Message: "hello"},
-			want: base("INFO", "key1", "stream", "gemini-2.5-flash", 200, "hello"),
+			want: base("信息", "key1", "流式", "gemini-2.5-flash", 200, "hello"),
 		},
 		{
 			name: "nil status",
 			entry: Entry{CreatedNS: createdNS, Level: "INFO", Key: "", RequestType: "",
 				Model: "", StatusCode: nil, Message: "m"},
-			want: base("INFO", "", "", "", nil, "m"),
+			want: base("信息", "", "", "", nil, "m"),
 		},
 		{
 			name: "error detail",
 			entry: Entry{CreatedNS: createdNS, Level: "ERROR", Message: "m", StatusCode: 500,
 				ErrorMessage: "boom", Fields: map[string]any{"error_message": "boom"}},
-			want: base("ERROR", "", "", "", 500, "m") + "｜错误详情：boom",
+			want: base("错误", "", "", "", 500, "m") + "｜错误详情：boom",
 		},
 		{
 			name: "empty error detail suppressed",
 			entry: Entry{CreatedNS: createdNS, Level: "ERROR", Message: "m",
 				ErrorMessage: "", Fields: map[string]any{"error_message": ""}},
-			want: base("ERROR", "", "", "", nil, "m"),
+			want: base("错误", "", "", "", nil, "m"),
 		},
 		{
 			name: "request id and path",
 			entry: Entry{CreatedNS: createdNS, Level: "INFO", Message: "m",
 				Fields: map[string]any{"request_id": "R1", "path": "/v1/chat"}},
-			want: base("INFO", "", "", "", nil, "m") + "｜请求编号 R1｜路径 /v1/chat",
+			want: base("信息", "", "", "", nil, "m") + "｜请求编号 R1｜路径 /v1/chat",
 		},
 		{
 			name: "request id without path",
 			entry: Entry{CreatedNS: createdNS, Level: "INFO", Message: "m",
 				Fields: map[string]any{"request_id": "R1"}},
-			want: base("INFO", "", "", "", nil, "m") + "｜请求编号 R1｜路径 ",
+			want: base("信息", "", "", "", nil, "m") + "｜请求编号 R1｜路径 ",
 		},
 		{
 			name: "attempt and reason",
 			entry: Entry{CreatedNS: createdNS, Level: "WARNING", Message: "m",
 				Fields: map[string]any{"attempt_id": "A1", "reason": "quota"}},
-			want: base("WARNING", "", "", "", nil, "m") + "｜上游尝试 A1｜原因 quota",
+			want: base("警告", "", "", "", nil, "m") + "｜上游尝试 A1｜原因 quota",
 		},
 		{
 			name: "previews",
 			entry: Entry{CreatedNS: createdNS, Level: "INFO", Message: "m",
 				Fields: map[string]any{"response_preview": map[string]any{"a": 1}, "reasoning_preview": "think"}},
-			want: base("INFO", "", "", "", nil, "m") + "\n  返回预览：{\"a\":1}\n  思考预览：\"think\"",
+			want: base("信息", "", "", "", nil, "m") + "\n  返回预览：{\"a\":1}\n  思考预览：\"think\"",
 		},
 		{
 			name: "all segments",
@@ -122,7 +122,7 @@ func TestFormatEntry(t *testing.T) {
 					"error_message": "e", "request_id": "R", "path": "/p",
 					"attempt_id": "A", "reason": "r", "response_preview": []any{1, 2},
 				}},
-			want: base("CRITICAL", "k", "vertex", "m1", 429, "msg") + "｜错误详情：e｜请求编号 R｜路径 /p｜上游尝试 A｜原因 r\n  返回预览：[1,2]",
+			want: base("严重错误", "k", "Vertex", "m1", 429, "msg") + "｜错误详情：e｜请求编号 R｜路径 /p｜上游尝试 A｜原因 r\n  返回预览：[1,2]",
 		},
 	}
 
@@ -157,7 +157,7 @@ func TestLogFieldsEntry(t *testing.T) {
 	if e.CreatedNS <= 0 || e.Timestamp == "" {
 		t.Fatalf("timestamp = %q created = %d", e.Timestamp, e.CreatedNS)
 	}
-	if !strings.HasSuffix(e.Formatted, "[INFO] [k]-stream-[m]-200: hello") {
+	if !strings.HasSuffix(e.Formatted, "[信息] [k]-流式-[m]-200: hello") {
 		t.Fatalf("formatted = %q", e.Formatted)
 	}
 	if got := strings.TrimRight(buf.String(), "\n"); got != e.Formatted {
@@ -384,5 +384,52 @@ func TestLogByLevelUsesDefault(t *testing.T) {
 	Infof(context.Background(), "i")
 	if got := len(Default.Snapshot()); got != 2 {
 		t.Fatalf("default snapshot = %d", got)
+	}
+}
+
+// TestVertexPanelIsSeparate 对应 Python 的 log_manager 与 vertex_log_manager
+// 两个独立 200 条缓冲：Vertex 日志不得挤掉普通请求日志。
+func TestVertexPanelIsSeparate(t *testing.T) {
+	m := NewManager(io.Discard)
+	for i := 0; i < PanelCapacity+50; i++ {
+		m.LogFields(Info, "请求日志", map[string]any{"n": i})
+	}
+	for i := 0; i < 5; i++ {
+		m.LogFields(Info, "Vertex 日志", map[string]any{"request_type": "vertex", "n": i})
+	}
+	snap := m.Snapshot()
+	var plain, vertex int
+	for _, e := range snap {
+		if e.RequestType == "vertex" {
+			vertex++
+		} else {
+			plain++
+		}
+	}
+	if plain != PanelCapacity {
+		t.Errorf("普通日志条数 = %d, want %d（不应被 Vertex 挤占）", plain, PanelCapacity)
+	}
+	if vertex != 5 {
+		t.Errorf("Vertex 日志条数 = %d, want 5", vertex)
+	}
+
+	// 清空要覆盖两个缓冲。
+	m.ClearAll("")
+	if got := len(m.Snapshot()); got != 0 {
+		t.Errorf("ClearAll 后仍有 %d 条", got)
+	}
+
+	// 按时间淘汰也要覆盖两个缓冲：直接写入两条过期日志。
+	m.mu.Lock()
+	old := time.Now().Add(-48 * time.Hour).UnixNano()
+	m.panel = append(m.panel, Entry{CreatedNS: old})
+	m.vertexPanel = append(m.vertexPanel, Entry{CreatedNS: old})
+	m.feed = append(m.feed, Entry{CreatedNS: old})
+	m.mu.Unlock()
+	if n := m.PurgeExpired(1); n != 3 {
+		t.Errorf("PurgeExpired 清理 %d 条, want 3", n)
+	}
+	if got := len(m.Snapshot()); got != 0 {
+		t.Errorf("PurgeExpired 后仍有 %d 条", got)
 	}
 }

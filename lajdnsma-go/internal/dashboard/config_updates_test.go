@@ -398,3 +398,49 @@ func TestUpdateConfigGithubTokenClears(t *testing.T) {
 		t.Fatalf("github_token_set = %v", payload["github_token_set"])
 	}
 }
+
+// TestUpdateConfigPreservesAliasOrder 覆盖别名表键序：请求体里的声明顺序必须
+// 存进 *ModelAliasesOrder（select_alias_model 取第一个匹配的通配模式）。
+func TestUpdateConfigPreservesAliasOrder(t *testing.T) {
+	testSettings(t, func(s *config.Settings) {
+		s.ClaudeModelAliases = nil
+		s.ClaudeModelAliasesOrder = nil
+	})
+	h := New(Deps{
+		Keys:   newTestHandler().keys(),
+		Models: func() []string { return []string{"gemini-2.5-pro", "gemini-2.0-flash"} },
+	})
+
+	// 声明顺序故意与字典序相反，才能验证用的是声明序而不是排序。
+	raw := []byte(`{"key":"claude_model_aliases","value":{"zzz-*":"gemini-2.5-pro","aaa-*":"gemini-2.0-flash"}}`)
+	body := map[string]any{
+		"key": "claude_model_aliases",
+		"value": map[string]any{
+			"zzz-*": "gemini-2.5-pro",
+			"aaa-*": "gemini-2.0-flash",
+		},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/update-config", nil)
+	req = req.WithContext(withBody(req, body, raw))
+	rec := httptest.NewRecorder()
+	if err := h.handleUpdateConfig(rec, req, body); err != nil {
+		writeAPIFailure(rec, err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+
+	saved := config.Get()
+	if len(saved.ClaudeModelAliases) != 2 {
+		t.Fatalf("aliases = %v", saved.ClaudeModelAliases)
+	}
+	want := []string{"zzz-*", "aaa-*"}
+	if len(saved.ClaudeModelAliasesOrder) != len(want) {
+		t.Fatalf("order = %v, want %v", saved.ClaudeModelAliasesOrder, want)
+	}
+	for i := range want {
+		if saved.ClaudeModelAliasesOrder[i] != want[i] {
+			t.Fatalf("order = %v, want %v", saved.ClaudeModelAliasesOrder, want)
+		}
+	}
+}

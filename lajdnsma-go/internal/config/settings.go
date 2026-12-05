@@ -71,8 +71,10 @@ type Settings struct {
 	APIKeyDailyLimit            int
 	ClaudeDefaultModel          string
 	ClaudeModelAliases          map[string]any
+	ClaudeModelAliasesOrder     []string
 	ResponsesDefaultModel       string
 	ResponsesModelAliases       map[string]any
+	ResponsesModelAliasesOrder  []string
 	ResponsesStatelessCompat    bool
 	DisabledAPIKeys             string
 }
@@ -129,7 +131,9 @@ func (s *Settings) Clone() *Settings {
 	c.PrefillFixExcludeModels = cloneStrings(s.PrefillFixExcludeModels)
 	c.MaxThinkingModelLevels = cloneMap(s.MaxThinkingModelLevels)
 	c.ClaudeModelAliases = cloneMap(s.ClaudeModelAliases)
+	c.ClaudeModelAliasesOrder = cloneStrings(s.ClaudeModelAliasesOrder)
 	c.ResponsesModelAliases = cloneMap(s.ResponsesModelAliases)
+	c.ResponsesModelAliasesOrder = cloneStrings(s.ResponsesModelAliasesOrder)
 	return &c
 }
 
@@ -155,10 +159,10 @@ func cloneMap(in map[string]any) map[string]any {
 func Load() *Settings {
 	s := &Settings{}
 	s.Password = envStr("PASSWORD", "", true, false)
-	s.WebPassword = envStr("WEB_PASSWORD", "", true, false)
-	if s.WebPassword == "" {
-		s.WebPassword = s.Password
-	}
+	// 对应 settings.py:23 `WEB_PASSWORD = env_str("WEB_PASSWORD", PASSWORD)`：
+	// 仅在 WEB_PASSWORD 未设置时回退 PASSWORD；显式设为空串则保持空串
+	//（面板密码为空 → 无法登录，与 Python fail-closed 一致）。
+	s.WebPassword = envStr("WEB_PASSWORD", s.Password, true, false)
 	s.GeminiAPIKeys = envStr("GEMINI_API_KEYS", "", false, false)
 	s.KeyRotationStrategy = strings.ToLower(envStr("KEY_ROTATION_STRATEGY", "fill", false, true))
 	s.FakeStreaming = envBool("FAKE_STREAMING", false)
@@ -217,9 +221,9 @@ func Load() *Settings {
 		s.GithubToken = envStr("GITHUB_READ_TOKEN", "", false, true)
 	}
 	s.ClaudeDefaultModel = envStr("CLAUDE_DEFAULT_MODEL", "", false, true)
-	s.ClaudeModelAliases = envJSONDict("CLAUDE_MODEL_ALIASES", false)
+	s.ClaudeModelAliases, s.ClaudeModelAliasesOrder = envJSONDictOrdered("CLAUDE_MODEL_ALIASES", false)
 	s.ResponsesDefaultModel = envStr("RESPONSES_DEFAULT_MODEL", "", false, true)
-	s.ResponsesModelAliases = envJSONDict("RESPONSES_MODEL_ALIASES", false)
+	s.ResponsesModelAliases, s.ResponsesModelAliasesOrder = envJSONDictOrdered("RESPONSES_MODEL_ALIASES", false)
 	s.ResponsesStatelessCompat = envBool("RESPONSES_STATELESS_COMPAT", true)
 	s.AllowedOriginsStr = envStr("ALLOWED_ORIGINS", "", false, false)
 	for _, origin := range strings.Split(s.AllowedOriginsStr, ",") {

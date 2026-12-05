@@ -39,73 +39,6 @@ func filterModelNames(available, whitelist, blocked []string) []string {
 	return filtered
 }
 
-// BuildAistudioModelList 对应 model_handlers.build_aistudio_model_list。
-func BuildAistudioModelList(available, whitelist, blocked []string) map[string]any {
-	filtered := filterModelNames(available, whitelist, blocked)
-	data := make([]any, 0, len(filtered))
-	for _, model := range filtered {
-		data = append(data, map[string]any{
-			"id":       model,
-			"object":   "model",
-			"created":  1678888888,
-			"owned_by": "organization-owner",
-		})
-	}
-	return map[string]any{"data": data}
-}
-
-// BuildClaudeModelList 对应 model_handlers.build_claude_model_list。
-func BuildClaudeModelList(available, whitelist, blocked []string, aliases map[string]any, defaultModel string) map[string]any {
-	filtered := filterModelNames(available, whitelist, blocked)
-	allowed := make(map[string]struct{}, len(filtered))
-	for _, model := range filtered {
-		allowed[model] = struct{}{}
-	}
-	aliasModels := make([]string, 0, len(aliases))
-	for alias, target := range aliases {
-		if strings.Contains(alias, "*") {
-			continue
-		}
-		targetModel := core.AsString(target)
-		if targetModel == "" {
-			aliasModels = append(aliasModels, alias)
-			continue
-		}
-		if _, ok := allowed[targetModel]; ok {
-			aliasModels = append(aliasModels, alias)
-		}
-	}
-	if defaultModel != "" && len(aliasModels) == 0 {
-		if _, ok := allowed[defaultModel]; ok {
-			aliasModels = append(aliasModels, defaultModel)
-		}
-	}
-	modelIDs := aliasModels
-	if len(modelIDs) == 0 {
-		modelIDs = filtered
-	}
-	data := make([]any, 0, len(modelIDs))
-	for _, model := range modelIDs {
-		data = append(data, map[string]any{
-			"type":         "model",
-			"id":           model,
-			"display_name": model,
-			"created_at":   "2024-01-01T00:00:00Z",
-		})
-	}
-	var firstID, lastID any
-	if len(modelIDs) > 0 {
-		firstID = modelIDs[0]
-		lastID = modelIDs[len(modelIDs)-1]
-	}
-	return map[string]any{
-		"data":     data,
-		"has_more": false,
-		"first_id": firstID,
-		"last_id":  lastID,
-	}
-}
-
 // baseModelName 近似 parse_model_request(model).base_model_name：去掉 models/ 前缀与 @ 版本后缀。
 func baseModelName(model string) string {
 	name := strings.TrimPrefix(model, "models/")
@@ -117,14 +50,14 @@ func baseModelName(model string) string {
 
 // mapToAvailableModel 对应 protocol_handlers._map_to_available_model：
 // 把客户端模型名映射到当前可用的 Gemini 模型（Claude 入口用；Responses 入口已在 ConvertRequest 内完成）。
-func (rt *Runtime) mapToAvailableModel(ctx context.Context, request *core.ChatCompletionRequest, aliases map[string]any, defaultModel, logMessage string) {
+func (rt *Runtime) mapToAvailableModel(ctx context.Context, request *core.ChatCompletionRequest, aliases map[string]any, aliasOrder []string, defaultModel, logMessage string) {
 	if request == nil {
 		return
 	}
 	models := rt.models()
 	originalModel := request.Model
 	if config.Get().EnableVertex {
-		mapped := gemini.SelectAliasModel(originalModel, aliases)
+		mapped := gemini.SelectAliasModelOrdered(originalModel, aliases, aliasOrder)
 		if mapped == "" && !strings.HasPrefix(baseModelName(originalModel), "gemini-") {
 			mapped = defaultModel
 		}
@@ -138,7 +71,7 @@ func (rt *Runtime) mapToAvailableModel(ctx context.Context, request *core.ChatCo
 			return
 		}
 	}
-	fallback := gemini.SelectAliasModel(originalModel, aliases)
+	fallback := gemini.SelectAliasModelOrdered(originalModel, aliases, aliasOrder)
 	if fallback != "" && !containsModel(models, fallback) {
 		fallback = ""
 	}

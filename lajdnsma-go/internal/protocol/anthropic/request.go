@@ -369,8 +369,13 @@ func ConvertRequest(ctx context.Context, payload map[string]any) (*core.ChatComp
 	var parallelToolCalls *bool
 	if choice, isMap := payload["tool_choice"].(map[string]any); isMap {
 		if v, ok := choice["disable_parallel_tool_use"]; ok {
-			disable := v.(bool)
-			parallelToolCalls = &disable
+			// Python 语义（anthropic_requests.py:290-294）：
+			// parallel_tool_calls = not disable_parallel_tool_use。
+			disable, isBool := v.(bool)
+			if isBool {
+				enabled := !disable
+				parallelToolCalls = &enabled
+			}
 		}
 	}
 	return &core.ChatCompletionRequest{

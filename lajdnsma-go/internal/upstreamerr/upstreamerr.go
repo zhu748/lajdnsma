@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -125,11 +124,11 @@ func Classify(err error) string {
 	return "transient"
 }
 
-// 与 Python _extract_retry_delay_from_body 一致：大小写不敏感、单位可省略
-// （裸数字按秒计），且非正值视为无效、继续看下一条 detail。
-var retryDelayRe = regexp.MustCompile(`^(\d+(?:\.\d+)?)(ms|s|m|h)?$`)
-
 // ExtractRetryDelay 解析 error.details[].retryDelay，夹在 [5, 3600] 秒。
+// 与 Python _extract_retry_delay_from_body 一致（error_handling.py:180-197）：
+// strip+lower 后按后缀 ms/s/m/h 分派，数值部分用 float() 语义解析
+// （接受 +5 / 1e3 / 5. / .5 / inf；nan 的 `> 0` 为假而跳过），
+// 解析失败或非正值继续看下一条 detail。
 func ExtractRetryDelay(body map[string]any) *float64 {
 	if body == nil {
 		return nil
@@ -145,29 +144,37 @@ func ExtractRetryDelay(body map[string]any) *float64 {
 			continue
 		}
 		s, _ := dm["retryDelay"].(string)
-		m := retryDelayRe.FindStringSubmatch(strings.ToLower(strings.TrimSpace(s)))
-		if m == nil {
-			continue
-		}
-		v, err := strconv.ParseFloat(m[1], 64)
-		if err != nil {
-			continue
-		}
-		switch m[2] {
-		case "ms":
-			v /= 1000
-		case "m":
-			v *= 60
-		case "h":
-			v *= 3600
-		}
-		if v <= 0 {
+		v, ok := parsePythonFloatWithUnit(strings.ToLower(strings.TrimSpace(s)))
+		if !ok || v <= 0 {
 			continue
 		}
 		v = math.Max(5, math.Min(3600, v))
 		return &v
 	}
 	return nil
+}
+
+// parsePythonFloatWithUnit 对应 “float(raw[:-k]) × 单位系数”。
+func parsePythonFloatWithUnit(raw string) (float64, bool) {
+	mult := 1.0
+	switch {
+	case strings.HasSuffix(raw, "ms"):
+		raw, mult = raw[:len(raw)-2], 1.0/1000.0
+	case strings.HasSuffix(raw, "s"):
+		raw, mult = raw[:len(raw)-1], 1.0
+	case strings.HasSuffix(raw, "m"):
+		raw, mult = raw[:len(raw)-1], 60.0
+	case strings.HasSuffix(raw, "h"):
+		raw, mult = raw[:len(raw)-1], 3600.0
+	}
+	if raw == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v * mult, true
 }
 
 // Summarize 提取脱敏摘要："msg | status=X | quota=METRIC"。

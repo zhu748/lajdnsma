@@ -36,7 +36,7 @@ func (l *Limiter) Check(host, path string, maxPerMinute, maxPerDay int) error {
 	}
 	now := time.Now()
 	minuteKey := fmt.Sprintf("%s:%s:%d", host, path, now.Unix()/60)
-	dayKey := fmt.Sprintf("%s:%s", host, now.Format("2006-01-02"))
+	dayKey := fmt.Sprintf("%s:%s", host, now.UTC().Format("2006-01-02"))
 
 	l.mu.Lock()
 	defer l.mu.Unlock()

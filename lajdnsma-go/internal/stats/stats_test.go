@@ -273,3 +273,21 @@ func TestOutboundRPMConfig(t *testing.T) {
 		}
 	}
 }
+
+// TestRoundPy2MatchesCPython 期望值由 CPython 3.12 的 round(v, 2) 实测得到。
+// 重点覆盖二进制无法精确表示的 tie 边界：先乘再四舍五入（math.Round(v*100)/100）
+// 会在 2.675、1.005 这类值上与 CPython 分道扬镳。
+func TestRoundPy2MatchesCPython(t *testing.T) {
+	cases := []struct{ in, want float64 }{
+		{0.125, 0.12}, {2.675, 2.67}, {12.345, 12.35}, {33.335, 33.34},
+		{66.665, 66.67}, {0.005, 0.01}, {0.015, 0.01}, {0.025, 0.03},
+		{99.995, 100}, {1.005, 1.0}, {1.015, 1.01}, {50.0, 50.0},
+		{16.666666666666668, 16.67}, {33.33333333333333, 33.33},
+		{0, 0}, {100, 100},
+	}
+	for _, tc := range cases {
+		if got := roundPy2(tc.in); got != tc.want {
+			t.Errorf("roundPy2(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}

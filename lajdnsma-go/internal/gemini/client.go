@@ -589,8 +589,11 @@ func (c *Client) RefreshModels(ctx context.Context, apiKey string) error {
 			return errors.New("gemini: 上游模型分页令牌不是字符串")
 		}
 		if pageToken == "" {
+			// Python（gemini.py list_available_models / main.py:191-197）对空
+			// 目录不报错：启动探测视 200+空列表为密钥有效，模型列表端点返回
+			// 空列表（200）。这里仅记 warning 以保留可观测性。
 			if len(models) == 0 && len(ExtraModels) == 0 {
-				return errors.New("gemini: 上游未返回可用模型")
+				logging.Warnf(ctx, "上游未返回可用模型（模型目录为空）")
 			}
 			SetAvailableModels(models)
 			return nil

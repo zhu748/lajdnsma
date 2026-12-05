@@ -212,22 +212,35 @@ func TestNextBatchKeysFillKeepsStickyKeyAndHonorsConcurrency(t *testing.T) {
 		s.ConcurrentRequests = 10
 		s.MaxConcurrentRequests = 3
 		s.MaxRetryNum = 6
-		s.MaxEmptyResponses = 0
+		s.MaxEmptyResponses = 2
 	})
 	pool := newPool(t, testKey("A"), testKey("B"), testKey("C"), testKey("D"))
 	st := NewLoopState(pool, "gemini-2.5-pro", "non-stream")
 
+	// Fill 模式（Python get_available_key 的粘性栈顶）：每批除亲和重试外
+	// 只补 1 个新密钥（api_key_selection.py:244-246 的 break 语义），
+	// 并发配置在 fill 模式下不扩大批次——这是有意的反风控设计。
 	keys := st.NextBatchKeys(t.Context())
-	if len(keys) != 3 || keys[0] == keys[1] || keys[0] == keys[2] || keys[1] == keys[2] {
-		t.Fatal("fill did not select three distinct keys up to the configured maximum")
+	if len(keys) != 1 {
+		t.Fatalf("fill batch should hold a single fresh key, got %d", len(keys))
 	}
 	again := st.NextBatchKeys(t.Context())
 	if !slices.Equal(keys, again) {
 		t.Fatal("fill did not keep its preferred key and stable batch order")
 	}
+	// 空响应计数达到上限（2>=2）即停止重试（reached_empty_response_limit 裸 >=）。
+	if !st.CanContinue() || !st.RecordBatchFailure(t.Context(), keys, 2, true) || st.CanContinue() {
+		t.Fatal("empty-response limit should stop the retry loop")
+	}
+	// MaxEmptyResponses=0：Python 的 while can_continue() 从首批起即为假。
+	withSettings(t, func(s *config.Settings) {
+		s.KeyRotationStrategy = "fill"
+		s.MaxRetryNum = 6
+		s.MaxEmptyResponses = 0
+	})
 	st = NewLoopState(pool, "gemini-2.5-pro", "non-stream")
-	if !st.CanContinue() || !st.RecordBatchFailure(t.Context(), keys, 1, true) || st.CanContinue() {
-		t.Fatal("zero empty-response retries should allow the first attempt and stop after an empty result")
+	if st.CanContinue() || st.NextBatchKeys(t.Context()) != nil {
+		t.Fatal("zero max-empty-responses should refuse every batch (Python while can_continue never runs)")
 	}
 }
 

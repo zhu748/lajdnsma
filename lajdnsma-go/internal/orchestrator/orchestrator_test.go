@@ -15,6 +15,7 @@ import (
 	"lajdnsma-go/internal/cache"
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/fnmatch"
 	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/keypool"
 	"lajdnsma-go/internal/messages"
@@ -176,7 +177,7 @@ func TestFnmatchCase(t *testing.T) {
 		{"abc", "a.c", false},
 	}
 	for _, tc := range cases {
-		if got := fnmatchCase(tc.name, tc.pattern); got != tc.want {
+		if got := fnmatch.MatchCase(tc.name, tc.pattern); got != tc.want {
 			t.Errorf("fnmatchCase(%q, %q) = %v, want %v", tc.name, tc.pattern, got, tc.want)
 		}
 	}
@@ -221,59 +222,6 @@ func asHTTPError(err error, target **HTTPError) bool {
 }
 
 // ---- 模型列表 ----
-
-func TestBuildAistudioModelList(t *testing.T) {
-	list := BuildAistudioModelList([]string{"a", "b", "c"}, nil, []string{"b"})
-	data := core.GetSlice(list, "data")
-	if len(data) != 2 {
-		t.Fatalf("data = %v", data)
-	}
-	first := core.AsMap(data[0])
-	if first["id"] != "a" || first["object"] != "model" || first["owned_by"] != "organization-owner" {
-		t.Fatalf("entry = %v", first)
-	}
-	if _, ok := first["created"]; !ok {
-		t.Fatal("created is required")
-	}
-	whitelisted := core.GetSlice(BuildAistudioModelList([]string{"a", "b"}, []string{"b"}, nil), "data")
-	if len(whitelisted) != 1 || core.AsMap(whitelisted[0])["id"] != "b" {
-		t.Fatalf("whitelist filter failed: %v", whitelisted)
-	}
-}
-
-func TestBuildClaudeModelList(t *testing.T) {
-	// 别名优先，通配别名忽略，目标不在可用列表里的别名忽略。
-	list := BuildClaudeModelList([]string{"gemini-2.5-flash"}, nil, nil, map[string]any{
-		"claude-3-5-sonnet": "gemini-2.5-flash",
-		"claude-*":          "gemini-2.5-flash",
-		"missing":           "nope",
-	}, "")
-	data := core.GetSlice(list, "data")
-	if len(data) != 1 {
-		t.Fatalf("data = %v", data)
-	}
-	entry := core.AsMap(data[0])
-	if entry["id"] != "claude-3-5-sonnet" || entry["type"] != "model" || entry["display_name"] != "claude-3-5-sonnet" {
-		t.Fatalf("entry = %v", entry)
-	}
-	if entry["created_at"] != "2024-01-01T00:00:00Z" {
-		t.Fatalf("created_at = %v", entry["created_at"])
-	}
-	if list["has_more"] != false || list["first_id"] != "claude-3-5-sonnet" || list["last_id"] != "claude-3-5-sonnet" {
-		t.Fatalf("list = %v", list)
-	}
-
-	// 没有别名时退回默认模型。
-	defaulted := BuildClaudeModelList([]string{"gemini-2.5-flash"}, nil, nil, nil, "gemini-2.5-flash")
-	if core.GetSlice(defaulted, "data")[0].(map[string]any)["id"] != "gemini-2.5-flash" {
-		t.Fatalf("default model fallback failed: %v", defaulted)
-	}
-	// 空列表时 first/last 为 null。
-	empty := BuildClaudeModelList(nil, nil, nil, nil, "")
-	if empty["first_id"] != nil || empty["last_id"] != nil {
-		t.Fatalf("empty list must have nil first/last: %v", empty)
-	}
-}
 
 func TestFilterModelNames(t *testing.T) {
 	if got := filterModelNames([]string{"a", "b"}, []string{"b"}, []string{"a"}); len(got) != 1 || got[0] != "b" {

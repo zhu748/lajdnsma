@@ -1,6 +1,7 @@
 package web
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -118,8 +119,17 @@ func TestCORS(t *testing.T) {
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != 204 || rec.Header().Get("Access-Control-Allow-Origin") != "https://a.example" {
-		t.Fatalf("preflight: %d %v", rec.Code, rec.Header())
+	if rec.Code != 200 || rec.Body.String() != "OK" || rec.Header().Get("Access-Control-Allow-Origin") != "https://a.example" || rec.Header().Get("Access-Control-Max-Age") != "600" {
+		t.Fatalf("preflight: %d %q %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+	// 不允许的来源：Starlette 返回 400 “Disallowed CORS origin”。
+	req = httptest.NewRequest("OPTIONS", "http://x/v1/models", nil)
+	req.Header.Set("Origin", "https://b.example")
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 400 || rec.Body.String() != "Disallowed CORS origin" || rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("disallowed preflight: %d %q %v", rec.Code, rec.Body.String(), rec.Header())
 	}
 	req = httptest.NewRequest("GET", "http://x/health", nil)
 	req.Header.Set("Origin", "https://b.example")
@@ -150,5 +160,35 @@ func TestMethodNotAllowedIsJSON(t *testing.T) {
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Fatalf("Content-Type = %q", ct)
+	}
+}
+
+// 恰好等于上限的请求体必须放行（对齐 Python received > max 才拒绝）。
+func TestBodySizeLimitExactlyAtLimitPasses(t *testing.T) {
+	const limit = 16
+	payload := strings.Repeat("x", limit)
+	var readAll, readAfterEOF bool
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil || len(data) != limit {
+			t.Errorf("读取恰好等于上限的请求体失败: len=%d err=%v", len(data), err)
+		} else {
+			readAll = true
+		}
+		// 再读一次（EOF 探测）也不得报 413 错误。
+		var one [1]byte
+		if n, err := r.Body.Read(one[:]); n == 0 && err == io.EOF {
+			readAfterEOF = true
+		} else if err != nil {
+			t.Errorf("读满上限后再读: n=%d err=%v（应得到 EOF 而非超限错误）", n, err)
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(payload))
+	req.ContentLength = int64(limit)
+	bodySizeLimitMiddleware(handler, limit).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !readAll || !readAfterEOF {
+		t.Fatalf("code=%d readAll=%v readAfterEOF=%v", rec.Code, readAll, readAfterEOF)
 	}
 }

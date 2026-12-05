@@ -34,8 +34,12 @@ func pyFloat(v float64) string {
 }
 
 // vertexLog 对应 app.utils.logging.vertex_log(level, message)。
+// Python 的 vertex 日志走独立的 vertex_log_manager 并以 request_type="vertex"
+// 标注（logging.py:248）；Go 复用默认管理器，但保留 request_type 标签
+// （面板显示 “Vertex” 类别，TYPE_LABELS/logging.py:17），格式差异登记在
+// PARITY.md 已知差异。
 func vertexLog(ctx context.Context, level, message string) {
-	logging.Default.Log(ctx, logging.LevelFromString(level), message)
+	logging.Default.Log(ctx, logging.LevelFromString(level), message, "request_type", "vertex")
 }
 
 // debugLog/infoLog/warnLog/errorLog 是 vertexLog 的便捷包装。

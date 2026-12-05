@@ -46,10 +46,9 @@ func (t *Task) CancelTask() {
 
 // Manager 对应 ActiveRequestsManager。
 type Manager struct {
-	mu      sync.Mutex
-	active  map[string]*Task
-	order   []string
-	maxSize int
+	mu     sync.Mutex
+	active map[string]*Task
+	order  []string
 }
 
 // NewManager 创建管理器。

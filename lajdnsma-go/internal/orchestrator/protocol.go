@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
@@ -46,7 +47,7 @@ func (rt *Runtime) HandleClaudeMessagesRequest(ctx context.Context, payload map[
 		return jsonResult(status, body), nil
 	}
 	settings := config.Get()
-	rt.mapToAvailableModel(ctx, request, settings.ClaudeModelAliases, settings.ClaudeDefaultModel, "Claude 模型名已映射到 Gemini 模型")
+	rt.mapToAvailableModel(ctx, request, settings.ClaudeModelAliases, settings.ClaudeModelAliasesOrder, settings.ClaudeDefaultModel, "Claude 模型名已映射到 Gemini 模型")
 	result, err := rt.protocolChat(ctx, request, httpReq)
 	if err != nil {
 		return protocolErrorResult(err, func(message string, status int) map[string]any {
@@ -114,7 +115,9 @@ func (rt *Runtime) adaptClaudeResult(ctx context.Context, result *ChatResult, mo
 					status := errorStatusFromMap(data)
 					return anthropic.ErrorResponse(errorMessageFromMap(data), "", status)
 				}
-				return anthropic.FromGeminiWithOptions(core.WrapGemini(data), model, includeReasoning)
+				// 保活管道里是 chat.completion（而非 Gemini 响应）：
+				// 对应 Python _adapt_json_keepalive → openai_chat_to_claude_response。
+				return openai.OpenAIChatToClaudeResponse(data)
 			})
 		}
 		return rt.adaptStreamResult(ctx, result, func(encoder *streamEncoder) streamSink {
@@ -251,8 +254,16 @@ func (e *streamEncoder) finish() string {
 	return ""
 }
 
-// prologue 返回编码器在首个分片之前需要写出的事件；Responses 编码器在首个分片时自行写出开场事件。
+// prologue 返回编码器在首个分片之前需要写出的事件。
+//
+// 两个协议都必须「先发开场、再等上游」：Python 的 responses_stream 在生成器一启动就
+// yield response.created + response.in_progress（responses_stream.py:63-64），
+// 不等任何上游分片；否则上游慢或首包即错时，客户端会先看到 response.failed 而从未
+// 收到 response.created。Claude 的 message_start 同理（anthropic_stream.py）。
 func (e *streamEncoder) prologue() string {
+	if e.responses != nil {
+		return e.responses.Start()
+	}
 	if e.anthropic != nil {
 		return e.anthropic.Start()
 	}
@@ -272,7 +283,8 @@ func errorMessageFromMap(data map[string]any) string {
 	return message
 }
 
-// errorStatusFromMap 对应 _error_status：优先 error.code，缺失时 502。
+// errorStatusFromMap 对应 _error_status（protocol_nonstream.py:22-26）：
+// 优先 error.code（int() 语义），转不成整数时按 type 是否“包含” rate_limit 判 429。
 func errorStatusFromMap(data map[string]any) int {
 	errMap := core.GetMap(data, "error")
 	if errMap == nil {
@@ -281,10 +293,8 @@ func errorStatusFromMap(data map[string]any) int {
 	if code, ok := core.AsInt(errMap["code"]); ok {
 		return int(code)
 	}
-	if errType := core.GetString(errMap, "type"); errType != "" {
-		if errType == "rate_limit_error" || errType == "rate_limit_exceeded" {
-			return http.StatusTooManyRequests
-		}
+	if strings.Contains(core.GetString(errMap, "type"), "rate_limit") {
+		return http.StatusTooManyRequests
 	}
 	return http.StatusBadGateway
 }

@@ -247,7 +247,14 @@ func (h *Handler) updateSearchMode(ctx context.Context, value any) (map[string]a
 	}
 	config.Update(func(s *config.Settings) { s.Search.SearchMode = parsed })
 	logging.Infof(ctx, fmt.Sprintf("联网搜索模式已更新为：%s", pyBool(parsed)))
-
+	// 搜索模式影响可用的生成模型集合：重置密钥栈并刷新模型列表
+	// （config_updates.py:154-167）。
+	h.resetKeyStack()
+	h.refreshAvailableModels(ctx, h.keys().Keys(),
+		"使用API密钥 key#{key_id} 刷新可用模型列表",
+		"可用模型列表已更新，当前模型数量：{count}",
+		"没有可用的API密钥，无法刷新可用模型列表",
+		"")
 	return nil, nil
 }
 
@@ -463,6 +470,9 @@ type mappingFields struct {
 	setDefault func(*config.Settings, string)
 	getAliases func(*config.Settings) map[string]any
 	setAliases func(*config.Settings, map[string]any)
+	// setAliasesOrder 记录别名表的键序（Python 按 JSON 声明序取第一个匹配的
+	// 通配模式）。为 nil 时下游退回按字符串排序的确定性顺序。
+	setAliasesOrder func(*config.Settings, []string)
 }
 
 // modelMappingConfigHandler 对应 _make_model_mapping_handler。
@@ -474,7 +484,19 @@ func (h *Handler) modelMappingConfigHandler(validate mappingValidator, fields ma
 			if err != nil {
 				return nil, err
 			}
-			config.Update(func(s *config.Settings) { fields.setAliases(s, aliases) })
+			// 值已解析成 map，键序只能回到原始请求体里取。
+			var order []string
+			if fields.setAliasesOrder != nil {
+				if frag := jsonFieldRaw(bodyRawFromContext(ctx), "value"); len(frag) > 0 {
+					_, order = config.DecodeOrderedDict(frag)
+				}
+			}
+			config.Update(func(s *config.Settings) {
+				fields.setAliases(s, aliases)
+				if fields.setAliasesOrder != nil {
+					fields.setAliasesOrder(s, order)
+				}
+			})
 			logging.Infof(ctx, fmt.Sprintf("%s 模型别名已更新，共 %d 条", fields.label, len(aliases)))
 			return nil, nil
 		}
@@ -683,11 +705,12 @@ func (h *Handler) configHandlers() map[string]configHandler {
 			}, false),
 		"responses_model_aliases": h.modelMappingConfigHandler(h.validateResponsesModelMapping,
 			mappingFields{
-				label:      "Responses",
-				getDefault: func(s *config.Settings) string { return s.ResponsesDefaultModel },
-				setDefault: func(s *config.Settings, v string) { s.ResponsesDefaultModel = v },
-				getAliases: func(s *config.Settings) map[string]any { return s.ResponsesModelAliases },
-				setAliases: func(s *config.Settings, v map[string]any) { s.ResponsesModelAliases = v },
+				label:           "Responses",
+				getDefault:      func(s *config.Settings) string { return s.ResponsesDefaultModel },
+				setDefault:      func(s *config.Settings, v string) { s.ResponsesDefaultModel = v },
+				getAliases:      func(s *config.Settings) map[string]any { return s.ResponsesModelAliases },
+				setAliases:      func(s *config.Settings, v map[string]any) { s.ResponsesModelAliases = v },
+				setAliasesOrder: func(s *config.Settings, order []string) { s.ResponsesModelAliasesOrder = order },
 			}, true),
 		"claude_default_model": h.modelMappingConfigHandler(h.validateClaudeModelMapping,
 			mappingFields{
@@ -699,11 +722,12 @@ func (h *Handler) configHandlers() map[string]configHandler {
 			}, false),
 		"claude_model_aliases": h.modelMappingConfigHandler(h.validateClaudeModelMapping,
 			mappingFields{
-				label:      "Claude",
-				getDefault: func(s *config.Settings) string { return s.ClaudeDefaultModel },
-				setDefault: func(s *config.Settings, v string) { s.ClaudeDefaultModel = v },
-				getAliases: func(s *config.Settings) map[string]any { return s.ClaudeModelAliases },
-				setAliases: func(s *config.Settings, v map[string]any) { s.ClaudeModelAliases = v },
+				label:           "Claude",
+				getDefault:      func(s *config.Settings) string { return s.ClaudeDefaultModel },
+				setDefault:      func(s *config.Settings, v string) { s.ClaudeDefaultModel = v },
+				getAliases:      func(s *config.Settings) map[string]any { return s.ClaudeModelAliases },
+				setAliases:      func(s *config.Settings, v map[string]any) { s.ClaudeModelAliases = v },
+				setAliasesOrder: func(s *config.Settings, order []string) { s.ClaudeModelAliasesOrder = order },
 			}, true),
 		// 部署信息（GitHub 上游比对）
 		"github_token": h.updateGithubToken,
