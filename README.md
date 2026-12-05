@@ -38,8 +38,6 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 
 ###  使用文档
 
-- [Claw Cloud部署的使用文档（免费，手机电脑均可使用）](./wiki/claw.md) 感谢[@IDeposit](https://github.com/IDeposit)编写
-
 - [huggingface 部署的使用文档（免费，手机电脑均可使用）](./wiki/huggingface2.md)
 
 - [termux部署的使用文档（手机使用）](./wiki/Termux.md) 感谢 [@天命不又](https://github.com/tmby) 编写
@@ -49,21 +47,6 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 - [windows 本地部署的使用文档](./wiki/windows.md)
 
 - [vertex模式的使用文档](./wiki/vertex.md)
-
-- ~~[zeabur部署的使用文档(需付费)](./wiki/zeabur.md) 感谢**墨舞ink**编写~~（已过时且暂时无人更新，欢迎提交pull requests）
-
-###  更新日志
-* v1.0.9
-   * 修复 Vertex 流式错误路径崩溃、fill 轮换策略日额度崩溃等正确性问题
-   * 限流改为按 IP 独立计数（此前单个用户可耗尽全站每分钟配额）
-   * 消除事件循环阻塞的 OAuth 刷新、批量请求孤儿任务与内存泄漏
-   * 密钥轮换/凭证轮换加固，前端控制台修复轮询泄漏与凭证回填问题
-* v1.0.2
-   * 修复 400 错误
-
-* v1.0.1
-   * 新增`清除失效密钥`功能
-   * 新增`输出有效秘钥`功能
 
 ## ✨ 主要功能：
 
@@ -252,15 +235,6 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 4. 配置环境变量（PASSWORD和GEMINI_API_KEYS为必需）
 5. 部署并访问前端界面
 
-### Claw Cloud 部署
-
-1. 注册Claw Cloud账户
-2. 登录Claw Cloud控制台
-3. 进入APP Launchpad并创建新应用
-4. 使用镜像地址 `ghcr.io/zhu748/lajdnsma:latest`（本仓库 GitHub Actions 自动构建）
-5. 配置环境变量
-6. 部署应用并获取访问地址
-
 ### Vertex AI 部署
 
 1. 在Google Cloud Platform中创建服务账户
@@ -299,5 +273,4 @@ token 用量取自响应中的 usage；未提供的明细显示“未提供”�
 - [配置文档](./.env.example) - 详细的配置选项说明
 - [错误自查](./wiki/error.md) - 常见问题和解决方案
 - [Hugging Face部署指南](./wiki/huggingface2.md) - 详细的Hugging Face部署教程
-- [Claw Cloud部署指南](./wiki/claw.md) - 详细的Claw Cloud部署教程
 - [Vertex模式指南](./wiki/vertex.md) - Vertex AI配置和使用指南
