@@ -1,0 +1,9 @@
+# 构建上下文只需要源码（含 go:embed 的 internal/web/templates）。
+# 本地编译产物、文档与测试夹具不进入镜像构建上下文。
+bin/
+docs/
+README.md
+Makefile
+.env.example
+.gitignore
+**/testdata/

@@ -25,6 +25,7 @@ app/
 └── config/                 # 配置层（settings / 持久化 / safety 模式）
 tests/                      # 回归测试（含真实依赖契约和历史源码文本契约，重构前必读
                             #   tests/test_round4/round5 的注释说明）
+lajdnsma-go/                # Go 语言实现（与 app/ 行为对齐，零第三方依赖，见其 README）
 ```
 
 分层约定：`api` 层不直接发起上游请求，`services`/`vertex` 层不感知 HTTP，
@@ -55,6 +56,19 @@ Chat / Responses / Messages 兼容转换入口和独立 Vertex 入口会在调�
 本地性能复测可运行 `uv run python scripts/benchmark_protocol_streams.py` 和 `uv run python scripts/benchmark_response_cache.py`。结果分别衡量协议流转换和同键缓存消费，不代表真实模型或网络吞吐。
 
 [请求头专项审查](docs/REQUEST_HEADERS_REVIEW_2026-10-26.md) 记录各上游认证、SDK 版本标识、真假流式 Accept 和 CORS 的实际验证。Google REST 请求使用与已安装 SDK 一致的版本头，不再随机模拟 Chrome/curl；这不代表浏览器 TLS 指纹模拟。可运行 `uv run pytest -q tests/test_upstream_headers.py` 检查真实 SDK 合并后的最终 HTTP 请求头，无需生产密钥。
+
+## 🐹 Go 语言实现（`lajdnsma-go/`）
+
+仓库内附带一套与 Python 版行为对齐的 Go 实现：读取同一套环境变量、写出逐字节相同的 `settings.json`，接口、管理面板、中文日志与错误文案保持一致。零第三方依赖，编译为单个二进制，控制台静态资源通过 `go:embed` 打包进二进制。
+
+```bash
+cd lajdnsma-go
+make build        # 等价于 go build ./cmd/hajimi
+make test         # go test ./...
+./bin/hajimi      # 默认监听 7860 端口，配置方式与 Python 版相同
+```
+
+架构说明、与 Python 版的逐项对照和已知差异见 [`lajdnsma-go/docs/`](lajdnsma-go/docs/)，建议先读 [ARCHITECTURE.md](lajdnsma-go/docs/ARCHITECTURE.md) 与 [PARITY.md](lajdnsma-go/docs/PARITY.md)。Python 实现保持不变，仍是默认实现与回归基准；Go 版本的改动由 `.github/workflows/go.yml` 单独做格式、构建与测试检查。
 
 ## 项目采用动态更新，随时会有一些小更新同步到主仓库且会自动构建镜像，如果反馈的bug开发者说修了但是版本号没变是正常现象，~~记得勤更新镜像哦~~
 

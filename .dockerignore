@@ -54,3 +54,6 @@ docker-compose*
 # 审查资料与本地验证脚本不进入镜像上下文
 docs/
 scripts/
+
+# Go 实现有自己的 Dockerfile（构建上下文为 lajdnsma-go/），不进入 Python 镜像上下文
+lajdnsma-go/
