@@ -101,8 +101,7 @@ cmd 层只需做类型转换即可；本包不导入 `internal/handlers`，避�
   `VerifyUserAgent(r) bool`（HTTP 层用）与 `CheckUserAgent(r) error`（错误版）。
 - **`get_cache` 的 `includeReasoning`**：Go 的 `openai.ConvertOptions.IncludeReasoning` 是 `*bool`，本包传指针以区分
   「未指定」与「false」。
-- **缓存键**：`cache.Hasher` 的分隔格式与 Python `hashlib` 不同（不含 `\0`），因此 Go 与 Python 的缓存**不互通**；
-  只要进程内自洽即可（Python 侧缓存本来也是进程内 LRU）。
+- **缓存键**：使用完整请求的 SHA-256 摘要。两种协议都保留全部会话，容量与过期时间仅影响存储。流式标志在读取缓存时决定输出格式。
 - **缓存命中的 OpenAI 流式响应**：Python 的 `get_cache` 写成 `f"{chunk}{sse_done()}"`，而 `chunk` 是 dict，
   于是缓存命中时会输出 Python dict 的 repr（`{'id': ...}data: [DONE]`）——客户端无法解析。Go 侧按设计意图
   输出合法 SSE（`sse_data(chunk) + sse_done()`），见 `runtime.go` 的 `getCache` 注释。
@@ -113,8 +112,7 @@ cmd 层只需做类型转换即可；本包不导入 `internal/handlers`，避�
 
 `internal/orchestrator/orchestrator_test.go`（27 个用例，全部离线）：
 
-- 缓存键：稳定性、模型 / 消息 / 温度 / 协议敏感性、`last_n_messages` 窗口（系统指令在窗口外走 `instruction` 分支）、
-  Gemini `payload.contents` 分支、两种格式各自使用 `CACHE_EXPIRY_TIME` / `MAX_CACHE_ENTRIES` 的怪癖。
+- 缓存键覆盖模型、完整消息、生成参数、协议和 Gemini 原始载荷。并发测试覆盖同键只启动一个在途任务。
 - `fnmatchcase`（`*`、`?`、`[...]`、`[!...]`）与 `verify_user_agent`（白名单为空放行、UA 小写化、403 文案）。
 - 模型列表：白名单 / 黑名单、Claude 别名优先与通配忽略、默认模型回退、空列表 `first_id/last_id = null`。
 - 假流式：保活分片形态（`delta: {}`，与 Python `if content:` 一致）、SSE 帧格式、抖动区间。

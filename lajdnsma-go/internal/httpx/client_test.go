@@ -371,3 +371,29 @@ func TestJSONRoundTripBody(t *testing.T) {
 		t.Fatalf("n = %v", got["n"])
 	}
 }
+
+func TestSSEReaderRecoversAfterMalformedEvent(t *testing.T) {
+	stream := strings.Join([]string{
+		"data: {invalid",
+		"",
+		"event: update",
+		"data: {\"usage\":",
+		"data: 5}",
+		"",
+		"data: {\"next\":true}",
+		"data: [DONE]",
+	}, "\n")
+	reader := NewSSEReader(strings.NewReader(stream))
+
+	obj, err := reader.Next()
+	if err != nil || obj["usage"] != float64(5) {
+		t.Fatalf("multiline event after malformed frame: %v, %v", obj, err)
+	}
+	obj, err = reader.Next()
+	if err != nil || obj["next"] != true {
+		t.Fatalf("unseparated event: %v, %v", obj, err)
+	}
+	if _, err := reader.Next(); err != io.EOF {
+		t.Fatalf("end of stream: %v", err)
+	}
+}

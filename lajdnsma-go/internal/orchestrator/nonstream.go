@@ -121,7 +121,7 @@ func (rt *Runtime) runSingleNonstreamCall(ctx context.Context, req *core.Request
 		logging.Infof(ctx, "伪流式上游响应已收到，正在保存缓存",
 			"key", keyPreview(apiKey), "request_type", requestType, "model", req.Model)
 	}
-	status, finalized := openai.FinalizeGeminiResponse(ctx, response, apiKey, requestType, req.Model, rt.cacheStore(), cacheKey, recordStats)
+	status, finalized := openai.FinalizeGeminiResponse(ctx, response, apiKey, requestType, req.Model, rt.cacheStore(cacheKey), cacheKey, recordStats)
 	return status, finalized
 }
 

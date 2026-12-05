@@ -94,22 +94,22 @@ func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request, httpReq 
 		return cached, nil
 	}
 	settings := config.Get()
-	canCoalesce := !(settings.PublicMode || req.Stream || settings.NonstreamKeepaliveEnabled)
-	poolKey := ""
-	if canCoalesce {
-		poolKey = cacheKey
+	keepalive := settings.NonstreamKeepaliveEnabled
+	if settings.PublicMode || req.Stream || keepalive || cacheKey == "" {
+		return rt.processRequest(ctx, req, cacheKey, isGemini, keepalive)
 	}
-	if poolKey != "" {
-		if rt.Active == nil {
-			return nil, errors.New("route_runtime not initialized: init_router() 未被调用")
-		}
-		if reused, ok := rt.reuseOrWaitActive(ctx, poolKey, req); ok {
+	if rt.Active == nil {
+		return nil, errors.New("active requests manager is not configured")
+	}
+
+	task, owner := rt.startOrJoinTask(ctx, req, cacheKey, isGemini)
+	if !owner {
+		if reused, ok := waitForExistingTask(ctx, cacheKey, req.Model, task); ok {
 			return reused, nil
 		}
+		return rt.processRequest(ctx, req, cacheKey, isGemini, false)
 	}
-	task := rt.createProcessingTask(ctx, req, isGemini, cacheKey)
-	rt.registerActive(poolKey, task)
-	return rt.awaitTask(ctx, task, poolKey, cacheKey, req, isGemini)
+	return rt.awaitTask(ctx, task, cacheKey)
 }
 
 // dispatchChat 按 ENABLE_VERTEX 选择后端（协议入口复用同一条 chat 链路）。

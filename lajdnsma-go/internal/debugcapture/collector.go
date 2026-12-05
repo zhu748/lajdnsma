@@ -110,7 +110,9 @@ func (r *Record) AppendClientRequestBytes(data []byte) {
 	}
 	chunk := append([]byte(nil), data...)
 	r.mu.Lock()
-	r.clientReqChunks = append(r.clientReqChunks, chunk)
+	if !r.saved {
+		r.clientReqChunks = append(r.clientReqChunks, chunk)
+	}
 	r.mu.Unlock()
 }
 
@@ -122,6 +124,9 @@ func (r *Record) SetClientResponseStart(status int, headers map[string]string, m
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.saved {
+		return
+	}
 	r.clientResponseStatus = status
 	r.clientResponseHeaders = h
 	r.clientResponseMediaType = mediaType
@@ -134,7 +139,9 @@ func (r *Record) AppendClientResponseBytes(data []byte) {
 	}
 	chunk := append([]byte(nil), data...)
 	r.mu.Lock()
-	r.clientRespChunks = append(r.clientRespChunks, chunk)
+	if !r.saved {
+		r.clientRespChunks = append(r.clientRespChunks, chunk)
+	}
 	r.mu.Unlock()
 }
 
@@ -181,6 +188,9 @@ func (r *Record) EnsureAttempt(record map[string]any) {
 	attemptID := pyStr(record["attempt_id"])
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.saved {
+		return
+	}
 	entry := r.getOrCreateAttemptLocked(attemptID)
 	if v, ok := record["number"]; ok {
 		entry.Set("attempt_number", v)
@@ -207,6 +217,9 @@ func (r *Record) FinishAttempt(record map[string]any, err error) {
 	attemptID := pyStr(record["attempt_id"])
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.saved {
+		return
+	}
 	entry := r.getOrCreateAttemptLocked(attemptID)
 	entry.Set("ended_at", UTCNow())
 	if started, ok := isNumber(record["started_ms"]); ok {
@@ -248,6 +261,9 @@ func (r *Record) RecordUpstreamRequest(attemptID, method, url string, headers ma
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.saved {
+		return
+	}
 	entry := r.getOrCreateAttemptLocked(attemptID)
 	req := NewObj()
 	req.Set("method", method)
@@ -262,6 +278,9 @@ func (r *Record) RecordUpstreamRequest(attemptID, method, url string, headers ma
 func (r *Record) RecordUpstreamResponseMeta(attemptID string, statusCode int, headers map[string]string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.saved {
+		return
+	}
 	entry := r.getOrCreateAttemptLocked(attemptID)
 	if statusCode != 0 {
 		entry.Set("response_status_code", int64(statusCode))
@@ -281,6 +300,9 @@ func (r *Record) RecordUpstreamResponseBody(attemptID string, body any, isStream
 	serialized := ToJSONable(body)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.saved {
+		return
+	}
 	entry := r.getOrCreateAttemptLocked(attemptID)
 	if isStream {
 		chunks, _ := entry.Get("raw_chunks")
@@ -298,6 +320,9 @@ func (r *Record) RecordUpstreamError(attemptID string, statusCode int, headers m
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.saved {
+		return
+	}
 	entry := r.getOrCreateAttemptLocked(attemptID)
 	if statusCode != 0 {
 		entry.Set("response_status_code", int64(statusCode))
@@ -391,15 +416,18 @@ func (r *Record) buildClientResponse() *Obj {
 // backend / requested_model / model / request_type / source / status_code / outcome /
 // finish_reason / usage / params）。重复调用直接返回 true。
 func (r *Record) FinalizeAndSave(reportSnapshot map[string]any) bool {
+	r.mu.Lock()
 	if r.saved {
+		r.mu.Unlock()
 		return true
 	}
 	r.saved = true
+	store := r.store
+	r.mu.Unlock()
 	if r.owner != nil {
 		r.owner.forget(r.requestID)
 	}
 	defer r.release()
-	store := r.store
 	if store == nil {
 		store = DefaultStore
 	}

@@ -1,13 +1,9 @@
-// Package cache 对应 app/utils/cache.py：响应缓存与请求缓存键哈希。
+// Package cache 对应 app/utils/cache.py：响应缓存。
 package cache
 
 import (
-	"bytes"
 	"container/heap"
-	"encoding/json"
 	"fmt"
-	"hash/fnv"
-	"sort"
 	"sync"
 	"time"
 
@@ -42,6 +38,7 @@ func (h *evictionHeap) Pop() any {
 	old := *h
 	n := len(old)
 	x := old[n-1]
+	old[n-1] = evictionNode{}
 	*h = old[:n-1]
 	return x
 }
@@ -72,6 +69,7 @@ func NewManager(expirySeconds, maxEntries int) *Manager {
 func (m *Manager) GetAndRemove(key string) (any, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.compactHeapLocked()
 	now := time.Now()
 	for {
 		q := m.items[key]
@@ -80,7 +78,12 @@ func (m *Manager) GetAndRemove(key string) (any, bool) {
 			return nil, false
 		}
 		it := q[0]
-		m.items[key] = q[1:]
+		q[0] = nil
+		if len(q) == 1 {
+			delete(m.items, key)
+		} else {
+			m.items[key] = q[1:]
+		}
 		m.cur--
 		if now.Before(it.expiry) {
 			return it.response, true
@@ -90,6 +93,9 @@ func (m *Manager) GetAndRemove(key string) (any, bool) {
 
 // Store 追加一个响应；超过容量时驱逐最旧条目。
 func (m *Manager) Store(key string, response any) {
+	if m.maxEntries <= 0 || m.expiry == 0 {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
@@ -157,6 +163,7 @@ func (m *Manager) CompactHeapIfNeeded() {
 
 func (m *Manager) compactHeapLocked() {
 	if m.cur == 0 {
+		clear(m.h)
 		m.h = m.h[:0]
 		return
 	}
@@ -167,6 +174,7 @@ func (m *Manager) compactHeapLocked() {
 	if len(m.h) <= limit {
 		return
 	}
+	clear(m.h)
 	m.h = m.h[:0]
 	for key, q := range m.items {
 		for _, it := range q {
@@ -192,6 +200,7 @@ func (m *Manager) CleanExpired() int {
 				m.cur--
 			}
 		}
+		clear(q[len(kept):])
 		if len(kept) == 0 {
 			delete(m.items, key)
 		} else {
@@ -210,81 +219,4 @@ func (m *Manager) Len() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.cur
-}
-
-// ---- 缓存键哈希（对应 generate_cache_key / _hash_field） ----
-
-type Hasher struct {
-	h hash64
-}
-
-type hash64 interface {
-	Write([]byte) (int, error)
-	Sum64() uint64
-}
-
-func NewHasher() *Hasher { return &Hasher{h: fnv.New64a()} }
-
-// CanonicalJSON 生成键排序、非 ASCII 原样输出的 JSON（与 Python sort_keys + ensure_ascii=False 对应）。
-func CanonicalJSON(v any) []byte {
-	if v == nil {
-		return []byte("null")
-	}
-	raw, err := jsonMarshalNoEscape(v)
-	if err != nil {
-		return []byte(fmt.Sprintf("%v", v))
-	}
-	var generic any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&generic); err != nil {
-		return raw
-	}
-	out, err := jsonMarshalNoEscape(generic)
-	if err != nil {
-		return raw
-	}
-	return out
-}
-
-func jsonMarshalNoEscape(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(buf.Bytes(), "\n"), nil
-}
-
-// HashField 写入 name + 8 字节长度 + canonical JSON。
-func (hs *Hasher) HashField(name string, value any) {
-	enc := CanonicalJSON(value)
-	var lenBytes [8]byte
-	n := uint64(len(enc))
-	for i := 7; i >= 0; i-- {
-		lenBytes[i] = byte(n)
-		n >>= 8
-	}
-	_, _ = hs.h.Write([]byte(name))
-	_, _ = hs.h.Write(lenBytes[:])
-	_, _ = hs.h.Write(enc)
-}
-
-// HashStrings 以列表形式写入字符串（用于跳过的系统指令等）。
-func (hs *Hasher) HashStrings(name string, values []string) {
-	hs.HashField(name, values)
-}
-
-// SumHex 返回 16 位十六进制摘要。
-func (hs *Hasher) SumHex() string { return fmt.Sprintf("%016x", hs.h.Sum64()) }
-
-// SortedKeys 是给调用方使用的工具：返回 map 的排序键。
-func SortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

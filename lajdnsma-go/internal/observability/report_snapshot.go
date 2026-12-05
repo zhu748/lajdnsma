@@ -124,7 +124,7 @@ func (r *RequestReport) snapshotLocked() map[string]any {
 		"reasoning_chars":          r.thinkingChars,
 		"output_tool_calls":        len(r.toolIDs),
 		"params":                   paramsCopy,
-		"has_debug_capture":        r.debugCapture != nil && debugCaptureHasRecord(r.requestID),
+		"has_debug_capture":        false,
 	}
 }
 

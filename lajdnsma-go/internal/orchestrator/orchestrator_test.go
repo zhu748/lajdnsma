@@ -73,75 +73,59 @@ func openAIRequest(model string, stream bool) *core.Request {
 func TestGenerateCacheKeyDeterministic(t *testing.T) {
 	first := openAIRequest("gemini-2.5-flash", false)
 	second := openAIRequest("gemini-2.5-flash", false)
-	keyA := generateCacheKey(first, defaultLastNMessages, false)
-	keyB := generateCacheKey(second, defaultLastNMessages, false)
+	keyA := buildRequestCacheKey(first, false)
+	keyB := buildRequestCacheKey(second, false)
 	if keyA != keyB {
 		t.Fatalf("same request must produce the same key: %q != %q", keyA, keyB)
 	}
-	if len(keyA) != 16 {
-		t.Fatalf("cache key must be 16 hex chars, got %q", keyA)
+	if len(keyA) != 64 {
+		t.Fatalf("cache key must be 64 hex chars, got %q", keyA)
 	}
-	if keyA == generateCacheKey(openAIRequest("other-model", false), defaultLastNMessages, false) {
+	if keyA == buildRequestCacheKey(openAIRequest("other-model", false), false) {
 		t.Fatal("different model must produce a different key")
 	}
 	// 协议不同 → 键不同。
-	if keyA == generateCacheKey(first, defaultLastNMessages, true) {
+	if keyA == buildRequestCacheKey(first, true) {
 		t.Fatal("gemini protocol must produce a different key")
 	}
 }
 
 func TestGenerateCacheKeyMessagesAndParams(t *testing.T) {
 	base := openAIRequest("gemini-2.5-flash", false)
-	baseKey := generateCacheKey(base, defaultLastNMessages, false)
+	baseKey := buildRequestCacheKey(base, false)
 
 	withTemp := openAIRequest("gemini-2.5-flash", false)
 	withTemp.OpenAI.Temperature = floatPtr(0.9)
-	if generateCacheKey(withTemp, defaultLastNMessages, false) == baseKey {
+	if buildRequestCacheKey(withTemp, false) == baseKey {
 		t.Fatal("temperature must affect the cache key")
 	}
 
 	otherMessages := openAIRequest("gemini-2.5-flash", false)
 	otherMessages.OpenAI.Messages = []map[string]any{{"role": "user", "content": "different"}}
-	if generateCacheKey(otherMessages, defaultLastNMessages, false) == baseKey {
+	if buildRequestCacheKey(otherMessages, false) == baseKey {
 		t.Fatal("messages must affect the cache key")
 	}
 
 	// 流式标志不参与缓存键（Python 行为）。
 	streaming := openAIRequest("gemini-2.5-flash", true)
-	if generateCacheKey(streaming, defaultLastNMessages, false) != baseKey {
+	if buildRequestCacheKey(streaming, false) != baseKey {
 		t.Fatal("stream flag must not affect the cache key")
 	}
 }
 
-func TestGenerateCacheKeyLastNMessagesWindow(t *testing.T) {
-	build := func(prefix string) *core.Request {
+func TestCacheKeyIncludesHistoryEvenWithCacheDisabled(t *testing.T) {
+	withSettings(t, func(s *config.Settings) { s.MaxCacheEntries = 0; s.CacheExpiryTime = 0 })
+	request := func(prefix string) *core.Request {
 		req := openAIRequest("gemini-2.5-flash", false)
 		req.OpenAI.Messages = []map[string]any{
-			{"role": "system", "content": prefix},
-			{"role": "user", "content": "q"},
-			{"role": "assistant", "content": "a"},
+			{"role": "user", "content": prefix},
+			{"role": "assistant", "content": "ok"},
+			{"role": "user", "content": "same latest turn"},
 		}
 		return req
 	}
-	// 窗口覆盖全部消息时，system 作为 message 参与哈希；不同 system → 不同键。
-	fullA := generateCacheKey(build("sys-a"), 10, false)
-	fullB := generateCacheKey(build("sys-b"), 10, false)
-	if fullA == fullB {
-		t.Fatal("system message must affect the key when inside the window")
-	}
-	// 窗口只覆盖最后两条时，system 走 instruction 分支；不同 system → 仍不同键。
-	winA := generateCacheKey(build("sys-a"), 2, false)
-	winB := generateCacheKey(build("sys-b"), 2, false)
-	if winA == winB {
-		t.Fatal("system message must affect the key when outside the window")
-	}
-	if winA == fullA {
-		t.Fatal("different window sizes must produce different keys")
-	}
-	// last_n_messages<=0 时不哈希消息。
-	zero := generateCacheKey(build("sys-a"), 0, false)
-	if zero == winA {
-		t.Fatal("last_n_messages=0 must skip message hashing")
+	if buildRequestCacheKey(request("context A"), false) == buildRequestCacheKey(request("context B"), false) {
+		t.Fatal("different conversations must have different keys even when response caching is disabled")
 	}
 }
 
@@ -151,27 +135,22 @@ func TestGenerateCacheKeyGeminiPayload(t *testing.T) {
 		"generationConfig": map[string]any{"temperature": 0.2},
 	}
 	req := core.NewGeminiRequest(payload, "gemini-2.5-flash", false, "v1beta")
-	first := generateCacheKey(req, defaultLastNMessages, true)
-	second := generateCacheKey(req, defaultLastNMessages, true)
+	first := buildRequestCacheKey(req, true)
+	second := buildRequestCacheKey(req, true)
 	if first != second {
 		t.Fatal("gemini cache key must be stable")
 	}
 	payload["generationConfig"] = map[string]any{"temperature": 0.9}
 	changed := core.NewGeminiRequest(payload, "gemini-2.5-flash", false, "v1beta")
-	if generateCacheKey(changed, defaultLastNMessages, true) == first {
+	if buildRequestCacheKey(changed, true) == first {
 		t.Fatal("generationConfig must affect the gemini cache key")
 	}
-}
-
-func TestBuildRequestCacheKeyUsesDifferentWindows(t *testing.T) {
-	withSettings(t, func(s *config.Settings) { s.CacheExpiryTime = 7; s.MaxCacheEntries = 9 })
-	req := openAIRequest("gemini-2.5-flash", false)
-	if buildRequestCacheKey(req, false) != generateCacheKey(req, 9, false) {
-		t.Fatal("openai format must use MAX_CACHE_ENTRIES as window")
-	}
-	geminiReq := core.NewGeminiRequest(map[string]any{"contents": []any{}}, "gemini-2.5-flash", false, "v1beta")
-	if buildRequestCacheKey(geminiReq, true) != generateCacheKey(geminiReq, 7, true) {
-		t.Fatal("gemini format must use CACHE_EXPIRY_TIME as window")
+	withContext := core.NewGeminiRequest(map[string]any{
+		"generationConfig": payload["generationConfig"], "contents": payload["contents"],
+		"cachedContent": "cachedContents/context",
+	}, "gemini-2.5-flash", false, "v1beta")
+	if buildRequestCacheKey(withContext, true) == buildRequestCacheKey(changed, true) {
+		t.Fatal("cached Gemini context must affect the request key")
 	}
 }
 
@@ -667,5 +646,72 @@ func TestHandleAistudioChatStream(t *testing.T) {
 	}
 	if !strings.HasSuffix(text, "data: [DONE]\n\n") {
 		t.Fatalf("stream must end with [DONE]: %q", text)
+	}
+}
+
+func TestConcurrentRequestsShareOneProcessingTask(t *testing.T) {
+	withSettings(t, func(s *config.Settings) {
+		s.ConcurrentRequests = 1
+		s.MaxRetryNum = 1
+		s.NonstreamKeepaliveEnabled = false
+	})
+	rt := newTestRuntime(t)
+	rt.Keys.SetKeys([]string{"coalescing-test-key"})
+	unblock := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-unblock:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"shared response"}]},"finishReason":"STOP"}]}`)
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	withBaseURL(t, srv)
+
+	const requests = 16
+	start := make(chan struct{})
+	type joined struct {
+		task  *processingTask
+		owner bool
+	}
+	results := make(chan joined, requests)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for range requests {
+		go func() {
+			<-start
+			req := openAIRequest("gemini-2.5-flash", false)
+			task, owner := rt.startOrJoinTask(ctx, req, buildRequestCacheKey(req, false), false)
+			results <- joined{task: task, owner: owner}
+		}()
+	}
+	close(start)
+
+	first := <-results
+	owners := 0
+	if first.owner {
+		owners++
+	}
+	for i := 1; i < requests; i++ {
+		result := <-results
+		if result.owner {
+			owners++
+		}
+		if result.task != first.task {
+			t.Error("identical requests joined different tasks")
+		}
+	}
+	close(unblock)
+	if owners != 1 {
+		t.Errorf("started %d tasks, want 1", owners)
+	}
+	select {
+	case <-first.task.done:
+		if first.task.err != nil || first.task.result == nil || !strings.Contains(string(first.task.result.Body), "shared response") {
+			t.Errorf("upstream task failed: %+v, %v", first.task.result, first.task.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("upstream task didn't finish")
 	}
 }

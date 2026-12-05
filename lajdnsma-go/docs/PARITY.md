@@ -93,7 +93,7 @@
 
 | 差异 | 说明 |
 | --- | --- |
-| 缓存键哈希算法 | Python 用 `xxhash.xxh64`，Go 用 FNV-1a 64；键只在进程内使用，不跨进程互通，语义（哪些字段参与哈希、最近 N 条消息）完全一致 |
+| 缓存键 | Go 将完整请求哈希为 SHA-256。Gemini 原生请求包含整个载荷。Python 基线按历史消息窗口计算进程内缓存键 |
 | 伪流式 / 缓存命中的 SSE | Python 直接 `yield` 字典（实际会抛 `TypeError`），Go 输出合法 SSE 帧（`data: {...}\n\n`），对外更正确 |
 | 并发模型 | asyncio 协程 → goroutine + `context`；`ActiveRequestsManager`、并发批次、保活流语义保持 |
 | HTTP 客户端 | `httpx` + `http2` → `net/http`（`ForceAttemptHTTP2`）；连接池、超时、gzip/deflate 透明解压自行实现 |

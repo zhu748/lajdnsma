@@ -46,7 +46,7 @@ func (s reportSource) LogContext() (requestID, path, model, attemptID string) {
 }
 
 // UpdateEvent 供 logging 在写日志前回调（Python log() 会先执行 report.update_event(final_extra)）。
-// logging.Manager.Log 目前只读取 LogContext；接入本方法后，经 logging.Infof 写出的日志也能驱动报告状态
+// 经 logging.Infof 写出的日志也能驱动报告状态
 // （model / cache_hit / coalesced / retry_delay / key_decision / model_fallback / usage_metadata 等）。
 func (s reportSource) UpdateEvent(extra map[string]any) {
 	if s.report != nil {

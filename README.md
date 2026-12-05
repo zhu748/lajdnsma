@@ -190,8 +190,7 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 - `MAX_CONCURRENT_REQUESTS` - 最大并发请求数，默认为3
 - `CACHE_EXPIRY_TIME` - 缓存过期时间（秒），默认为21600（6小时）
 - `MAX_CACHE_ENTRIES` - 最大缓存条目数，默认为500
-- `CALCULATE_CACHE_ENTRIES` - 计算缓存键时使用的消息数量，默认为6
-- `PRECISE_CACHE` - 是否使用精确缓存，默认为false
+- 缓存和在途请求合并按完整请求内容匹配。旧配置中的 `CALCULATE_CACHE_ENTRIES` 和 `PRECISE_CACHE` 仍可读取，匹配时统一使用完整会话。
 
 ### Vertex AI 配置
 

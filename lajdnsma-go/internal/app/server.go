@@ -8,6 +8,7 @@ import (
 	"lajdnsma-go/internal/dashboard"
 	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/handlers"
+	"lajdnsma-go/internal/observability"
 	"lajdnsma-go/internal/ratelimit"
 	"lajdnsma-go/internal/web"
 )
@@ -62,6 +63,7 @@ func BuildHandler(application *App) http.Handler {
 		VectorQuery:        h.VectorQuery,
 		VectorInsert:       h.VectorInsert,
 		Dashboard:          dashMux,
+		ReportMiddleware:   observability.TrackHTTP,
 	}
 	return web.New(routes, web.Options{
 		AllowedOrigins:    settings.AllowedOrigins,

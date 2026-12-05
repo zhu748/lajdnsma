@@ -99,7 +99,7 @@ func (rt *Runtime) GetCache(cacheKey string, isStream, isGemini, includeReasonin
 
 // getCache 是 get_cache 的 ctx 版本：命中缓存后按请求格式组装响应。
 func (rt *Runtime) getCache(ctx context.Context, cacheKey string, isStream, isGemini, includeReasoning bool) (*ChatResult, bool) {
-	if rt.Cache == nil {
+	if rt.Cache == nil || cacheKey == "" {
 		return nil, false
 	}
 	cached, hit := rt.Cache.GetAndRemove(cacheKey)
@@ -158,8 +158,6 @@ func (rt *Runtime) safetySettings() ([]config.SafetySetting, []config.SafetySett
 // processingTask 对应 create_processing_task 返回的 asyncio.Task：
 // done 关闭表示处理结束，result/err 保存结果。
 type processingTask struct {
-	key    string
-	cancel context.CancelFunc
 	done   chan struct{}
 	result *ChatResult
 	err    error
@@ -175,109 +173,95 @@ func (t *processingTask) finished() bool {
 	}
 }
 
-// createProcessingTask 对应 create_processing_task：按请求类型选择流式 / 保活 / 非流式处理。
-func (rt *Runtime) createProcessingTask(ctx context.Context, req *core.Request, isGemini bool, cacheKey string) *processingTask {
-	taskCtx, cancel := context.WithCancel(ctx)
-	task := &processingTask{key: cacheKey, cancel: cancel, done: make(chan struct{})}
-	task.handle = active.NewTask(cancel, task.done)
-	go func() {
-		var result *ChatResult
-		var err error
-		switch {
-		case req.Stream:
-			result, err = rt.processStreamRequest(taskCtx, req, cacheKey)
-		case config.Get().NonstreamKeepaliveEnabled:
-			result, err = rt.processNonstreamWithKeepaliveStream(taskCtx, req, cacheKey, isGemini)
-		default:
-			result, err = rt.processNonstreamRequest(taskCtx, req, cacheKey, isGemini)
-		}
-		task.result, task.err = result, err
-		close(task.done)
-	}()
-	return task
-}
-
-// registerActive 对应 active_requests_manager.add(pool_key, task)。
-func (rt *Runtime) registerActive(poolKey string, task *processingTask) {
-	if poolKey == "" || config.Get().PublicMode || rt.Active == nil {
-		return
-	}
-	rt.Active.Add(poolKey, task.handle)
-	rt.mu.Lock()
-	rt.tasks[poolKey] = task
-	rt.mu.Unlock()
-}
-
-// removeActive 对应 active_requests_manager.remove(pool_key, expected=task)。
-func (rt *Runtime) removeActive(poolKey string, task *processingTask) {
-	if poolKey == "" || config.Get().PublicMode || rt.Active == nil {
-		return
-	}
-	rt.Active.Remove(poolKey, task.handle)
-	rt.mu.Lock()
-	if current, ok := rt.tasks[poolKey]; ok && current == task {
-		delete(rt.tasks, poolKey)
-	}
-	rt.mu.Unlock()
-}
-
-func (rt *Runtime) lookupActive(poolKey string) *processingTask {
+// startOrJoinTask holds the registry lock across lookup and insertion, so simultaneous
+// requests can only start one shared non-streaming task for the same cache key.
+func (rt *Runtime) startOrJoinTask(ctx context.Context, req *core.Request, key string, isGemini bool) (*processingTask, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	return rt.tasks[poolKey]
+	if task := rt.tasks[key]; task != nil && !task.finished() {
+		return task, false
+	}
+
+	taskCtx, cancel := context.WithCancel(ctx)
+	task := &processingTask{done: make(chan struct{})}
+	task.handle = active.NewTask(cancel, task.done)
+	rt.tasks[key] = task
+	rt.Active.Add(key, task.handle)
+	go func() {
+		defer cancel()
+		defer close(task.done)
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				logging.Errorf(taskCtx, fmt.Sprintf("请求处理失败: %v", recovered))
+				task.err = newHTTPError(http.StatusInternalServerError, "Upstream service error. Please retry later.")
+			}
+		}()
+		task.result, task.err = rt.processRequest(taskCtx, req, key, isGemini, false)
+		if taskCtx.Err() != nil {
+			task.err = taskCtx.Err()
+		}
+	}()
+	return task, true
 }
 
-// reuseOrWaitActive 对应 chat_orchestrator 的合流分支 + wait_for_existing_task。
-// 返回 (结果, true) 表示直接复用已有任务的结果。
-func (rt *Runtime) reuseOrWaitActive(ctx context.Context, poolKey string, req *core.Request) (*ChatResult, bool) {
-	existing := rt.lookupActive(poolKey)
-	if existing == nil {
-		return nil, false
+func (rt *Runtime) removeActive(key string, task *processingTask) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.tasks[key] == task {
+		delete(rt.tasks, key)
+		rt.Active.Remove(key, task.handle)
 	}
-	if existing.finished() {
-		// 对应 `if not active_task or active_task.done(): return None`
-		rt.removeActive(poolKey, existing)
-		return nil, false
-	}
+}
+
+func waitForExistingTask(ctx context.Context, key, model string, task *processingTask) (*ChatResult, bool) {
 	logging.Infof(ctx, "发现相同请求的进行中任务",
-		"request_type", "non-stream", "model", req.Model, "coalesced", true)
+		"request_type", "non-stream", "model", model)
 	timer := time.NewTimer(waitForExistingTaskTimeout)
 	defer timer.Stop()
 	select {
-	case <-existing.done:
-		if existing.err == nil && existing.result != nil {
-			return existing.result, true
+	case <-task.done:
+		if task.err == nil && task.result != nil {
+			logging.Infof(ctx, "复用相同请求的响应", "model", model, "coalesced", true)
+			return task.result, true
 		}
-		if existing.err != nil {
-			logging.Warnf(ctx, fmt.Sprintf("等待的已有任务失败，改为独立处理: %s (%v)", poolKey, existing.err),
-				"request_type", "non-stream", "model", req.Model)
-		}
-		rt.removeActive(poolKey, existing)
-		return nil, false
 	case <-timer.C:
-		logging.Warnf(ctx, fmt.Sprintf("等待已有任务超时: %s", poolKey), "request_type", "non-stream", "model", req.Model)
-		return nil, false
+		logging.Warnf(ctx, fmt.Sprintf("等待已有任务超时: %s", cacheKeyPrefix(key)), "request_type", "non-stream", "model", model)
 	case <-ctx.Done():
-		return nil, false
+	}
+	return nil, false
+}
+
+func (rt *Runtime) awaitTask(ctx context.Context, task *processingTask, key string) (*ChatResult, error) {
+	defer rt.removeActive(key, task)
+	select {
+	case <-task.done:
+		return task.result, task.err
+	case <-ctx.Done():
+		task.handle.CancelTask()
+		return nil, ctx.Err()
 	}
 }
 
-// awaitTask 对应 `return await process_task`：等待处理结束并处理异常/兜底缓存。
-func (rt *Runtime) awaitTask(ctx context.Context, task *processingTask, poolKey, cacheKey string, req *core.Request, isGemini bool) (*ChatResult, error) {
-	defer rt.removeActive(poolKey, task)
-	select {
-	case <-task.done:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+func (rt *Runtime) processRequest(ctx context.Context, req *core.Request, cacheKey string, isGemini, keepalive bool) (*ChatResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	if task.err == nil && task.result != nil {
-		return task.result, nil
+	var result *ChatResult
+	var err error
+	switch {
+	case req.Stream:
+		result, err = rt.processStreamRequest(ctx, req, cacheKey)
+	case keepalive:
+		result, err = rt.processNonstreamWithKeepaliveStream(ctx, req, cacheKey, isGemini)
+	default:
+		result, err = rt.processNonstreamRequest(ctx, req, cacheKey, isGemini)
 	}
-	if task.err != nil {
-		var httpErr *HTTPError
-		if errors.As(task.err, &httpErr) {
-			return nil, httpErr
-		}
+	if err == nil && result != nil {
+		return result, nil
+	}
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) {
+		return nil, httpErr
 	}
 	includeReasoning := openai.IncludeReasoningForRequest(req.OpenAI)
 	if cached, ok := rt.getCache(ctx, cacheKey, req.Stream, isGemini, includeReasoning); ok {
@@ -296,8 +280,8 @@ func (rt *Runtime) handleUpstreamError(ctx context.Context, err error, apiKey st
 }
 
 // cacheStore 返回可安全传给 openai.FinalizeGeminiResponse 的缓存接口（nil 管理器用空实现）。
-func (rt *Runtime) cacheStore() openai.CacheStore {
-	if rt.Cache == nil {
+func (rt *Runtime) cacheStore(key string) openai.CacheStore {
+	if rt.Cache == nil || key == "" {
 		return nilCacheStore{}
 	}
 	return rt.Cache

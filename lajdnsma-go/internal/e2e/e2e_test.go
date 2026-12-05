@@ -595,3 +595,82 @@ func TestVertexAppliesBackendSpecificCandidateLimit(t *testing.T) {
 		t.Fatalf("status = %d body = %s", status, body)
 	}
 }
+
+func TestRuntimeReportsAndExportsDebugCapture(t *testing.T) {
+	e := newEnv(t)
+	debugDir := t.TempDir()
+	config.Update(func(s *config.Settings) {
+		s.DebugCaptureDir = debugDir
+		s.DebugMode = true
+	})
+	payload := map[string]any{
+		"model":       "gemini-2.5-flash",
+		"messages":    []any{map[string]any{"role": "user", "content": "capture-regression"}},
+		"temperature": 0.4,
+	}
+	status, headers, body := e.do(t, http.MethodPost, "/v1/chat/completions", payload, e.authed())
+	requestID := headers.Get("X-Request-ID")
+	if status != http.StatusOK || requestID == "" {
+		t.Fatalf("chat status = %d, request ID = %q: %s", status, requestID, body)
+	}
+	status, _, body = e.do(t, http.MethodGet, "/api/runtime-data", nil, e.authed())
+	if status != http.StatusOK {
+		t.Fatalf("runtime status = %d: %s", status, body)
+	}
+	var record map[string]any
+	for _, request := range core.GetSlice(decode(t, body), "requests") {
+		if m := core.AsMap(request); m["request_id"] == requestID {
+			record = m
+			break
+		}
+	}
+	params := core.GetMap(record, "params")
+	attempts := core.GetSlice(record, "attempts")
+	if record["outcome"] != "成功" || record["has_debug_capture"] != true ||
+		params["temperature"] != float64(0.4) || len(attempts) != 1 {
+		t.Fatalf("runtime report incomplete: %#v", record)
+	}
+	if got := core.GetMap(core.AsMap(attempts[0]), "usage")["total_tokens"]; got != float64(9) {
+		t.Fatalf("upstream token usage = %v", got)
+	}
+
+	status, _, body = e.do(t, http.MethodGet, "/api/debug/records/"+requestID+"/download", nil, e.authed())
+	if status != http.StatusOK {
+		t.Fatalf("debug download status = %d: %s", status, body)
+	}
+	details := decode(t, body)
+	upstream := core.GetSlice(details, "upstream_attempts")
+	if len(upstream) != 1 || core.GetMap(core.AsMap(upstream[0]), "request") == nil ||
+		core.GetMap(core.GetMap(core.AsMap(upstream[0]), "response"), "raw_response") == nil {
+		t.Fatalf("debug capture missing upstream request or response: %s", body)
+	}
+	if strings.Contains(string(body), e.key) || strings.Contains(string(body), testPassword) {
+		t.Fatal("debug export leaked an authentication credential")
+	}
+}
+
+func TestAistudioFiltersPrefillEchoAcrossStreamChunks(t *testing.T) {
+	e := newEnv(t)
+	gemini.SetAvailableModels([]string{"gemini-3.6-flash"})
+	config.Update(func(s *config.Settings) {
+		s.PrefillFix = true
+		s.PrefillFixStripEcho = true
+	})
+	e.upstream.StreamChunks = []string{
+		`{"candidates":[{"content":{"role":"model","parts":[{"text":"Once"}]},"index":0}]}`,
+		`{"candidates":[{"content":{"role":"model","parts":[{"text":" upon a time"}]},"finishReason":"STOP","index":0}]}`,
+	}
+	payload := map[string]any{
+		"model": "gemini-3.6-flash",
+		"messages": []any{
+			map[string]any{"role": "user", "content": "Tell a story"},
+			map[string]any{"role": "assistant", "content": "Once upon"},
+		},
+		"stream": true,
+	}
+	status, _, body := e.do(t, http.MethodPost, "/v1/chat/completions", payload, e.authed())
+	if status != http.StatusOK || strings.Contains(string(body), "Once") ||
+		strings.Contains(string(body), "upon") || !strings.Contains(string(body), `"content":" a time"`) {
+		t.Fatalf("prefill returned in stream: status=%d body=%s", status, body)
+	}
+}

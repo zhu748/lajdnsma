@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"lajdnsma-go/internal/debugcapture"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/redact"
 )
@@ -253,7 +254,7 @@ type RequestReport struct {
 	decoder          captureDecoder
 
 	params       map[string]any
-	debugCapture DebugCapture
+	debugCapture *requestCapture
 	registry     *Registry // Start 时登记的注册表；Emit / 上游尝试状态写回该注册表（nil 时为 Default）
 }
 
@@ -301,8 +302,8 @@ func NewRequestReportWithScope(scope HTTPScope, protocol string) *RequestReport 
 	if protocol != "" {
 		r.params["protocol"] = protocolLabelFromPath("", protocol)
 	}
-	if isDebugModeEnabled() && scope.Type == "http" && HookNewDebugCapture != nil {
-		r.debugCapture = HookNewDebugCapture(r.requestID, scope)
+	if scope.Type == "http" && DebugModeEnabled() {
+		r.debugCapture = &requestCapture{debugcapture.NewRecord(r.requestID, scope.Method, scope.Path, scope.QueryString, scope.Headers)}
 	}
 	return r
 }
