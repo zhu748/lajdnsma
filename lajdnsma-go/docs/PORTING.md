@@ -8,7 +8,7 @@
 ```bash
 export PATH=$PATH:/usr/local/go/bin
 cd lajdnsma-go
-gofmt -w internal cmd
+gofmt -w internal cmd   # CI 使用 Go 1.24 的 gofmt；写法需保证更高版本的 gofmt 结果相同
 go build ./... && go vet ./...
 go test ./...
 ```

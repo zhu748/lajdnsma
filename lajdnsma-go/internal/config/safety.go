@@ -48,13 +48,23 @@ func SafetySettings() (standard, g2 []SafetySetting) {
 	case "default":
 		return nil, nil
 	case "permissive":
-		return []SafetySetting{
-			{HarmHarassment, BlockNone}, {HarmHateSpeech, BlockNone}, {HarmSexuallyExplicit, BlockNone},
-			{HarmDangerousContent, BlockNone}, {HarmCivicIntegrity, BlockOnlyHigh},
-		}, []SafetySetting{
-			{HarmHarassment, ThresholdOff}, {HarmHateSpeech, ThresholdOff}, {HarmSexuallyExplicit, ThresholdOff},
-			{HarmDangerousContent, ThresholdOff}, {HarmCivicIntegrity, BlockOnlyHigh},
+		// 每个元素独占一行：不同版本的 gofmt 对“多行元素写在同一行”的缩进规则不同，
+		// 这样写可以让 Go 1.24 与更高版本的 gofmt 得到相同结果（CI 使用 1.24）。
+		standard := []SafetySetting{
+			{Category: HarmHarassment, Threshold: BlockNone},
+			{Category: HarmHateSpeech, Threshold: BlockNone},
+			{Category: HarmSexuallyExplicit, Threshold: BlockNone},
+			{Category: HarmDangerousContent, Threshold: BlockNone},
+			{Category: HarmCivicIntegrity, Threshold: BlockOnlyHigh},
 		}
+		g2 := []SafetySetting{
+			{Category: HarmHarassment, Threshold: ThresholdOff},
+			{Category: HarmHateSpeech, Threshold: ThresholdOff},
+			{Category: HarmSexuallyExplicit, Threshold: ThresholdOff},
+			{Category: HarmDangerousContent, Threshold: ThresholdOff},
+			{Category: HarmCivicIntegrity, Threshold: BlockOnlyHigh},
+		}
+		return standard, g2
 	default:
 		return blockNoneAll, offAllG2
 	}

@@ -90,7 +90,8 @@ docker run -p 7860:7860 -e PASSWORD=... -e GEMINI_API_KEYS=... hajimi-go
 
 ```bash
 export PATH=$PATH:/usr/local/go/bin
-gofmt -l internal cmd   # 应无输出
+gofmt -l internal cmd   # 应无输出（CI 使用 Go 1.24 的 gofmt；更高版本的 gofmt 对个别写法结果不同，
+                       # 请避免“多个多行元素写在同一行”这类两种版本格式化结果不一致的写法）
 go vet ./...
 go test ./... -count=1
 ```
