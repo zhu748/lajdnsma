@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -39,12 +40,12 @@ func SettingsPath(s *Settings) string {
 
 // Save 把可持久化设置写入 settings.json（仅在 ENABLE_STORAGE 时）。
 func Save() error {
+	saveMu.Lock()
+	defer saveMu.Unlock()
 	s := Get()
 	if !s.EnableStorage {
 		return nil
 	}
-	saveMu.Lock()
-	defer saveMu.Unlock()
 	if err := os.MkdirAll(s.StorageDir, 0o755); err != nil {
 		return fmt.Errorf("创建存储目录失败: %w", err)
 	}
@@ -73,27 +74,24 @@ func Save() error {
 	// Python 的 json.dump 不追加行尾换行；去掉 Encoder 自动加的 "\n"。
 	payload := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	path := SettingsPath(s)
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := os.CreateTemp(s.StorageDir, "settings-*.tmp")
 	if err != nil {
 		return fmt.Errorf("写入设置文件失败: %w", err)
 	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
 	if _, err := f.Write(payload); err != nil {
 		f.Close()
-		os.Remove(tmp)
 		return fmt.Errorf("写入设置文件失败: %w", err)
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
-		os.Remove(tmp)
 		return fmt.Errorf("写入设置文件失败: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(tmp)
 		return fmt.Errorf("写入设置文件失败: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
 		return fmt.Errorf("替换设置文件失败: %w", err)
 	}
 	return nil
@@ -114,7 +112,7 @@ func LoadPersisted(s *Settings) (ignored []string, err error) {
 	var parsed map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if err := dec.Decode(&parsed); err != nil || parsed == nil {
+	if err := dec.Decode(&parsed); err != nil || parsed == nil || dec.Decode(new(any)) != io.EOF {
 		return nil, fmt.Errorf("持久化设置文件格式无效，已跳过加载")
 	}
 	names := make([]string, 0, len(parsed))

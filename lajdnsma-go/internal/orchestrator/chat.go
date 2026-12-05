@@ -15,7 +15,7 @@ import (
 )
 
 // VertexRequestBuilder 对应 vertex_request_adapter.build_vertex_openai_request。
-// Go 侧没有 internal/vertex（Python 的 app/vertex 是 google-genai SDK 子系统），因此由 main 注入。
+// 由 app 装配层接入 Vertex 后端。
 var VertexRequestBuilder func(req *core.ChatCompletionRequest) *core.Request
 
 // VertexHandler 是 Vertex 聊天后端；未注入时 HandleVertexChat 返回 500。
@@ -46,9 +46,6 @@ func (rt *Runtime) HandleVertexChat(ctx context.Context, req *core.Request, http
 		return detailResult(http.StatusBadRequest, "Request body is required"), nil
 	}
 	observability.RouteRequest(ctx, "Vertex AI", req)
-	if invalid := normalizeChatInput(req); invalid != nil {
-		return invalid, nil
-	}
 	vertexReq := req
 	if VertexRequestBuilder != nil && req.OpenAI != nil {
 		vertexReq = VertexRequestBuilder(req.OpenAI)

@@ -212,7 +212,7 @@ func TestDoIdleTimeoutCancelsStalledBody(t *testing.T) {
 		t.Fatalf("首块数据 = %q", string(head))
 	}
 	// 后续不再有数据，读空闲计时器应取消请求。
-	if _, err := resp.Body.Read(make([]byte, 8)); err == nil {
+	if _, err := resp.Body.Read(make([]byte, 8)); !IsIdleTimeout(err) {
 		t.Fatal("上游停止发送后应读到错误")
 	}
 	if !IdleTimedOut(resp) {

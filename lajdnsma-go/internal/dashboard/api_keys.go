@@ -120,6 +120,7 @@ func (h *Handler) runAPIKeyTest(keys []string) {
 	for _, key := range allKeysToTest {
 		tested[key] = true
 	}
+	h.keyUpdateMu.Lock()
 	finalValid := append([]string(nil), validKeys...)
 	for _, key := range h.keys().Keys() {
 		if !tested[key] {
@@ -132,7 +133,10 @@ func (h *Handler) runAPIKeyTest(keys []string) {
 		s.GeminiAPIKeys = strings.Join(finalValid, ",")
 		s.InvalidAPIKeys = strings.Join(invalidFound, ",")
 	})
-	_ = config.Save()
+	h.keyUpdateMu.Unlock()
+	if err := config.Save(); err != nil {
+		logging.Warnf(ctx, fmt.Sprintf("保存密钥检测结果失败: %v", err))
+	}
 
 	logging.Infof(ctx, fmt.Sprintf("API密钥检测完成。有效密钥: %d，无效密钥: %d", len(validKeys), len(invalidFound)))
 }
@@ -142,12 +146,13 @@ func (h *Handler) keys() *keypool.Pool { return h.deps.Keys }
 
 // handleTestAPIKeys 对应 POST /test-api-keys：后台串行检测全部密钥。
 func (h *Handler) handleTestAPIKeys(w http.ResponseWriter, r *http.Request, body map[string]any) error {
-	// 在端点内同步置位，消除"检查 is_running"与后台任务置位之间的 TOCTOU。
-	current := h.progress.snapshot()
-	if current.IsRunning {
+	h.progress.mu.Lock()
+	if h.progress.data.IsRunning {
+		h.progress.mu.Unlock()
 		return httpError(http.StatusConflict, "已有API密钥检测正在进行中")
 	}
-	h.progress.update(func(s *testProgressSnapshot) { s.IsRunning = true })
+	h.progress.data = testProgressSnapshot{IsRunning: true}
+	h.progress.mu.Unlock()
 
 	validKeys := h.keys().Keys()
 	go h.runAPIKeyTest(validKeys)

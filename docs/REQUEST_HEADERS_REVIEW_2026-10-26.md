@@ -1,5 +1,7 @@
 # 请求头专项审查
 
+> 迁移历史文档。文中的 Python 路径和命令对应[迁移前的基线提交](https://github.com/zhu748/lajdnsma/tree/bfe2ebbeb9efe7b3b694e6e05248acd839ea7ecf)。当前构建和验证方式见仓库 README。
+
 日期：2026-10-26。范围：AI Studio 手写 REST、四类协议入口转换、Embedding、模型列表与密钥探测、Vertex Express、Vertex 服务账号、Vertex OpenAI Direct 的非流式/真流式/伪流式、辅助下载，以及两个应用入口的 CORS。
 
 结论：原实现没有做到一致的请求头模拟。认证主路径基本正确，但版本标识、SDK 附加头删除、伪流式内容协商与配额项目处理存在明确问题。本轮已修复，并用真实依赖构造请求，在 HTTP transport 入口捕获最终请求验证。测试使用合成凭证和 MockTransport；没有向 Google 发起计费调用，没有测量 TLS 指纹，也没有证明网关与浏览器或官方客户端在网络层不可区分。

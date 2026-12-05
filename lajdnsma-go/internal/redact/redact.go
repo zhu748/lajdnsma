@@ -36,7 +36,7 @@ func RedactLogText(text string) string {
 	return text
 }
 
-// KeyHash 与 Python 的 hash(key) & 0xFFFFFF 一样仅在进程内稳定。
+// KeyHash 计算跨进程稳定的 24 位显示标识。
 func KeyHash(key string) uint32 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(key))

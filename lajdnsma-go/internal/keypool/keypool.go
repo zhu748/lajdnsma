@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/redact"
@@ -165,6 +166,18 @@ func (p *Pool) SetKeys(keys []string) {
 	defer p.mu.Unlock()
 	p.keys = dedupe(keys)
 	p.resetStackLocked()
+}
+
+// AddKeys 将新密钥合并进当前池，保留并发加入的密钥。
+func (p *Pool) AddKeys(keys ...string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	before := len(p.keys)
+	p.keys = dedupe(append(p.keys, keys...))
+	if len(p.keys) != before {
+		p.resetStackLocked()
+	}
+	return len(p.keys) - before
 }
 
 // Len 返回密钥数量。
@@ -398,7 +411,6 @@ func (p *Pool) RecordBlock(key string, status int, reason string) Block {
 func (p *Pool) GetBlock(key string) (Block, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.blocksLoad = true
 	p.loadBlocksLocked()
 	if b, ok := p.blocks[blockStorageKey(key)]; ok {
 		return b, true
@@ -636,7 +648,7 @@ func TestAPIKey(ctx context.Context, key string) bool {
 	defer cancel()
 	headers := stealth.KeyProbeHeaders()
 	headers["x-goog-api-key"] = key
-	req, err := httpx.NewJSONRequest(ctx, "GET", "https://generativelanguage.googleapis.com/v1beta/models", nil, headers)
+	req, err := httpx.NewJSONRequest(ctx, "GET", strings.TrimRight(gemini.BaseURL, "/")+"/v1beta/models", nil, headers)
 	if err != nil {
 		logging.Warnf(ctx, redact.KeyHexID(key)+" 探测失败（网络异常）: "+errName(err), "key", redact.KeyID(key))
 		return false
@@ -863,26 +875,21 @@ func (p *Pool) ResolvePVPKey(force bool) (string, bool) {
 		}
 	case strings.Contains(selector, "#"):
 		parts := strings.SplitN(selector, "#", 2)
-		if isDigits(parts[1]) {
-			want, _ := strconv.Atoi(parts[1])
-			for _, k := range pool {
-				if int(redact.KeyHash(k)&0xFFFFFF) == want {
-					key = k
-					break
-				}
+		hexValue, hexErr := strconv.ParseUint(parts[1], 16, 24)
+		decimalValue, decimalErr := strconv.ParseUint(parts[1], 10, 24)
+		preferHex := len(parts[1]) == 6 || !isDigits(parts[1])
+		for _, k := range pool {
+			hash := uint64(redact.KeyHash(k) & 0xFFFFFF)
+			// 面板使用 6 位十六进制，也兼容旧的十进制日志标识。
+			if preferHex && hexErr == nil && hash == hexValue {
+				key = k
+				break
 			}
-		} else {
-			want, err := strconv.ParseUint(parts[1], 16, 32)
-			if err == nil {
-				for _, k := range pool {
-					if uint64(redact.KeyHash(k)&0xFFFFFF) == want {
-						key = k
-						break
-					}
-				}
+			if key == "" && decimalErr == nil && hash == decimalValue {
+				key = k
 			}
 		}
-		reason = "哈希标识在当前进程密钥池中不存在（进程重启后哈希会变化）"
+		reason = "哈希标识在当前密钥池中不存在"
 	case len(selector) >= MinFragmentLen:
 		var matches []string
 		for _, k := range pool {

@@ -376,3 +376,43 @@ func TestToMap(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateKeepsConcurrentChanges(t *testing.T) {
+	old := Get()
+	t.Cleanup(func() { Set(old) })
+	Set(&Settings{})
+
+	firstStarted := make(chan struct{})
+	finishFirst := make(chan struct{})
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		Update(func(s *Settings) {
+			close(firstStarted)
+			<-finishFirst
+			s.ConcurrentRequests = 7
+		})
+	}()
+	<-firstStarted
+
+	secondDone := make(chan struct{})
+	go func() {
+		defer close(secondDone)
+		Update(func(s *Settings) { s.MaxRetryNum = 9 })
+	}()
+	close(finishFirst)
+	<-firstDone
+	<-secondDone
+
+	if s := Get(); s.ConcurrentRequests != 7 || s.MaxRetryNum != 9 {
+		t.Fatalf("并发设置更新丢失: concurrent=%d retries=%d", s.ConcurrentRequests, s.MaxRetryNum)
+	}
+}
+
+func TestEmptyWebPasswordUsesAPIPassword(t *testing.T) {
+	t.Setenv("PASSWORD", "local-password")
+	t.Setenv("WEB_PASSWORD", "")
+	if !Load().WebPasswordMatches("local-password") {
+		t.Fatal("空 WEB_PASSWORD 应使用 PASSWORD")
+	}
+}

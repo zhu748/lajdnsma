@@ -285,12 +285,8 @@ func (h *Handler) updateVertexExpressAPIKey(ctx context.Context, value any) (map
 	}
 	config.Update(func(s *config.Settings) { s.VertexExpressAPIKey = parsed })
 	logging.Infof(ctx, fmt.Sprintf("Vertex Express API Key已更新，共%d个有效密钥", len(splitKeys(parsed))))
-	if h.deps.RefreshModels != nil {
-		if err := h.deps.RefreshModels(ctx, h.keys().Keys()); err != nil {
-			logging.Warnf(ctx, "更新Express API Key后刷新模型配置失败，将使用默认模型或现有缓存")
-		} else {
-			logging.Infof(ctx, "更新Express API Key后成功刷新模型配置")
-		}
+	if h.deps.RefreshVertexModels != nil && h.deps.RefreshVertexModels(ctx) {
+		logging.Infof(ctx, "更新Express API Key后成功刷新模型配置")
 	} else {
 		logging.Warnf(ctx, "更新Express API Key后刷新模型配置失败，将使用默认模型或现有缓存")
 	}
@@ -317,7 +313,9 @@ func (h *Handler) updateGoogleCredentialsJSON(ctx context.Context, value any) (m
 	if err != nil {
 		return nil, httpError(http.StatusUnprocessableEntity, err.Error())
 	}
-	h.deps.ReplaceCredentials(prepared)
+	if err := h.deps.ReplaceCredentials(prepared); err != nil {
+		return nil, err
+	}
 	config.Update(func(s *config.Settings) { s.GoogleCredentialsJSON = parsed })
 	logging.Infof(ctx, fmt.Sprintf("Google Credentials JSON 已更新，共 %d 个凭证", len(prepared)))
 	return nil, nil
@@ -392,20 +390,13 @@ func (h *Handler) updateGeminiAPIKeys(ctx context.Context, value any) (map[strin
 		return nil, httpError(http.StatusBadRequest, "未提供有效的API密钥")
 	}
 
-	currentKeys := splitKeys(config.Get().GeminiAPIKeys)
-	// Python 用 list(set(current + new))，顺序取决于哈希；Go 侧保持插入顺序（可复现）。
-	merged := dedupeStrings(append(append([]string{}, currentKeys...), newKeys...))
-	config.Update(func(s *config.Settings) { s.GeminiAPIKeys = strings.Join(merged, ",") })
-
-	poolKeys := h.keys().Keys()
-	addedCount := 0
-	for _, key := range newKeys {
-		if !containsModel(poolKeys, key) {
-			poolKeys = append(poolKeys, key)
-			addedCount++
-		}
-	}
-	h.keys().SetKeys(poolKeys)
+	h.keyUpdateMu.Lock()
+	config.Update(func(s *config.Settings) {
+		merged := dedupeStrings(append(splitKeys(s.GeminiAPIKeys), newKeys...))
+		s.GeminiAPIKeys = strings.Join(merged, ",")
+	})
+	addedCount := h.keys().AddKeys(newKeys...)
+	h.keyUpdateMu.Unlock()
 
 	if len(gemini.GetAvailableModels()) == 0 {
 		h.refreshAvailableModels(ctx, newKeys,
@@ -730,8 +721,7 @@ func (h *Handler) configHandlers() map[string]configHandler {
 
 // resetKeyStack 对应 Python 的 key_manager._reset_key_stack()：重建密钥栈。
 func (h *Handler) resetKeyStack() {
-	pool := h.keys()
-	pool.SetKeys(pool.Keys())
+	h.keys().ResetStack()
 }
 
 // handleUpdateConfig 对应 POST /update-config。
@@ -757,7 +747,10 @@ func (h *Handler) handleUpdateConfig(w http.ResponseWriter, r *http.Request, bod
 		writeJSON(w, http.StatusOK, payload)
 		return nil
 	}
-	_ = config.Save()
+	if err := config.Save(); err != nil {
+		logging.Errorf(r.Context(), fmt.Sprintf("保存配置项 %s 失败: %v", configKey, err))
+		return httpError(http.StatusInternalServerError, "更新配置失败，请查看服务端日志")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "success",
 		"message": fmt.Sprintf("配置项 %s 已更新", configKey),

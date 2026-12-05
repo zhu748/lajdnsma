@@ -183,9 +183,9 @@ func (m *Manager) getVertexExpressModels(ctx context.Context) []string {
 	return config.VertexExpressModels
 }
 
-// refreshModelsConfigCache 对应 refresh_models_config_cache：
+// RefreshModelsConfigCache 对应 refresh_models_config_cache：
 // 强制刷新模型配置缓存，失败时保留旧缓存并返回 false。
-func (m *Manager) refreshModelsConfigCache(ctx context.Context) bool {
+func (m *Manager) RefreshModelsConfigCache(ctx context.Context) bool {
 	infoLog(ctx, "正在刷新模型配置缓存")
 	modelsCacheState.Lock()
 	defer modelsCacheState.Unlock()

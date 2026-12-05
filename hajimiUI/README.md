@@ -29,7 +29,7 @@ npm run dev
 # 运行前端单测（Vitest + jsdom）
 npm test
 
-# 构建生产包并同步至 ../app/templates/
+# 构建生产包并同步至 ../lajdnsma-go/internal/web/templates/
 npm run build
 ```
 
@@ -38,8 +38,8 @@ npm run build
 `npm run build` 会执行 `build.js`：
 
 1. 使用 `vite build` 以 `production` 模式输出到临时目录；
-2. 校验产物无开发警告且未破坏线上资源，再原子同步至 `../app/templates/assets/`；
+2. 校验产物无开发警告且未破坏线上资源，再原子同步至 `../lajdnsma-go/internal/web/templates/assets/`；
 3. 自动清理过期旧哈希文件（除非显式传入 `--keep-old`）；
-4. 生成新的 `../app/templates/index.html` 引用最新构建资源。
+4. 生成新的 `../lajdnsma-go/internal/web/templates/index.html` 引用最新构建资源。
 
-> **注意**：后端默认直接提供仓库内已提交的 `app/templates/` 静态构建产物。修改 `hajimiUI/src/` 后，请务必执行 `npm run build` 并提交更新后的 `app/templates/`；请勿直接运行裸 `vite build`。
+> **注意**：后端默认直接提供仓库内已提交的 `lajdnsma-go/internal/web/templates/` 静态构建产物。修改 `hajimiUI/src/` 后，请务必执行 `npm run build` 并提交更新后的 `lajdnsma-go/internal/web/templates/`；请勿直接运行裸 `vite build`。

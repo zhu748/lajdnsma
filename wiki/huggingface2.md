@@ -76,8 +76,6 @@
 FROM ghcr.io/这里填你的github用户名/你的git仓库名:latest
 
 EXPOSE 7860
-
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
 ```
 *注意：“ghcr.io/这里填你的github用户名/你的git仓库名:latest”就是之前说的你的镜像，如果github用户名有大写是不识别的，改为小写*
 
@@ -89,7 +87,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
 - 点击`New secrets`
 
 !! 必须变量：
-- Name填写`PASSWORD` | value填写`你的密码` (可以不填，你不设置默认密码是123) | 点击保存
+- Name填写`PASSWORD` | value填写`你的密码` | 点击保存
 - Name填写`GEMINI_API_KEYS`|  value填写`你的key` (多个key用“,”英文逗号隔开，不能换行填进value中，示例：xxx,xxx,xxx) | 点击保存
 - `⛔️免责声明：key是你的个人资产，为了安全隐私，因此保存后变量中不会显示你输入过的key，！！请一定保存好！！`
 - 💡更多变量，点击下载txt：[hhttps://github.com/zhu748/lajdnsma/blob/main/.env.example（更多变量参考）

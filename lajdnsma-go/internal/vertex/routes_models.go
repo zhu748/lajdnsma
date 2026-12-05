@@ -16,7 +16,7 @@ import (
 func ListModels(ctx context.Context, m *Manager) (map[string]any, error) {
 	credentialManager := m.credentialManagerForRequest(ctx)
 	hasSACreds := credentialManager.GetTotalCredentials() > 0
-	hasExpressKey := len(m.Config().resolveExpressAPIKeys()) > 0
+	hasExpressKey := len(m.Config().ExpressAPIKeys) > 0
 
 	rawVertexModels := m.getVertexModels(ctx)
 	rawExpressModels := m.getVertexExpressModels(ctx)

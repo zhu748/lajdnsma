@@ -1,8 +1,10 @@
 # 行为对齐（Parity）报告
 
-本文件记录 Go 版本相对 Python 版本（仓库根目录）的覆盖范围、验证手段与已知差异。
-结论：**对外可见的行为已 1:1 移植**——路由集合、状态码、错误文案、中文日志、配置键名、
-`settings.json` 持久化格式、面板 API 的请求/响应形状均保持一致；差异只存在于进程内实现细节。
+当前服务由 Go 实现，读取原有环境变量和持久化配置，沿用 API、面板和容器入口。下面的迁移记录使用 [迁移前的基线提交](https://github.com/zhu748/lajdnsma/tree/bfe2ebbeb9efe7b3b694e6e05248acd839ea7ecf) 中的 Python 后端作为行为基线。
+
+切换前用同一假上游比较了 **107 个 HTTP 场景**，全部一致。检查包括状态码、归一化的 JSON 和 SSE、以及实际发出的上游请求，并增加了有效的 Gemini 原生鉴权和 Vertex 参数校验。Python 基线执行了 669 个测试与 119 个子用例。Go 侧保留固定的 JSON/SSE 样本和端到端测试，持续覆盖协议行为。
+
+切换时补齐了密钥启动探测与禁用登记恢复、配置写入并发、Vertex 连接池和流式配置热更新。Go 端使用模拟 REST 传输验证了 Vertex Express 的鉴权、真流式和伪流式，真实 Vertex 服务账号仍需使用实际环境验证。旧版 FastAPI 自动生成的 OpenAPI、Swagger UI 和 ReDoc 由历史版本保留。
 
 ## 1. 路由覆盖
 
@@ -71,7 +73,7 @@
 
 ### 2.8 Python / Go 差分验证（同一假上游、同一批请求）
 
-`tools/difftest/harness.py`（`make difftest`）把原始 Python 应用与 Go 二进制同时指向一个本地假上游，
+`tools/difftest/harness.py`（历史提交中的 `make difftest`）把原始 Python 应用与 Go 二进制同时指向一个本地假上游，
 依次发送 103 个请求并逐个比较：状态码、`Content-Type`、归一化后的响应体（JSON 或逐帧 SSE），
 以及两边**实际发往上游的请求**（方法、路径、请求头、请求体）。用例覆盖：
 
@@ -95,12 +97,12 @@
 | 伪流式 / 缓存命中的 SSE | Python 直接 `yield` 字典（实际会抛 `TypeError`），Go 输出合法 SSE 帧（`data: {...}\n\n`），对外更正确 |
 | 并发模型 | asyncio 协程 → goroutine + `context`；`ActiveRequestsManager`、并发批次、保活流语义保持 |
 | HTTP 客户端 | `httpx` + `http2` → `net/http`（`ForceAttemptHTTP2`）；连接池、超时、gzip/deflate 透明解压自行实现 |
-| 前端资源 | 不重写；`make ui` 从 Python 项目复制已构建产物并 `go:embed` 进二进制 |
+| 前端资源 | 不重写；Vue 构建直接更新 Go 的模板目录，`go:embed` 将产物编入二进制 |
 | Anthropic 流式收尾 | Go 的 `StreamEncoder` 需要显式 `End()` 才发送终止事件（处理器已按此调用），输出序列与 Python 相同 |
 | 每日重置任务 | Python 用 APScheduler（cron 15:00 Asia/Shanghai），Go 用自研 `maintenance.Scheduler` + 内嵌 `time/tzdata` |
 | 校验错误里的字典字面量 | Python 的 `f"...{item}"` 保留 JSON 插入顺序；Go 的 `pyRepr` 按 key 排序输出（确定性），字段内容与文案模板一致 |
 | `redact.KeyID("")` | Go 返回 `key#unknown`，Python 返回空串（仅影响日志字段） |
-| 密钥哈希 | Go 用 FNV-1a（跨进程稳定），Python 用内置 `hash()`（每进程随机）；24 位掩码一致，Go 更适合做禁用登记去重 |
+| 密钥显示标识 | Go 用 FNV-1a，Python 用内置 `hash()`。两版持久化禁用登记均使用 SHA-256 前 24 个十六进制字符 |
 | 上游请求头大小写 | `net/http` 规范化为 `X-Goog-Api-Key`，Python（httpx）发送小写 `x-goog-api-key`；HTTP 头名不区分大小写，经 HTTP/2 传输时两者在线上都是小写 |
 | `User-Agent` | Python 为 `google-genai-sdk/1.52.0 gl-python/3.12.<补丁号>`（取决于运行环境的 Python 版本），Go 固定为 `gl-python/3.12` |
 | 流式分片的 `model` 字段 | 原实现的 `openAI_from_Gemini` 没有 model 参数，原生流式分片的 `model` 恒为 `gemini`（非流式为请求的模型名）。Go 保持这一行为；如需"修正"应两边同时改 |
@@ -135,27 +137,12 @@
 | `internal/protocol/openai`（调用方） | 非流式响应缺少 `reasoning_content: null`、`tool_calls: null`，`usage` 缺少 `completion_tokens_details: null`（FastAPI `response_model` 的固定形状） | 编排层按 `ChatCompletionResponse` 形状输出 |
 | `internal/web` | 405 响应体是纯文本，FastAPI 是 `{"detail":"Method Not Allowed"}` | 改写并保留 `Allow` 头 |
 
-## 4. 尚未覆盖 / 后续可做
-
-- `internal/vertex` 的 Google 官方 SDK 路径（Python 用 `google-genai`/`google-auth`）改为手写
-  JWT + REST，仅在无凭证环境下做了单测；真实服务账号联调需要线上凭证。
-- 面板「测试密钥」进度、调试抓包的 TXT 导出已移植并有单测，但未在浏览器里做人工回归。
-- 单元测试：33 个包中 31 个有测试（425 个 Test 函数），`go test ./... -race` 全绿；
-  `cmd/hajimi` 与 `internal/testutil` 没有独立的单测，由端到端测试、二进制冒烟与差分验证覆盖。
-- 差分验证覆盖的是 AI Studio 后端；Vertex 后端没有可离线模拟的假上游，仍以单元测试与契约测试为主。
-
-## 5. 回归方式
+## 4. 回归方式
 
 ```bash
-# Go 侧全量
-export PATH=$PATH:/usr/local/go/bin
-cd lajdnsma-go && gofmt -l internal && go vet ./... && go test ./... -count=1
-
-# Python 侧基线（对照）
-cd .. && python3 -m pytest tests -q
-
-# Python / Go 差分验证（同一假上游、同一批请求；见 2.8）
-make difftest
+cd lajdnsma-go
+go vet ./...
+go test -race ./...
 ```
 
-新增行为时优先补「金标准」用例：先用 Python 生成期望 JSON/SSE，再在 Go 侧断言。
+如需复核迁移前的 Python 行为，可在独立 Git 工作树检出上述基线提交。旧差分工具及样本生成脚本随该提交保留，Go 测试继续读取已提交的固定样本。

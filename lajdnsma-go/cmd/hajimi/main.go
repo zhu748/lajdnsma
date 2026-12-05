@@ -1,6 +1,4 @@
-// 命令入口：对应 Python 侧 app/main.py + uvicorn 启动。
-//
-// 单进程、单 worker（与 Python 版本一致，内存态缓存/统计/日志不可跨进程共享）。
+// HAJIMI 服务命令入口。
 package main
 
 import (
@@ -8,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -31,37 +30,40 @@ var (
 	buildBranch  = "unknown"
 	buildCommit  = "unknown"
 	buildRepo    = "unknown"
-	buildVersion = "1.0.20"
+	buildVersion = "dev"
 )
 
 func main() {
 	var (
+		version     = flag.Bool("version", false, "输出构建版本后退出")
 		healthcheck = flag.Bool("healthcheck", false, "探测本地 /health 后退出（用于容器 HEALTHCHECK）")
 		addr        = flag.String("addr", "", "健康检查目标地址，例如 http://127.0.0.1:7860/health")
 		port        = flag.String("port", "", "监听端口（默认取 PORT，缺省 7860）")
 	)
 	flag.Parse()
 
+	if *version {
+		fmt.Println(buildVersion)
+		return
+	}
 	if *healthcheck {
 		os.Exit(runHealthcheck(*addr))
 	}
 
 	app.ApplyBuildInfo(buildBranch, buildCommit, buildRepo, buildVersion)
 
-	// 测试专用：把上游地址指向本地假服务器（tools/difftest 用它做 Python/Go 差分验证）。
+	// 测试专用：把上游地址指向本地假服务器。
 	// 未设置时使用官方地址。
 	applyUpstreamOverrides()
 
 	application := app.New()
-	app.SetModelProvider(gemini.GetAvailableModels)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	application.StartBackground(ctx)
 	app.InitVertex(ctx)
 
-	firstValidKey, pending := application.ProbeKeys(ctx)
-	application.FirstValidKey = firstValidKey
+	_, pending := application.ProbeKeys(ctx)
 	if len(pending) > 0 {
 		go application.CheckRemainingKeys(ctx, pending)
 	}
@@ -69,7 +71,12 @@ func main() {
 	handler := app.BuildHandler(application)
 
 	settings := config.Get()
-	listenAddr := resolveAddr(*port, settings)
+	listenAddr := resolveAddr(*port)
+	listener, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		logging.Errorf(ctx, fmt.Sprintf("无法监听 %s: %v", listenAddr, err))
+		os.Exit(1)
+	}
 	server := &http.Server{
 		Addr:              listenAddr,
 		Handler:           handler,
@@ -80,11 +87,11 @@ func main() {
 	}
 
 	logging.Infof(ctx, fmt.Sprintf("启动服务：监听 %s（go %s，密钥 %d 个）", listenAddr, runtime.Version(), application.Keys.Len()))
-	openBrowser(ctx, settings)
+	go openBrowser(ctx, listener.Addr().String(), settings)
 
 	errCh := make(chan error, 1)
 	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)
@@ -103,13 +110,14 @@ func main() {
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logging.Errorf(context.Background(), fmt.Sprintf("关闭 HTTP 服务失败: %v", err))
+		_ = server.Close()
 	}
 	app.Shutdown(shutdownCtx)
 	logging.Infof(context.Background(), "服务已停止")
 }
 
 // resolveAddr 决定监听地址：显式 -port > PORT 环境变量 > 7860。
-func resolveAddr(portFlag string, settings *config.Settings) string {
+func resolveAddr(portFlag string) string {
 	port := strings.TrimSpace(portFlag)
 	if port == "" {
 		port = strings.TrimSpace(os.Getenv("PORT"))
@@ -124,15 +132,30 @@ func resolveAddr(portFlag string, settings *config.Settings) string {
 	if host == "" {
 		host = "0.0.0.0"
 	}
-	return host + ":" + port
+	return net.JoinHostPort(strings.Trim(host, "[]"), port)
+}
+
+// localURL 将通配监听地址转换为本地客户端可连接的地址。
+func localURL(addr, path string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr + path
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + path
 }
 
 // runHealthcheck 实现容器 HEALTHCHECK：GET /health，2xx 即健康。
 func runHealthcheck(addr string) int {
 	if addr == "" {
-		addr = "http://127.0.0.1:7860/health"
+		addr = localURL(resolveAddr(""), "/health")
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get(addr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "healthcheck failed: %v\n", err)
@@ -146,8 +169,8 @@ func runHealthcheck(addr string) int {
 	return 0
 }
 
-// openBrowser 对应 Python main.py 的 open_browser：仅在带桌面环境的本地运行时打开面板。
-func openBrowser(ctx context.Context, settings *config.Settings) {
+// openBrowser 在带桌面环境的本地运行时打开面板。
+func openBrowser(ctx context.Context, listenAddr string, settings *config.Settings) {
 	if runtime.GOOS == "linux" && strings.TrimSpace(os.Getenv("DISPLAY")) == "" {
 		logging.Infof(ctx, "检测到无 GUI 环境 (缺少 DISPLAY 环境变量)，跳过打开浏览器。")
 		return
@@ -156,14 +179,17 @@ func openBrowser(ctx context.Context, settings *config.Settings) {
 	if url := strings.TrimSpace(settings.DashboardURL); url != "" {
 		path = "/" + strings.TrimLeft(url, "/")
 	}
-	target := "http://127.0.0.1:7860" + path
+	target := localURL(listenAddr, path)
 	candidates := [][]string{{"xdg-open", target}, {"open", target}}
+	if runtime.GOOS == "windows" {
+		candidates = [][]string{{"rundll32.exe", "url.dll,FileProtocolHandler", target}}
+	}
 	for _, cmd := range candidates {
 		if _, err := exec.LookPath(cmd[0]); err != nil {
 			continue
 		}
 		logging.Infof(ctx, fmt.Sprintf("找到可用浏览器命令: %s。准备打开 URL...", cmd[0]))
-		if err := exec.Command(cmd[0], cmd[1]).Start(); err != nil {
+		if err := exec.Command(cmd[0], cmd[1:]...).Run(); err != nil {
 			logging.Errorf(ctx, fmt.Sprintf("尝试打开浏览器时发生未知错误: %v", err))
 			return
 		}

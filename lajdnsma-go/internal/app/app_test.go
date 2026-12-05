@@ -56,3 +56,44 @@ func TestProbeKeysSkipsCheckButLoadsModels(t *testing.T) {
 		t.Fatalf("可用模型 = %v, want %v", got, want)
 	}
 }
+
+func TestProbeKeysRejectsAllFailedKeys(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(upstream.Close)
+	set := gemini.BaseURL
+	gemini.BaseURL = upstream.URL
+	t.Cleanup(func() { gemini.BaseURL = set })
+
+	key := "AIzaSy" + strings.Repeat("X", 33)
+	t.Setenv("SKIP_CHECK_API_KEY", "false")
+	t.Setenv("GEMINI_API_KEYS", key)
+	t.Setenv("INVALID_API_KEYS", "")
+	t.Setenv("ENABLE_STORAGE", "false")
+	a := New()
+	first, pending := a.ProbeKeys(t.Context())
+	if first != "" || len(pending) != 0 || a.Keys.Len() != 0 {
+		t.Fatal("探测失败的密钥不应进入轮换")
+	}
+	if config.Get().InvalidAPIKeys != key {
+		t.Fatal("启动失败的密钥应能在面板重新检测")
+	}
+}
+
+func TestApplicationPersistsKeyBlocksAcrossRestart(t *testing.T) {
+	t.Setenv("ENABLE_STORAGE", "true")
+	t.Setenv("STORAGE_DIR", t.TempDir())
+	t.Setenv("DISABLED_API_KEYS", "")
+	key := "AIzaSy" + strings.Repeat("Y", 33)
+	New().Keys.RecordBlock(key, http.StatusForbidden, "denied")
+
+	restarted := New()
+	block, blocked := restarted.Keys.GetBlock(key)
+	if !blocked || block.Status != http.StatusForbidden {
+		t.Fatalf("重启后首次查询未读到禁用登记: %+v", block)
+	}
+	if strings.Contains(config.Get().DisabledAPIKeys, key) {
+		t.Fatal("禁用登记不应存储密钥明文")
+	}
+}

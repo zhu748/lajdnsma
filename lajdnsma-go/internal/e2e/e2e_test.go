@@ -98,7 +98,6 @@ func newEnv(t *testing.T) *env {
 	stats.Default.Reset()
 	observability.Default.Reset()
 	logging.Default.ClearAll("测试重置")
-	app.SetModelProvider(gemini.GetAvailableModels)
 	if key, pending := application.ProbeKeys(t.Context()); key == "" {
 		t.Fatal("启动探测未找到有效密钥")
 	} else if len(pending) != 0 {
@@ -579,5 +578,20 @@ func TestAllKeysFailedReturns503(t *testing.T) {
 	}
 	if !e.app.Keys.IsBlocked(e.key) {
 		t.Fatal("403 后密钥应被永久禁用")
+	}
+}
+
+func TestVertexAppliesBackendSpecificCandidateLimit(t *testing.T) {
+	e := newEnv(t)
+	config.Update(func(s *config.Settings) { s.FakeStreaming = true })
+	payload := map[string]any{
+		"model":    "[PAY]gemini-2.5-pro-openai",
+		"messages": []any{map[string]any{"role": "user", "content": "Vertex 流式测试"}},
+		"n":        2,
+		"stream":   true,
+	}
+	status, _, body := e.do(t, http.MethodPost, "/vertex/chat/completions", payload, e.authed())
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "Vertex fake streaming currently supports n=1 only") {
+		t.Fatalf("status = %d body = %s", status, body)
 	}
 }

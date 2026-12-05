@@ -13,10 +13,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
 )
 
@@ -619,3 +622,65 @@ func TestParseCredentialsJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestExpressChatUsesPooledTransportAndLiveStreamingSettings(t *testing.T) {
+	old := config.Get()
+	t.Cleanup(func() { config.Set(old) })
+	t.Setenv("CREDENTIALS_DIR", t.TempDir())
+	t.Setenv("VERTEX_EXPRESS_API_KEY", "synthetic-express-key")
+	t.Setenv("FAKE_STREAMING", "false")
+	config.Set(config.Load())
+
+	manager := NewManager()
+	t.Cleanup(manager.Close)
+	key := newExpressClient(manager.Config(), "synthetic-express-key").key
+	paths := make(chan string, 2)
+	client := &http.Client{Transport: vertexTestTransport(func(r *http.Request) (*http.Response, error) {
+		if got := r.Header.Get("X-Goog-Api-Key"); got != "synthetic-express-key" {
+			t.Errorf("Express 鉴权头 = %q", got)
+		}
+		paths <- r.URL.Path
+		chunk := `{"candidates":[{"content":{"role":"model","parts":[{"text":"本地 Vertex 回复"}]},"finishReason":"STOP"}]}`
+		if strings.HasSuffix(r.URL.Path, ":streamGenerateContent") {
+			chunk = "data: " + chunk + "\n\ndata: [DONE]\n\n"
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(chunk))}, nil
+	})}
+	manager.clients.get(key, func() *http.Client { return client }, nil)
+
+	req := core.NewOpenAIRequest(&core.ChatCompletionRequest{
+		Model:    "[EXPRESS] gemini-2.5-flash",
+		Messages: []map[string]any{{"role": "user", "content": "Vertex contract"}},
+		Stream:   true,
+	})
+	for _, tc := range []struct {
+		fake bool
+		want string
+	}{
+		{false, ":streamGenerateContent"},
+		{true, ":generateContent"},
+	} {
+		config.Update(func(s *config.Settings) { s.FakeStreaming = tc.fake })
+		result, err := manager.ChatCompletions(t.Context(), nil, req, "")
+		if err != nil || result.StatusCode != http.StatusOK || result.Stream == nil {
+			t.Fatalf("Vertex 请求失败: %+v, %v", result, err)
+		}
+		body, err := io.ReadAll(result.Stream)
+		result.Stream.Close()
+		if err != nil || !strings.Contains(string(body), "Vertex") || !strings.Contains(string(body), "[DONE]") {
+			t.Fatalf("Vertex SSE = %s, error = %v", body, err)
+		}
+		select {
+		case path := <-paths:
+			if !strings.HasSuffix(path, tc.want) {
+				t.Fatalf("上游路径 = %q，期望后缀 %q", path, tc.want)
+			}
+		default:
+			t.Fatal("Vertex 请求未使用连接池中的客户端")
+		}
+	}
+}
+
+type vertexTestTransport func(*http.Request) (*http.Response, error)
+
+func (f vertexTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

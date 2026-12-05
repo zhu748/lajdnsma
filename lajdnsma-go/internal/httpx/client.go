@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,6 +37,7 @@ func NewClient() *http.Client {
 		MaxIdleConnsPerHost:   50,
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: ReadTimeout,
 		ForceAttemptHTTP2:     true,
 		ExpectContinueTimeout: 1 * time.Second,
 		WriteBufferSize:       64 << 10,
@@ -53,13 +55,16 @@ type idleBody struct {
 	timer    *time.Timer
 	cancel   context.CancelFunc
 	timeout  time.Duration
-	timedOut bool
+	timedOut atomic.Bool
 	once     sync.Once
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
-	if err == nil {
+	if b.timedOut.Load() {
+		return n, ErrIdleTimeout
+	}
+	if n > 0 && err == nil {
 		b.timer.Reset(b.timeout)
 	}
 	return n, err
@@ -75,8 +80,13 @@ func (b *idleBody) Close() error {
 
 // Do 发送请求并返回响应；响应体在 idleTimeout 内无数据时自动取消。
 func Do(ctx context.Context, req *http.Request, idleTimeout time.Duration) (*http.Response, error) {
+	return DoWithClient(ctx, Default, req, idleTimeout)
+}
+
+// DoWithClient 应用同样的读取超时及解压逻辑，并使用调用方的连接池。
+func DoWithClient(ctx context.Context, client *http.Client, req *http.Request, idleTimeout time.Duration) (*http.Response, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	resp, err := Default.Do(req.WithContext(ctx))
+	resp, err := client.Do(req.WithContext(ctx))
 	if err != nil {
 		cancel()
 		return nil, err
@@ -86,7 +96,7 @@ func Do(ctx context.Context, req *http.Request, idleTimeout time.Duration) (*htt
 	}
 	ib := &idleBody{rc: resp.Body, cancel: cancel, timeout: idleTimeout}
 	ib.timer = time.AfterFunc(idleTimeout, func() {
-		ib.timedOut = true
+		ib.timedOut.Store(true)
 		cancel()
 	})
 	resp.Body = ib
@@ -122,7 +132,7 @@ func IdleTimedOut(resp *http.Response) bool {
 		return false
 	}
 	ib := findIdleBody(resp.Body)
-	return ib != nil && ib.timedOut
+	return ib != nil && ib.timedOut.Load()
 }
 
 func findIdleBody(r io.Reader) *idleBody {

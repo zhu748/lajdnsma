@@ -1,5 +1,7 @@
 # 控制台与请求观测完善
 
+> 迁移历史文档。文中的 Python 路径和命令对应[迁移前的基线提交](https://github.com/zhu748/lajdnsma/tree/bfe2ebbeb9efe7b3b694e6e05248acd839ea7ecf)。当前构建和验证方式见仓库 README。
+
 本轮实现前端专项审查中的运行中请求统计、请求阶段时间线、Token 口径、日志交互、配置草稿及布局改进。
 
 ## 请求与上游的口径

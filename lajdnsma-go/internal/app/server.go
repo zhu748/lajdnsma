@@ -26,6 +26,7 @@ func BuildHandler(application *App) http.Handler {
 			}
 			return application.LoadModels(ctx, keys[0])
 		},
+		RefreshVertexModels: vertexManager.RefreshModelsConfigCache,
 		PrepareCredentials: func(raw string) ([]map[string]any, error) {
 			return vertexManager.PrepareCredentials(raw)
 		},

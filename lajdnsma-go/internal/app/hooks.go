@@ -6,17 +6,12 @@ import (
 
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/gemini"
-	"lajdnsma-go/internal/keypool"
 	"lajdnsma-go/internal/messages"
 	"lajdnsma-go/internal/observability"
 	"lajdnsma-go/internal/orchestrator"
 	"lajdnsma-go/internal/protocol/openai"
 	"lajdnsma-go/internal/protocol/responses"
-	"lajdnsma-go/internal/vertex"
 )
-
-// appPool 是进程级密钥池引用，供 Vertex 直连等无请求上下文的钩子取密钥。
-var appPool *keypool.Pool
 
 // wireHooks 把各包之间的“钩子变量”接上，对应 Python 侧的模块级导入关系。
 //
@@ -65,13 +60,7 @@ func handleVertexChat(ctx context.Context, httpReq *http.Request, req *core.Requ
 	if req == nil {
 		return nil, nil
 	}
-	apiKey := ""
-	if appPool != nil {
-		if key, ok := appPool.GetAvailableKey(); ok {
-			apiKey = key
-		}
-	}
-	result, err := vertexManager.ChatCompletions(ctx, httpReq, req, apiKey)
+	result, err := vertexManager.ChatCompletions(ctx, httpReq, req, "")
 	if err != nil {
 		return nil, err
 	}
@@ -85,5 +74,3 @@ func handleVertexChat(ctx context.Context, httpReq *http.Request, req *core.Requ
 		Stream:      result.Stream,
 	}, nil
 }
-
-var _ = vertex.ListModels

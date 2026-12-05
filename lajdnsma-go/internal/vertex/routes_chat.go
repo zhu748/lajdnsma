@@ -67,7 +67,7 @@ func (m *Manager) nativeErrorResult(ctx context.Context, err error) *Result {
 // resolveExpressClient 对应 _resolve_express_client。
 func (m *Manager) resolveExpressClient(ctx context.Context, requestModel, baseModelName string) (*vertexClient, *Result) {
 	m.credentialManagerForRequest(ctx)
-	expressKeys := m.Config().resolveExpressAPIKeys()
+	expressKeys := m.Config().ExpressAPIKeys
 	if len(expressKeys) == 0 {
 		errorMessage := fmt.Sprintf("模型 %s 需要 Express 密钥，但当前未配置", requestModel)
 		errorLog(ctx, fmt.Sprintf("请求处理失败：%s", errorMessage))

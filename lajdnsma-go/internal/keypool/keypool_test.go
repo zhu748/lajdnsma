@@ -196,3 +196,14 @@ func TestPVP(t *testing.T) {
 		t.Errorf("pvp max retries should apply")
 	}
 }
+
+func TestPVPResolvesHexIDWithOnlyDigits(t *testing.T) {
+	testSettings()
+	const key = "test-pvp-key-160"
+	config.Update(func(s *config.Settings) { s.PvpKey = "key#053224" })
+	pool := New()
+	pool.SetKeys([]string{key})
+	if got, ok := pool.ResolvePVPKey(true); got != key || !ok {
+		t.Fatalf("仅含数字的十六进制选择器未匹配，ok = %t", ok)
+	}
+}

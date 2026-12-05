@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -84,6 +85,7 @@ const DefaultPrefillPrompt = "Continue the immediately preceding assistant respo
 const DefaultSearchPrompt = "（使用搜索工具联网搜索，需要在content中结合搜索内容）"
 
 var current atomic.Pointer[Settings]
+var updateMu sync.Mutex
 
 // Get 返回当前配置快照（只读，不要修改其中的切片/映射）。
 func Get() *Settings {
@@ -91,18 +93,26 @@ func Get() *Settings {
 		return s
 	}
 	s := Load()
-	current.Store(s)
-	return s
+	if current.CompareAndSwap(nil, s) {
+		return s
+	}
+	return current.Load()
 }
 
 // Set 替换当前快照（应由 Update 调用）。
-func Set(s *Settings) { current.Store(s) }
+func Set(s *Settings) {
+	updateMu.Lock()
+	defer updateMu.Unlock()
+	current.Store(s)
+}
 
 // Update 复制当前快照、应用 fn、再整体替换，返回新快照。
 func Update(fn func(s *Settings)) *Settings {
+	updateMu.Lock()
+	defer updateMu.Unlock()
 	s := Get().Clone()
 	fn(s)
-	Set(s)
+	current.Store(s)
 	return s
 }
 
@@ -143,7 +153,10 @@ func cloneMap(in map[string]any) map[string]any {
 func Load() *Settings {
 	s := &Settings{}
 	s.Password = envStr("PASSWORD", "", true, false)
-	s.WebPassword = envStr("WEB_PASSWORD", s.Password, true, false)
+	s.WebPassword = envStr("WEB_PASSWORD", "", true, false)
+	if s.WebPassword == "" {
+		s.WebPassword = s.Password
+	}
 	s.GeminiAPIKeys = envStr("GEMINI_API_KEYS", "", false, false)
 	s.KeyRotationStrategy = strings.ToLower(envStr("KEY_ROTATION_STRATEGY", "fill", false, true))
 	s.FakeStreaming = envBool("FAKE_STREAMING", false)

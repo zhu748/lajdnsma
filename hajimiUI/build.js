@@ -8,7 +8,7 @@ process.env.NODE_ENV = 'production'
 
 const keepOldAssets = process.argv.includes('--keep-old')
 const root = path.dirname(fileURLToPath(import.meta.url))
-const templatesDir = path.resolve(root, '../app/templates')
+const templatesDir = path.resolve(root, '../lajdnsma-go/internal/web/templates')
 const assetsDir = path.join(templatesDir, 'assets')
 
 // Existing resources survive a failed build.

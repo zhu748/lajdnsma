@@ -177,7 +177,7 @@ func (c *vertexClient) doRequest(ctx context.Context, target string, body map[st
 		if err != nil {
 			return nil, err
 		}
-		return httpx.Do(ctx, req, 0)
+		return httpx.DoWithClient(ctx, c.httpClient, req, 0)
 	}
 
 	resp, err := send()

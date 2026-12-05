@@ -65,7 +65,7 @@ func TestIssueAndVerifySessionToken(t *testing.T) {
 	}
 
 	// 篡改签名。
-	if VerifySessionToken(token[:len(token)-1] + "0") {
+	if VerifySessionToken(token + "0") {
 		t.Fatal("篡改签名后不应通过")
 	}
 	// 结构错误。

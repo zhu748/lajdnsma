@@ -229,7 +229,7 @@ func (m *Manager) callOpenAIChatCompletion(ctx context.Context, httpClient *http
 	if err != nil {
 		return nil, err
 	}
-	response, err := httpx.Do(ctx, request, 0)
+	response, err := httpx.DoWithClient(ctx, httpClient, request, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +341,7 @@ func (m *Manager) openaiTrueStreamGenerator(ctx context.Context, writer io.Write
 		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
 		return nil
 	}
-	response, err := httpx.Do(ctx, request, 0)
+	response, err := httpx.DoWithClient(ctx, httpClient, request, 0)
 	if err != nil {
 		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(err.Error(), 1024)))
 		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))

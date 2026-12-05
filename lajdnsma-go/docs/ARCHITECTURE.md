@@ -1,5 +1,7 @@
 # 原项目调研：HAJIMI（lajdnsma）架构剖析
 
+> 迁移历史文档。文中的 Python 路径和命令对应[迁移前的基线提交](https://github.com/zhu748/lajdnsma/tree/bfe2ebbeb9efe7b3b694e6e05248acd839ea7ecf)。当前构建和验证方式见仓库 README。
+
 调研对象：仓库根目录的 Python 版本（FastAPI + Vue 3，Python 3.12，约 20.6k 行应用代码 + 16k 行测试）。
 本文记录重构前对原实现的拆解结论，是 Go 版本设计（`docs/DESIGN.md`）与验证（`docs/PARITY.md`）的依据。
 
