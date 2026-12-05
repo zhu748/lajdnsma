@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"lajdnsma-go/internal/config"
@@ -123,5 +124,41 @@ func TestProbeKeysFindsCatalogWhenFirstKeyFails(t *testing.T) {
 	models := gemini.GetAvailableModels()
 	if key != goodKey || len(pending) != 0 || !strings.Contains(strings.Join(models, ","), "gemini-3-pro") {
 		t.Fatalf("startup fallback failed: selected valid key=%t, models=%v", key == goodKey, models)
+	}
+}
+
+func TestProbeKeysRecoversAfterTemporaryUpstreamFailure(t *testing.T) {
+	key := "AIzaSy" + strings.Repeat("Z", 33)
+	var healthy atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !healthy.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.5-flash"}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	baseURL, models := gemini.BaseURL, gemini.GetAvailableModels()
+	gemini.BaseURL = upstream.URL
+	gemini.SetAvailableModels(nil)
+	t.Cleanup(func() {
+		gemini.BaseURL = baseURL
+		gemini.SetAvailableModels(models)
+	})
+	t.Setenv("SKIP_CHECK_API_KEY", "false")
+	t.Setenv("GEMINI_API_KEYS", key)
+	t.Setenv("INVALID_API_KEYS", "")
+	t.Setenv("DISABLED_API_KEYS", "")
+	t.Setenv("ENABLE_STORAGE", "false")
+	a := New()
+
+	first, pending := a.ProbeKeys(t.Context())
+	if first != "" || len(pending) != 1 || pending[0] != key || a.Keys.Len() != 1 || config.Get().InvalidAPIKeys != "" {
+		t.Fatal("temporary startup failure should leave the key in the pool and queue a recheck")
+	}
+	healthy.Store(true)
+	a.CheckRemainingKeys(t.Context(), pending)
+	if got := strings.Join(gemini.GetAvailableModels(), ","); got != "gemini-2.5-flash" {
+		t.Fatalf("background check did not recover the model catalog: %q", got)
 	}
 }

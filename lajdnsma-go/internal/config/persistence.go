@@ -42,7 +42,27 @@ func SettingsPath(s *Settings) string {
 func Save() error {
 	saveMu.Lock()
 	defer saveMu.Unlock()
-	s := Get()
+	return saveSettings(Get())
+}
+
+// UpdateAndSave writes the new snapshot before publishing it to live readers.
+// The update callback only changes the provided settings.
+func UpdateAndSave(fn func(*Settings)) error {
+	updateMu.Lock()
+	defer updateMu.Unlock()
+	saveMu.Lock()
+	defer saveMu.Unlock()
+
+	s := Get().Clone()
+	fn(s)
+	if err := saveSettings(s); err != nil {
+		return err
+	}
+	current.Store(s)
+	return nil
+}
+
+func saveSettings(s *Settings) error {
 	if !s.EnableStorage {
 		return nil
 	}

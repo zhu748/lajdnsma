@@ -3,6 +3,7 @@ package retry
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -130,6 +131,7 @@ func TestPureFunctions(t *testing.T) {
 func TestNewLoopStateDefaults(t *testing.T) {
 	withSettings(t, func(s *config.Settings) {
 		s.ConcurrentRequests = 2
+		s.MaxConcurrentRequests = 4
 		s.MaxRetryNum = 9
 		s.MaxEmptyResponses = 4
 	})
@@ -156,11 +158,8 @@ func TestNewLoopStateDefaults(t *testing.T) {
 }
 
 func TestNextBatchKeysWithPool(t *testing.T) {
-	// fill（粘滞）模式每批恒为 1 个 key（反指纹设计），多 key 批次需 polling。
-	// 池中 key 数需明显多于两批之和：polling 在栈耗尽重置后可能立刻抽到
-	// 刚用过的 key，去重会让该批少于 batchNum（Python 同样如此）。
 	withSettings(t, func(s *config.Settings) { s.KeyRotationStrategy = "polling" })
-	pool := newPool(t, testKey("F"), testKey("G"), testKey("H"), testKey("I"), testKey("J"))
+	pool := newPool(t, testKey("F"), testKey("G"), testKey("H"))
 	st := NewLoopState(pool, "gemini-2.5-pro", "non-stream")
 	st.FixedBatchSize = 2
 
@@ -176,8 +175,8 @@ func TestNextBatchKeysWithPool(t *testing.T) {
 	}
 
 	second := st.NextBatchKeys(context.Background())
-	if len(second) != 2 {
-		t.Fatalf("第二批密钥数 = %d，期望 2", len(second))
+	if len(second) != 2 || second[0] == second[1] || slices.Contains(keys, second[0]) || second[1] != keys[0] {
+		t.Fatal("polling did not continue from the last key and wrap without duplicates")
 	}
 	if st.CurrentTryNum != 4 {
 		t.Fatalf("CurrentTryNum = %d，期望 4", st.CurrentTryNum)
@@ -196,6 +195,7 @@ func TestNextBatchKeysUsesMaxRetryWindow(t *testing.T) {
 	}
 	// 剩余额度只有 1 次，批大小应收缩到 1。
 	st.CurrentTryNum = 4
+	st.FixedBatchSize = 3
 	if keys := st.NextBatchKeys(context.Background()); len(keys) != 1 {
 		t.Fatalf("收缩后批大小 = %d，期望 1", len(keys))
 	}
@@ -206,20 +206,54 @@ func TestNextBatchKeysUsesMaxRetryWindow(t *testing.T) {
 	}
 }
 
-func TestNextBatchKeysFillModeKeepsOneKey(t *testing.T) {
-	// fill 模式（默认）下粘滞 key 不弹出：同一批只应返回 1 个 key。
-	withSettings(t, func(s *config.Settings) { s.KeyRotationStrategy = "fill" })
-	pool := newPool(t, testKey("A"), testKey("B"), testKey("C"))
+func TestNextBatchKeysFillKeepsStickyKeyAndHonorsConcurrency(t *testing.T) {
+	withSettings(t, func(s *config.Settings) {
+		s.KeyRotationStrategy = "fill"
+		s.ConcurrentRequests = 10
+		s.MaxConcurrentRequests = 3
+		s.MaxRetryNum = 6
+		s.MaxEmptyResponses = 0
+	})
+	pool := newPool(t, testKey("A"), testKey("B"), testKey("C"), testKey("D"))
 	st := NewLoopState(pool, "gemini-2.5-pro", "non-stream")
-	st.FixedBatchSize = 3
 
-	keys := st.NextBatchKeys(context.Background())
-	if len(keys) != 1 {
-		t.Fatalf("fill 模式批大小 = %d，期望 1（粘滞 key）", len(keys))
+	keys := st.NextBatchKeys(t.Context())
+	if len(keys) != 3 || keys[0] == keys[1] || keys[0] == keys[2] || keys[1] == keys[2] {
+		t.Fatal("fill did not select three distinct keys up to the configured maximum")
 	}
-	again := st.NextBatchKeys(context.Background())
-	if len(again) != 1 || again[0] != keys[0] {
-		t.Fatalf("fill 模式应持续使用同一 key：%v -> %v", keys, again)
+	again := st.NextBatchKeys(t.Context())
+	if !slices.Equal(keys, again) {
+		t.Fatal("fill did not keep its preferred key and stable batch order")
+	}
+	st = NewLoopState(pool, "gemini-2.5-pro", "non-stream")
+	if !st.CanContinue() || !st.RecordBatchFailure(t.Context(), keys, 1, true) || st.CanContinue() {
+		t.Fatal("zero empty-response retries should allow the first attempt and stop after an empty result")
+	}
+}
+
+func TestPVPUsesFallbackBudgetOrPinnedKey(t *testing.T) {
+	const regularBudget, pinnedBudget = 2, 8
+	withSettings(t, func(s *config.Settings) {
+		s.PvpMode = true
+		s.PvpKey = "missing-selector"
+		s.MaxRetryNum = regularBudget
+		s.PvpMaxRetries = pinnedBudget
+		s.DisabledAPIKeys = ""
+	})
+	key := testKey("L")
+	pool := newPool(t, key, testKey("M"))
+	st := NewLoopState(pool, "gemini-2.5-pro", "stream")
+	if st.MaxRetryNum != regularBudget || len(st.NextBatchKeys(t.Context())) == 0 {
+		t.Fatal("missing PVP selector should fall back to normal rotation and retry budget")
+	}
+	config.Update(func(s *config.Settings) { s.PvpKey = key })
+	st = NewLoopState(pool, "gemini-2.5-pro", "stream")
+	if got := st.NextBatchKeys(t.Context()); st.MaxRetryNum != pinnedBudget || !slices.Equal(got, []string{key}) {
+		t.Fatal("matched PVP selector should use the pinned key and its budget")
+	}
+	pool.RecordBlock(key, 403, "permission denied")
+	if len(st.NextBatchKeys(t.Context())) != 0 || st.CurrentTryNum != 1 {
+		t.Fatal("permanently blocked PVP key should stop without spending another attempt")
 	}
 }
 
@@ -327,11 +361,14 @@ func TestRecordBatchFailureAdjustsConcurrency(t *testing.T) {
 			want:  3,
 		},
 		{
-			name:     "empty valid keys leaves concurrency alone",
-			settings: func(s *config.Settings) { s.ConcurrentRequests = 4 },
-			start:    4,
-			valid:    nil,
-			want:     4,
+			name: "empty valid keys leaves concurrency alone",
+			settings: func(s *config.Settings) {
+				s.ConcurrentRequests = 4
+				s.MaxConcurrentRequests = 4
+			},
+			start: 4,
+			valid: nil,
+			want:  4,
 		},
 	}
 	for _, tc := range cases {

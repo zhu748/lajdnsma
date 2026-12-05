@@ -185,7 +185,7 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 
 ### 并发与缓存配置
 
-- `CONCURRENT_REQUESTS` - 并发请求数，默认为1
+- `CONCURRENT_REQUESTS` - 首批请求的并发数，默认 1，受 `MAX_CONCURRENT_REQUESTS` 限制。`fill` 模式优先使用当前密钥，其余并发位置使用其他可用密钥。
 - `INCREASE_CONCURRENT_ON_FAILURE` - 失败时增加的并发数，默认为0
 - `MAX_CONCURRENT_REQUESTS` - 最大并发请求数，默认为3
 - `CACHE_EXPIRY_TIME` - 缓存过期时间（秒），默认为21600（6小时）
@@ -229,7 +229,7 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 
 - `RANDOM_STRING` - 是否启用随机字符串伪装，默认为true
 - `RANDOM_STRING_LENGTH` - 随机字符串长度，默认为5
-- `MAX_EMPTY_RESPONSES` - 最大空响应重试次数，默认为5
+- `MAX_EMPTY_RESPONSES` - 收到空响应后停止轮换的阈值，默认 5。设为 0 时仍会正常发出首批请求，收到空响应后停止重试。
 
 ### 速率限制配置
 

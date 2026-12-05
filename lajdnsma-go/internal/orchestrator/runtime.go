@@ -153,58 +153,59 @@ func (rt *Runtime) safetySettings() ([]config.SafetySetting, []config.SafetySett
 // processingTask 对应 create_processing_task 返回的 asyncio.Task：
 // done 关闭表示处理结束，result/err 保存结果。
 type processingTask struct {
-	done   chan struct{}
-	result *ChatResult
-	err    error
-	handle *active.Task
+	done    chan struct{}
+	result  *ChatResult
+	err     error
+	handle  *active.Task
+	waiters int // guarded by Runtime.mu
 }
 
-func (t *processingTask) finished() bool {
-	select {
-	case <-t.done:
-		return true
-	default:
-		return false
-	}
-}
-
-// startOrJoinTask holds the registry lock across lookup and insertion, so simultaneous
-// requests can only start one shared non-streaming task for the same cache key.
+// startOrJoinTask registers a waiter before unlocking the shared task registry.
 func (rt *Runtime) startOrJoinTask(ctx context.Context, req *core.Request, key string, isGemini bool) (*processingTask, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if task := rt.tasks[key]; task != nil && !task.finished() {
+	if task := rt.tasks[key]; task != nil {
+		task.waiters++
 		return task, false
 	}
 
-	taskCtx, cancel := context.WithCancel(ctx)
-	task := &processingTask{done: make(chan struct{})}
+	// Keep request metadata while letting the last waiter control cancellation.
+	taskCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	task := &processingTask{done: make(chan struct{}), waiters: 1}
 	task.handle = active.NewTask(cancel, task.done)
 	rt.tasks[key] = task
 	rt.Active.Add(key, task.handle)
 	go func() {
 		defer cancel()
-		defer close(task.done)
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				logging.Errorf(taskCtx, fmt.Sprintf("请求处理失败: %v", recovered))
 				task.err = newHTTPError(http.StatusInternalServerError, "Upstream service error. Please retry later.")
 			}
+			rt.mu.Lock()
+			defer rt.mu.Unlock()
+			rt.removeActiveLocked(key, task)
+			close(task.done)
 		}()
 		task.result, task.err = rt.processRequest(taskCtx, req, key, isGemini, false)
-		if taskCtx.Err() != nil {
-			task.err = taskCtx.Err()
-		}
 	}()
 	return task, true
 }
 
-func (rt *Runtime) removeActive(key string, task *processingTask) {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
+func (rt *Runtime) removeActiveLocked(key string, task *processingTask) {
 	if rt.tasks[key] == task {
 		delete(rt.tasks, key)
 		rt.Active.Remove(key, task.handle)
+	}
+}
+
+func (rt *Runtime) releaseTask(key string, task *processingTask) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	task.waiters--
+	if task.waiters == 0 && rt.tasks[key] == task {
+		task.handle.CancelTask()
+		rt.removeActiveLocked(key, task)
 	}
 }
 
@@ -226,13 +227,11 @@ func waitForExistingTask(ctx context.Context, key, model string, task *processin
 	return nil, false
 }
 
-func (rt *Runtime) awaitTask(ctx context.Context, task *processingTask, key string) (*ChatResult, error) {
-	defer rt.removeActive(key, task)
+func awaitTask(ctx context.Context, task *processingTask) (*ChatResult, error) {
 	select {
 	case <-task.done:
 		return task.result, task.err
 	case <-ctx.Done():
-		task.handle.CancelTask()
 		return nil, ctx.Err()
 	}
 }
@@ -250,6 +249,9 @@ func (rt *Runtime) processRequest(ctx context.Context, req *core.Request, cacheK
 		result, err = rt.processNonstreamWithKeepaliveStream(ctx, req, cacheKey, isGemini)
 	default:
 		result, err = rt.processNonstreamRequest(ctx, req, cacheKey, isGemini)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if err == nil && result != nil {
 		return result, nil

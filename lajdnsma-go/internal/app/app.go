@@ -129,47 +129,59 @@ func (a *App) ProbeKeys(ctx context.Context) (string, []string) {
 		return "", nil
 	}
 
+	// Bound startup as a whole, including catalog pagination and probe spacing.
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	if a.SkipKeyCheck {
 		logging.Infof(ctx, "跳过 API 密钥启动检查")
 		a.Keys.ResetStack()
-		if key := a.loadModelsFor(ctx, initialKeys...); key != "" {
+		if key := a.loadModelsFor(probeCtx, initialKeys...); key != "" {
 			return key, nil
 		}
-		return initialKeys[0], nil
+		return initialKeys[0], initialKeys
 	}
 
 	var firstValid string
-	var invalid []string
-	var pending []string
-	a.Keys.SetKeys(nil)
+	var invalid, unverified, pending []string
 	for index, key := range initialKeys {
 		if index > 0 {
-			sleepRandom(ctx, a.probeMin, a.probeMax)
+			sleepRandom(probeCtx, a.probeMin, a.probeMax)
 		}
-		if ctx.Err() != nil {
-			return "", nil
-		}
-		if keypool.TestAPIKey(ctx, key) {
-			logging.Infof(ctx, fmt.Sprintf("找到第一个有效密钥: %s", redact.KeyHexID(key)))
-			firstValid = key
-			a.Keys.SetKeys([]string{key})
-			if index+1 < len(initialKeys) {
-				pending = append([]string(nil), initialKeys[index+1:]...)
-			}
+		if probeCtx.Err() != nil {
+			pending = initialKeys[index:]
 			break
 		}
-		logging.Warnf(ctx, fmt.Sprintf("密钥 %s 无效", redact.KeyHexID(key)))
-		invalid = append(invalid, key)
+		switch keypool.ProbeAPIKey(probeCtx, key) {
+		case keypool.ProbeValid:
+			logging.Infof(ctx, fmt.Sprintf("找到第一个有效密钥: %s", redact.KeyHexID(key)))
+			firstValid = key
+			pending = initialKeys[index+1:]
+		case keypool.ProbeRejected:
+			invalid = append(invalid, key)
+		case keypool.ProbeUnverified:
+			unverified = append(unverified, key)
+		}
+		if firstValid != "" {
+			break
+		}
 	}
-
 	a.mergeInvalidKeys(invalid)
-	if firstValid == "" {
-		logging.Errorf(ctx, "启动时未能找到任何有效 API 密钥！")
-		return "", nil
-	}
 
-	a.loadModelsFor(ctx, firstValid)
-	return firstValid, pending
+	remaining := append(unverified, pending...)
+	if firstValid != "" {
+		a.Keys.SetKeys(append([]string{firstValid}, unverified...))
+		if a.loadModelsFor(probeCtx, firstValid) == "" && !a.Keys.IsBlocked(firstValid) {
+			remaining = append([]string{firstValid}, remaining...)
+		}
+		return firstValid, remaining
+	}
+	a.Keys.SetKeys(remaining)
+	if len(remaining) > 0 {
+		logging.Warnf(ctx, "启动时暂未确认可用密钥，将保留候选密钥并在后台复查")
+	} else {
+		logging.Errorf(ctx, "启动时未能找到任何有效 API 密钥！")
+	}
+	return "", remaining
 }
 
 // LoadModels 用给定密钥拉取可用模型列表并写入 gemini.AvailableModels（去掉 "models/" 前缀）。
@@ -181,32 +193,38 @@ func (a *App) LoadModels(ctx context.Context, key string) error {
 	return nil
 }
 
-// CheckRemainingKeys 在后台探测剩余密钥（间隔 2~5s 抖动），把有效的加入密钥池。
+// CheckRemainingKeys checks deferred keys with spacing between probes.
 func (a *App) CheckRemainingKeys(ctx context.Context, keys []string) {
 	if len(keys) == 0 {
 		return
 	}
+	if a.SkipKeyCheck {
+		a.loadModelsFor(ctx, keys...)
+		return
+	}
 	logging.Infof(ctx, "开始在后台检查剩余 API Key 是否有效")
-	var invalid []string
 	for idx, key := range keys {
+		if idx > 0 {
+			sleepRandom(ctx, 2*time.Second, 5*time.Second)
+		}
 		if ctx.Err() != nil {
 			return
 		}
-		if keypool.TestAPIKey(ctx, key) {
+		switch keypool.ProbeAPIKey(ctx, key) {
+		case keypool.ProbeValid:
 			a.Keys.AddKeys(key)
 			if len(gemini.GetAvailableModels()) == 0 {
 				a.loadModelsFor(ctx, key)
 			}
-		} else if ctx.Err() == nil {
-			invalid = append(invalid, key)
-			logging.Warnf(ctx, fmt.Sprintf("API Key %s 无效", redact.KeyHexID(key)))
-		}
-		if idx < len(keys)-1 {
-			sleepRandom(ctx, 2*time.Second, 5*time.Second)
+		case keypool.ProbeRejected:
+			a.Keys.ApplyProbeResults(nil, []string{key})
+			a.mergeInvalidKeys([]string{key})
+		case keypool.ProbeUnverified:
+			// A temporary upstream error leaves the key eligible for later requests.
+			a.Keys.AddKeys(key)
 		}
 	}
-	a.mergeInvalidKeys(invalid)
-	logging.Infof(ctx, fmt.Sprintf("密钥检查任务完成。当前总可用密钥数量: %d", a.Keys.Len()))
+	logging.Infof(ctx, fmt.Sprintf("密钥检查任务完成。当前密钥池数量: %d", a.Keys.Len()))
 }
 
 // mergeInvalidKeys 把新发现的无效密钥合并进 settings.INVALID_API_KEYS（只留在内存，不落盘明文）。

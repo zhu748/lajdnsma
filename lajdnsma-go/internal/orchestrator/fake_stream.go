@@ -61,6 +61,9 @@ func (rt *Runtime) generateFakeStreamResponse(ctx context.Context, req *core.Req
 			return
 		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	logAllKeysFailed(ctx, "stream", req.Model, "ALL")
 	status, contentType, body := retry.BuildAllKeysFailedResponse(isGemini, req.Model, true)
 	_ = target.onFatal(status, contentType, body)

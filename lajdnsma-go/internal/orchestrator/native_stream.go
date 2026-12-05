@@ -35,6 +35,9 @@ func (rt *Runtime) generateNativeStreamResponse(ctx context.Context, req *core.R
 			break
 		}
 		summary := rt.generateNativeStreamChunks(ctx, req, keys[0], isGemini, target)
+		if ctx.Err() != nil {
+			return
+		}
 		nextEmpty := loop.EmptyResponseCount
 		if summary.empty {
 			nextEmpty++
@@ -47,6 +50,9 @@ func (rt *Runtime) generateNativeStreamResponse(ctx context.Context, req *core.R
 			_ = target.onFatal(status, contentType, body)
 			return
 		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	logAllKeysFailed(ctx, "stream", req.Model, "ALL")
 	status, contentType, body := retry.BuildAllKeysFailedResponse(isGemini, req.Model, true)
@@ -66,6 +72,9 @@ func (rt *Runtime) generateNativeStreamChunks(ctx context.Context, req *core.Req
 	client := gemini.NewClientForKey(apiKey)
 	stream, err := client.StreamChat(ctx, req, apiKey)
 	if err != nil {
+		if ctx.Err() != nil {
+			return summary
+		}
 		detail := rt.handleUpstreamError(ctx, err, apiKey)
 		logRequestFailure(ctx, apiKey, "stream", req.Model, detail, "流式响应请求失败")
 		return summary
@@ -116,6 +125,9 @@ func (rt *Runtime) generateNativeStreamChunks(ctx context.Context, req *core.Req
 		if writeErr := target.onChunk(chunk, sse); writeErr != nil {
 			return summary
 		}
+	}
+	if ctx.Err() != nil {
+		return summary
 	}
 	if err == nil && summary.success && expectsFinishMarker && !sawFinishMarker {
 		err = errors.New("Upstream stream ended without a finish reason")

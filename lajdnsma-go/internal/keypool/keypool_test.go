@@ -113,11 +113,12 @@ func TestFillIsStickyAndPollingRotates(t *testing.T) {
 			t.Fatalf("fill mode not sticky: %q vs %q", b, a)
 		}
 	}
-	p.AdvanceStickyKey()
+	p.MarkFailure(a, 429, nil, "")
 	b, _ := p.GetAvailableKey()
 	if b == a {
-		t.Fatalf("advance should move to next key")
+		t.Fatalf("cooldown should move to next key")
 	}
+	p.ClearCooldown(a)
 	s.KeyRotationStrategy = "polling"
 	config.Set(s)
 	seen := map[string]bool{}
@@ -139,24 +140,23 @@ func TestSelectValidKeysSkipsCooledAndPrefers(t *testing.T) {
 	p.SetStats(m)
 	keys := p.Keys()
 	p.MarkFailure(keys[0], 429, nil, "")
-	// fill 模式下粘滞密钥会被反复返回，因此一批最多选出 1 个密钥（与 Python 行为一致）
-	got := p.SelectValidKeys(2, "stream", "gemini-2.5-flash", nil)
-	if len(got) != 1 {
-		t.Fatalf("got %d keys: %v", len(got), got)
+	got := p.SelectValidKeys(t.Context(), 2, "stream", "gemini-2.5-flash", nil)
+	if len(got) != 2 || got[0] == got[1] {
+		t.Fatalf("expected two distinct keys, got %d", len(got))
 	}
 	for _, k := range got {
 		if k == keys[0] {
 			t.Errorf("cooled key selected")
 		}
 	}
-	got = p.SelectValidKeys(2, "stream", "m", []string{keys[1]})
-	if len(got) != 1 || got[0] != keys[1] {
-		t.Errorf("affinity retry failed: %v", got)
+	got = p.SelectValidKeys(t.Context(), 2, "stream", "m", []string{keys[1]})
+	if len(got) != 2 || got[0] != keys[1] || got[1] != keys[2] {
+		t.Fatal("affinity retry should prioritize the original key and fill remaining slots")
 	}
 	for i := 0; i < 15; i++ {
 		m.RecordOutbound(keys[1], "m")
 	}
-	got = p.SelectValidKeys(1, "stream", "m", []string{keys[1]})
+	got = p.SelectValidKeys(t.Context(), 1, "stream", "m", []string{keys[1]})
 	if len(got) == 1 && got[0] == keys[1] {
 		t.Errorf("key over rpm threshold should be skipped")
 	}
@@ -178,9 +178,12 @@ func TestPVP(t *testing.T) {
 	if !ok || k != s.PvpKey {
 		t.Fatalf("resolve exact failed: %q %v", k, ok)
 	}
-	got := p.SelectValidKeys(3, "stream", "m", nil)
-	if len(got) != 1 || got[0] != s.PvpKey {
-		t.Errorf("pvp should pin single key: %v", got)
+	if got, ok := p.GetAvailableKey(); !ok || got != s.PvpKey {
+		t.Fatal("PVP should select the pinned key")
+	}
+	p.RecordBlock(k, 403, "permission denied")
+	if _, ok := p.GetAvailableKey(); ok {
+		t.Fatal("PVP selected a permanently blocked key")
 	}
 	s.PvpKey = "#1"
 	config.Set(s)
@@ -191,9 +194,6 @@ func TestPVP(t *testing.T) {
 	config.Set(s)
 	if _, ok := p.ResolvePVPKey(false); ok {
 		t.Errorf("unmatched selector should fail")
-	}
-	if EffectiveMaxRetries() != s.PvpMaxRetries {
-		t.Errorf("pvp max retries should apply")
 	}
 }
 

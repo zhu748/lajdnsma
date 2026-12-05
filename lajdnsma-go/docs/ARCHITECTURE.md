@@ -67,8 +67,8 @@ finalize_gemini_response：空响应计数、写缓存、更新统计、写日�
 
 | 子系统 | 关键设计 | 值得注意的细节 |
 | --- | --- | --- |
-| 密钥选择 | `select_valid_api_keys`：优先复用上批「暂时性失败」的 key（亲和重试），否则按轮换策略取新 key | 三重资格检查：冷却 → 每分钟请求数（`MAX_OUTBOUND_RPM × 0.8`）→ 每日限额（`API_KEY_DAILY_LIMIT`） |
-| PVP 模式 | 用「选择器」把某个 key 钉住持续重试（调试用） | 选择器支持完整 key / `#序号` / `key#哈希` / ≥4 位片段；401/403 时提前终止 |
+| 密钥选择 | `SelectValidKeys` 优先复用上批暂时性失败的密钥，剩余位置按轮换策略选择，每批使用不同密钥 | 依次检查冷却、每分钟请求数（`MAX_OUTBOUND_RPM × 0.8`）和每日限额（`API_KEY_DAILY_LIMIT`） |
+| PVP 模式 | 用「选择器」把某个 key 钉住持续重试（调试用） | 选择器支持完整 key / `#序号` / `key#哈希` / ≥4 位片段；匹配不到时使用普通轮换和重试次数，钉住的密钥被禁用时提前终止 |
 | 失败分类 | 429 → quota（冷却，读上游 `retryDelay`）、401/403 → dead（永久禁用）、其余 → transient（同 key 重试） | `DISABLED_API_KEYS` 落盘，重启后仍然禁用 |
 | 重试/并发 | `MAX_RETRY_NUM=15`、`MAX_EMPTY_RESPONSES=5`；失败批次按 `INCREASE_CONCURRENT_ON_FAILURE` 增减并发 | 退避 full-jitter，PVP 时被冷却剩余时间抬高（上限 8s） |
 | 思考预算 | `ENABLE_THINKING`/`MAX_THINKING`/`MAX_THINKING_MODEL_LEVELS`、`reasoning_effort` → `thinkingBudget` | 上限 24576；`include_thoughts` 与 `expose_reasoning` 联动 |

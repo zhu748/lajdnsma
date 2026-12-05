@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"math/rand"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/keypool"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/redact"
@@ -26,6 +28,7 @@ type testProgressSnapshot struct {
 	Total       int  `json:"total"`
 	Valid       int  `json:"valid"`
 	Invalid     int  `json:"invalid"`
+	Unverified  int  `json:"unverified,omitempty"`
 	IsCompleted bool `json:"is_completed"`
 }
 
@@ -58,87 +61,69 @@ var probeJitter = func() time.Duration {
 	return time.Duration((2.0 + rand.Float64()*4.0) * float64(time.Second))
 }
 
-// runAPIKeyTest 串行检测全部密钥（Python: run_api_key_test）。
-//
-// 串行 + 探测间 2-6s 随机抖动，避免密钥枚举指纹。
+// runAPIKeyTest checks each known key, preserving its previous state when the
+// upstream does not return a definitive answer.
 func (h *Handler) runAPIKeyTest(keys []string) {
 	p := h.progress
-	p.update(func(s *testProgressSnapshot) {
-		s.IsRunning = true
-		s.Completed = 0
-		s.Total = 0
-		s.Valid = 0
-		s.Invalid = 0
-		s.IsCompleted = false
+	ctx := context.Background()
+	allKeys := dedupeStrings(append(keys, splitKeys(config.Get().InvalidAPIKeys)...))
+	p.update(func(s *testProgressSnapshot) { s.Total = len(allKeys) })
+	defer p.update(func(s *testProgressSnapshot) {
+		s.IsRunning = false
+		s.IsCompleted = true
 	})
 
-	ctx := context.Background()
-	defer func() {
-		// finally：清理冷却状态与失败类别，然后标记完成。
-		cleared := h.keys().ClearAllCooldowns()
-		if cleared > 0 {
-			logging.Infof(ctx, fmt.Sprintf("已清除 %d 条旧的密钥禁用登记", cleared))
-		}
-		h.keys().ClearFailureKinds()
-		p.update(func(s *testProgressSnapshot) {
-			s.IsRunning = false
-			s.IsCompleted = true
-		})
-	}()
-
-	settings := config.Get()
-	invalidKeys := splitKeys(settings.InvalidAPIKeys)
-
-	allKeysToTest := dedupeStrings(append(append([]string(nil), keys...), invalidKeys...))
-	p.update(func(s *testProgressSnapshot) { s.Total = len(allKeysToTest) })
-
-	validKeys := make([]string, 0, len(allKeysToTest))
-	invalidFound := make([]string, 0, len(allKeysToTest))
-
-	for index, key := range allKeysToTest {
+	var valid, rejected []string
+	for index, key := range allKeys {
 		if index > 0 {
 			time.Sleep(probeJitter())
 		}
-		isValid := keypool.TestAPIKey(ctx, key)
-		if isValid {
+		result := keypool.ProbeAPIKey(ctx, key)
+		switch result {
+		case keypool.ProbeValid:
+			valid = append(valid, key)
 			logging.Infof(ctx, fmt.Sprintf("API密钥 %s 有效", redact.KeyHexID(key)))
-		} else {
-			logging.Warnf(ctx, fmt.Sprintf("API密钥 %s 无效", redact.KeyHexID(key)))
+		case keypool.ProbeRejected:
+			rejected = append(rejected, key)
 		}
-		p.update(func(s *testProgressSnapshot) { s.Completed++ })
-		if isValid {
-			validKeys = append(validKeys, key)
-			p.update(func(s *testProgressSnapshot) { s.Valid++ })
-		} else {
-			invalidFound = append(invalidFound, key)
-			p.update(func(s *testProgressSnapshot) { s.Invalid++ })
-		}
+		p.update(func(s *testProgressSnapshot) {
+			s.Completed++
+			switch result {
+			case keypool.ProbeValid:
+				s.Valid++
+			case keypool.ProbeRejected:
+				s.Invalid++
+			case keypool.ProbeUnverified:
+				s.Unverified++
+			}
+		})
 	}
 
-	// 与当前列表合并：保留检测期间新增且未被本次检测覆盖的 key。
-	tested := make(map[string]bool, len(allKeysToTest))
-	for _, key := range allKeysToTest {
-		tested[key] = true
-	}
 	h.keyUpdateMu.Lock()
-	finalValid := append([]string(nil), validKeys...)
-	for _, key := range h.keys().Keys() {
-		if !tested[key] {
-			finalValid = append(finalValid, key)
-		}
-	}
-	h.keys().SetKeys(finalValid)
-
+	currentInvalid := splitKeys(config.Get().InvalidAPIKeys)
+	known := append(h.keys().Keys(), currentInvalid...)
+	removedDuringTest := func(key string) bool { return !slices.Contains(known, key) }
+	valid = slices.DeleteFunc(valid, removedDuringTest)
+	rejected = slices.DeleteFunc(rejected, removedDuringTest)
+	finalKeys := h.keys().ApplyProbeResults(valid, rejected)
 	config.Update(func(s *config.Settings) {
-		s.GeminiAPIKeys = strings.Join(finalValid, ",")
-		s.InvalidAPIKeys = strings.Join(invalidFound, ",")
+		invalid := slices.DeleteFunc(splitKeys(s.InvalidAPIKeys), func(key string) bool {
+			return slices.Contains(valid, key)
+		})
+		s.GeminiAPIKeys = strings.Join(finalKeys, ",")
+		s.InvalidAPIKeys = strings.Join(dedupeStrings(append(invalid, rejected...)), ",")
 	})
 	h.keyUpdateMu.Unlock()
-	if err := config.Save(); err != nil {
-		logging.Warnf(ctx, fmt.Sprintf("保存密钥检测结果失败: %v", err))
+	if len(gemini.GetAvailableModels()) == 0 && len(valid) > 0 {
+		h.refreshAvailableModels(ctx, valid,
+			"使用已验证的 API 密钥 key#{key_id} 获取可用模型列表",
+			"成功获取可用模型列表，共 {count} 个模型",
+			"",
+			"获取可用模型列表时发生错误: {error}")
 	}
-
-	logging.Infof(ctx, fmt.Sprintf("API密钥检测完成。有效密钥: %d，无效密钥: %d", len(validKeys), len(invalidFound)))
+	progress := p.snapshot()
+	logging.Infof(ctx, fmt.Sprintf("API密钥检测完成。有效密钥: %d，无效密钥: %d，暂未确认: %d",
+		progress.Valid, progress.Invalid, progress.Unverified))
 }
 
 // keys 返回密钥池（New 已保证非 nil）。
@@ -171,6 +156,8 @@ func (h *Handler) handleTestAPIKeysProgress(w http.ResponseWriter, r *http.Reque
 
 // handleClearInvalidAPIKeys 对应 POST /clear-invalid-api-keys。
 func (h *Handler) handleClearInvalidAPIKeys(w http.ResponseWriter, r *http.Request, body map[string]any) error {
+	h.keyUpdateMu.Lock()
+	defer h.keyUpdateMu.Unlock()
 	invalidKeys := splitKeys(config.Get().InvalidAPIKeys)
 	if len(invalidKeys) == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -282,12 +269,7 @@ func (h *Handler) handleAPIKeyEnable(w http.ResponseWriter, r *http.Request, bod
 	if !ok {
 		return httpError(http.StatusNotFound, "未找到该密钥，可能已被移除或服务已重启，请刷新面板后重试")
 	}
-	wasDisabled := h.keys().ClearBlock(matched)
-	// 冷却表里的永久拉黑与禁用登记是两套状态，必须一起清。
-	h.keys().ClearCooldown(matched)
-	// Python 只清这一枚密钥的失败类别；keypool 目前只提供整表清理
-	// （ClearFailureKinds），见 docs/DASHBOARD.md 的"需要的补充"。
-	h.keys().ClearFailureKinds()
+	wasDisabled := h.keys().EnableKey(matched)
 
 	logging.Infof(r.Context(), fmt.Sprintf("用户启用了密钥 %s（此前被禁用=%s）",
 		redact.KeyHexID(matched), pyBool(wasDisabled)))

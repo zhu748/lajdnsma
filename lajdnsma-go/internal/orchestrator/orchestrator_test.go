@@ -2,10 +2,12 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"lajdnsma-go/internal/keypool"
 	"lajdnsma-go/internal/messages"
 	"lajdnsma-go/internal/protocol/openai"
+	"lajdnsma-go/internal/stats"
 )
 
 // withSettings 修改全局设置并在测试结束后还原。
@@ -713,5 +716,131 @@ func TestConcurrentRequestsShareOneProcessingTask(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("upstream task didn't finish")
+	}
+}
+
+func TestCoalescedRequestCancellation(t *testing.T) {
+	for _, leaveFollower := range []bool{false, true} {
+		name := "last waiter cancels upstream"
+		if leaveFollower {
+			name = "follower survives leader cancellation"
+		}
+		t.Run(name, func(t *testing.T) {
+			withSettings(t, func(s *config.Settings) {
+				s.ConcurrentRequests = 1
+				s.MaxRetryNum = 1
+				s.NonstreamKeepaliveEnabled = false
+				s.PublicMode = false
+			})
+			rt := newTestRuntime(t)
+			rt.Keys.SetStats(stats.NewManager())
+			var calls atomic.Int32
+			started := make(chan struct{})
+			upstreamDone := make(chan error, 1)
+			unblock := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if calls.Add(1) != 1 {
+					t.Error("identical requests started additional upstream calls")
+					http.Error(w, "unexpected upstream call", http.StatusInternalServerError)
+					return
+				}
+				close(started)
+				select {
+				case <-unblock:
+					_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"shared response"}]},"finishReason":"STOP"}]}`)
+				case <-r.Context().Done():
+				}
+				upstreamDone <- r.Context().Err()
+			}))
+			withBaseURL(t, srv)
+			t.Cleanup(srv.Close)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			leaderCtx, cancelLeader := context.WithCancel(ctx)
+			defer cancelLeader()
+			leaderDone := make(chan error, 1)
+			go func() {
+				_, err := rt.HandleAistudioChat(leaderCtx, openAIRequest("gemini-2.5-flash", false), nil)
+				leaderDone <- err
+			}()
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("leader did not start an upstream call")
+			}
+			key := buildRequestCacheKey(openAIRequest("gemini-2.5-flash", false), false)
+			rt.mu.Lock()
+			task := rt.tasks[key]
+			rt.mu.Unlock()
+			if task == nil {
+				t.Fatal("shared task is missing")
+			}
+
+			type response struct {
+				result *ChatResult
+				err    error
+			}
+			followerDone := make(chan response, 1)
+			if leaveFollower {
+				go func() {
+					result, err := rt.HandleAistudioChat(ctx, openAIRequest("gemini-2.5-flash", false), nil)
+					followerDone <- response{result, err}
+				}()
+				ticker := time.NewTicker(time.Millisecond)
+				defer ticker.Stop()
+				for {
+					rt.mu.Lock()
+					waiters := task.waiters
+					rt.mu.Unlock()
+					if waiters == 2 {
+						break
+					}
+					select {
+					case <-ticker.C:
+					case <-ctx.Done():
+						t.Fatal("follower did not join the shared task")
+					}
+				}
+			}
+
+			cancelLeader()
+			select {
+			case err := <-leaderDone:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("leader returned %v, want context cancellation", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("leader did not return after cancellation")
+			}
+			if leaveFollower {
+				close(unblock)
+				select {
+				case reply := <-followerDone:
+					if reply.err != nil || reply.result == nil || !strings.Contains(string(reply.result.Body), "shared response") {
+						t.Fatalf("follower did not get the shared response: %v", reply.err)
+					}
+				case <-ctx.Done():
+					t.Fatal("follower did not finish")
+				}
+			}
+			select {
+			case err := <-upstreamDone:
+				if leaveFollower && err != nil || !leaveFollower && !errors.Is(err, context.Canceled) {
+					t.Fatalf("unexpected upstream cancellation state: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("upstream request did not finish")
+			}
+			select {
+			case <-task.done:
+			case <-ctx.Done():
+				t.Fatal("shared task did not finish")
+			}
+			if rt.Active.Len() != 0 || calls.Load() != 1 {
+				t.Fatal("shared task was retained or duplicated")
+			}
+		})
 	}
 }

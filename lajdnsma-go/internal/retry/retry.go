@@ -23,7 +23,7 @@ const (
 
 // ShouldContinueRetry 对应 should_continue_retry。
 func ShouldContinueRetry(currentTryNum, maxRetryNum, emptyResponseCount, maxEmptyResponses int) bool {
-	return currentTryNum < maxRetryNum && emptyResponseCount < maxEmptyResponses
+	return currentTryNum < maxRetryNum && !ReachedEmptyResponseLimit(emptyResponseCount, maxEmptyResponses)
 }
 
 // ComputeInterBatchBackoff 对应 compute_inter_batch_backoff（full-jitter，首批 0）。
@@ -34,7 +34,7 @@ func ComputeInterBatchBackoff(failedBatches int) float64 {
 	return stealth.FullJitterBackoff(failedBatches-1, 0.5, 8.0)
 }
 
-// ElevatePV PBackoff 见 ElevatePVPBackoff。
+// NextBatchSize 限制单批密钥数，避免超过剩余尝试次数。
 func NextBatchSize(currentTryNum, maxRetryNum, currentConcurrent int) int {
 	n := maxRetryNum - currentTryNum
 	if n > currentConcurrent {
@@ -70,19 +70,7 @@ func DecreaseConcurrency(current, decreaseBy int) int {
 
 // ReachedEmptyResponseLimit 对应 reached_empty_response_limit。
 func ReachedEmptyResponseLimit(emptyResponseCount, maxEmptyResponses int) bool {
-	return emptyResponseCount >= maxEmptyResponses
-}
-
-// ElevatePVPBackoff 对应 elevate_pvp_backoff：PVP 钉住密钥冷却时抬高退避，并记录日志。
-func ElevatePVPBackoff(ctx context.Context, pool *keypool.Pool, base float64) float64 {
-	delay := base
-	if base > 0 && pool != nil {
-		delay = pool.ElevateBackoff(base)
-	}
-	if base > 0 {
-		logging.Infof(ctx, fmt.Sprintf("重试退避 %.3f 秒", delay), "event", "retry_wait", "retry_delay", delay)
-	}
-	return delay
+	return emptyResponseCount > 0 && emptyResponseCount >= maxEmptyResponses
 }
 
 // LogConcurrencyIncrease 对应 log_concurrency_increase。
@@ -136,6 +124,7 @@ type LoopState struct {
 	EmptyResponseCount int
 	FailedBatches      int
 	PreferredKeys      []string // nil 表示无
+	pinnedKey          string
 }
 
 // NewLoopState 对应 RetryLoopState.__init__。
@@ -149,12 +138,14 @@ func NewLoopState(pool *keypool.Pool, model, selectRequestType string) *LoopStat
 		ConcurrencyRequestType:     selectRequestType,
 		AdjustConcurrencyOnFailure: true,
 		BackoffFn:                  ComputeInterBatchBackoff,
-		CurrentConcurrent:          s.ConcurrentRequests,
+		CurrentConcurrent:          min(s.ConcurrentRequests, s.MaxConcurrentRequests),
+		MaxRetryNum:                s.MaxRetryNum,
 	}
 	if pool != nil {
-		st.MaxRetryNum = keypool.EffectiveMaxRetries()
-	} else {
-		st.MaxRetryNum = s.MaxRetryNum
+		if key, ok := pool.ResolvePVPKey(false); ok {
+			st.pinnedKey = key
+			st.MaxRetryNum = keypool.PVPMaxRetries()
+		}
 	}
 	return st
 }
@@ -166,30 +157,45 @@ func (st *LoopState) CanContinue() bool {
 
 // NextBatchKeys 对应 next_batch_keys：批间退避（首批零延迟）后选择下一批密钥。
 func (st *LoopState) NextBatchKeys(ctx context.Context) []string {
+	if ctx.Err() != nil || st.Pool == nil || !st.CanContinue() {
+		return nil
+	}
+	if st.pinnedKey != "" && !st.Pool.PinnedKeyAvailable(st.pinnedKey) {
+		logging.Warnf(ctx, "PVP 指定密钥已失效或移出密钥池，停止重试", "request_type", "pvp")
+		return nil
+	}
 	if st.FailedBatches > 0 {
-		base := st.BackoffFn(st.FailedBatches)
-		delay := ElevatePVPBackoff(ctx, st.Pool, base)
+		delay := st.BackoffFn(st.FailedBatches)
+		if st.pinnedKey != "" {
+			delay = max(delay, min(st.Pool.PeekCooldownRemaining(st.pinnedKey), keypool.PVPBackoffCapS))
+		}
 		if delay > 0 {
+			logging.Infof(ctx, fmt.Sprintf("重试退避 %.3f 秒", delay), "event", "retry_wait", "retry_delay", delay)
+			timer := time.NewTimer(time.Duration(delay * float64(time.Second)))
+			defer timer.Stop()
 			select {
 			case <-ctx.Done():
-			case <-time.After(time.Duration(delay * float64(time.Second))):
-			}
-			if ctx.Err() != nil {
 				return nil
+			case <-timer.C:
 			}
 		}
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if st.pinnedKey != "" {
+		if !st.Pool.PinnedKeyAvailable(st.pinnedKey) {
+			return nil
+		}
+		st.CurrentTryNum++
+		return []string{st.pinnedKey}
+	}
 	batchNum := st.FixedBatchSize
 	if batchNum <= 0 {
-		batchNum = NextBatchSize(st.CurrentTryNum, st.MaxRetryNum, st.CurrentConcurrent)
+		batchNum = st.CurrentConcurrent
 	}
-	if st.Pool == nil {
-		return nil
-	}
-	keys := st.Pool.SelectValidKeys(batchNum, st.SelectRequestType, st.Model, st.PreferredKeys)
-	if len(keys) == 0 {
-		return nil
-	}
+	batchNum = NextBatchSize(st.CurrentTryNum, st.MaxRetryNum, batchNum)
+	keys := st.Pool.SelectValidKeys(ctx, batchNum, st.SelectRequestType, st.Model, st.PreferredKeys)
 	st.CurrentTryNum += len(keys)
 	return keys
 }

@@ -35,7 +35,9 @@ func (rt *Runtime) HandleAistudioChat(ctx context.Context, req *core.Request, _ 
 	result, err = finalizeChatResult(result, err)
 	// 对应 `if isinstance(response, dict) and response.get("error"): JSONResponse(response, 503)`
 	if err == nil && result != nil && result.Stream == nil && bodyHasError(result.Body) {
-		result.StatusCode = http.StatusServiceUnavailable
+		normalized := *result
+		normalized.StatusCode = http.StatusServiceUnavailable
+		result = &normalized
 	}
 	return result, err
 }
@@ -99,14 +101,20 @@ func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request) (*ChatRe
 		return nil, errors.New("active requests manager is not configured")
 	}
 
-	task, owner := rt.startOrJoinTask(ctx, req, cacheKey, isGemini)
-	if !owner {
-		if reused, ok := waitForExistingTask(ctx, cacheKey, req.Model, task); ok {
-			return reused, nil
-		}
-		return rt.processRequest(ctx, req, cacheKey, isGemini, false)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return rt.awaitTask(ctx, task, cacheKey)
+	task, owner := rt.startOrJoinTask(ctx, req, cacheKey, isGemini)
+	if owner {
+		defer rt.releaseTask(cacheKey, task)
+		return awaitTask(ctx, task)
+	}
+	reused, ok := waitForExistingTask(ctx, cacheKey, req.Model, task)
+	rt.releaseTask(cacheKey, task)
+	if ok {
+		return reused, nil
+	}
+	return rt.processRequest(ctx, req, cacheKey, isGemini, false)
 }
 
 // dispatchChat 按 ENABLE_VERTEX 选择后端（协议入口复用同一条 chat 链路）。
