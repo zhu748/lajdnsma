@@ -1,0 +1,671 @@
+package orchestrator
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"lajdnsma-go/internal/active"
+	"lajdnsma-go/internal/cache"
+	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/gemini"
+	"lajdnsma-go/internal/keypool"
+	"lajdnsma-go/internal/messages"
+	"lajdnsma-go/internal/protocol/openai"
+)
+
+// withSettings 修改全局设置并在测试结束后还原。
+func withSettings(t *testing.T, mutate func(*config.Settings)) {
+	t.Helper()
+	settings := config.Get()
+	saved := *settings
+	mutate(settings)
+	t.Cleanup(func() { *settings = saved })
+}
+
+// withBaseURL 覆盖 gemini.BaseURL。
+func withBaseURL(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	saved := gemini.BaseURL
+	gemini.BaseURL = srv.URL
+	t.Cleanup(func() { gemini.BaseURL = saved })
+}
+
+// withGeminiHooks 接上 main.go 启动时注入的消息转换钩子（否则 gemini 客户端拒绝 OpenAI 格式请求）。
+func withGeminiHooks(t *testing.T) {
+	t.Helper()
+	previousPrepare, previousConvert := gemini.PrepareRequestMessages, gemini.ConvertMessages
+	gemini.PrepareRequestMessages = messages.PrepareRequestMessagesCtx
+	gemini.ConvertMessages = messages.ConvertOpenAIMessages
+	t.Cleanup(func() {
+		gemini.PrepareRequestMessages = previousPrepare
+		gemini.ConvertMessages = previousConvert
+	})
+}
+
+func newTestRuntime(t *testing.T, models ...string) *Runtime {
+	t.Helper()
+	withGeminiHooks(t)
+	if len(models) == 0 {
+		models = []string{"gemini-2.5-flash"}
+	}
+	pool := keypool.New()
+	pool.SetKeys([]string{"test-key"})
+	return NewRuntime(pool, cache.NewManager(60, 16), active.NewManager(), func() []string { return models })
+}
+
+func openAIRequest(model string, stream bool) *core.Request {
+	req := core.NewOpenAIRequest(&core.ChatCompletionRequest{
+		Model:    model,
+		Messages: []map[string]any{{"role": "user", "content": "hi"}},
+		Stream:   stream,
+	})
+	return req
+}
+
+// ---- 缓存键 ----
+
+func TestGenerateCacheKeyDeterministic(t *testing.T) {
+	first := openAIRequest("gemini-2.5-flash", false)
+	second := openAIRequest("gemini-2.5-flash", false)
+	keyA := generateCacheKey(first, defaultLastNMessages, false)
+	keyB := generateCacheKey(second, defaultLastNMessages, false)
+	if keyA != keyB {
+		t.Fatalf("same request must produce the same key: %q != %q", keyA, keyB)
+	}
+	if len(keyA) != 16 {
+		t.Fatalf("cache key must be 16 hex chars, got %q", keyA)
+	}
+	if keyA == generateCacheKey(openAIRequest("other-model", false), defaultLastNMessages, false) {
+		t.Fatal("different model must produce a different key")
+	}
+	// 协议不同 → 键不同。
+	if keyA == generateCacheKey(first, defaultLastNMessages, true) {
+		t.Fatal("gemini protocol must produce a different key")
+	}
+}
+
+func TestGenerateCacheKeyMessagesAndParams(t *testing.T) {
+	base := openAIRequest("gemini-2.5-flash", false)
+	baseKey := generateCacheKey(base, defaultLastNMessages, false)
+
+	withTemp := openAIRequest("gemini-2.5-flash", false)
+	withTemp.OpenAI.Temperature = floatPtr(0.9)
+	if generateCacheKey(withTemp, defaultLastNMessages, false) == baseKey {
+		t.Fatal("temperature must affect the cache key")
+	}
+
+	otherMessages := openAIRequest("gemini-2.5-flash", false)
+	otherMessages.OpenAI.Messages = []map[string]any{{"role": "user", "content": "different"}}
+	if generateCacheKey(otherMessages, defaultLastNMessages, false) == baseKey {
+		t.Fatal("messages must affect the cache key")
+	}
+
+	// 流式标志不参与缓存键（Python 行为）。
+	streaming := openAIRequest("gemini-2.5-flash", true)
+	if generateCacheKey(streaming, defaultLastNMessages, false) != baseKey {
+		t.Fatal("stream flag must not affect the cache key")
+	}
+}
+
+func TestGenerateCacheKeyLastNMessagesWindow(t *testing.T) {
+	build := func(prefix string) *core.Request {
+		req := openAIRequest("gemini-2.5-flash", false)
+		req.OpenAI.Messages = []map[string]any{
+			{"role": "system", "content": prefix},
+			{"role": "user", "content": "q"},
+			{"role": "assistant", "content": "a"},
+		}
+		return req
+	}
+	// 窗口覆盖全部消息时，system 作为 message 参与哈希；不同 system → 不同键。
+	fullA := generateCacheKey(build("sys-a"), 10, false)
+	fullB := generateCacheKey(build("sys-b"), 10, false)
+	if fullA == fullB {
+		t.Fatal("system message must affect the key when inside the window")
+	}
+	// 窗口只覆盖最后两条时，system 走 instruction 分支；不同 system → 仍不同键。
+	winA := generateCacheKey(build("sys-a"), 2, false)
+	winB := generateCacheKey(build("sys-b"), 2, false)
+	if winA == winB {
+		t.Fatal("system message must affect the key when outside the window")
+	}
+	if winA == fullA {
+		t.Fatal("different window sizes must produce different keys")
+	}
+	// last_n_messages<=0 时不哈希消息。
+	zero := generateCacheKey(build("sys-a"), 0, false)
+	if zero == winA {
+		t.Fatal("last_n_messages=0 must skip message hashing")
+	}
+}
+
+func TestGenerateCacheKeyGeminiPayload(t *testing.T) {
+	payload := map[string]any{
+		"contents":         []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}},
+		"generationConfig": map[string]any{"temperature": 0.2},
+	}
+	req := core.NewGeminiRequest(payload, "gemini-2.5-flash", false, "v1beta")
+	first := generateCacheKey(req, defaultLastNMessages, true)
+	second := generateCacheKey(req, defaultLastNMessages, true)
+	if first != second {
+		t.Fatal("gemini cache key must be stable")
+	}
+	payload["generationConfig"] = map[string]any{"temperature": 0.9}
+	changed := core.NewGeminiRequest(payload, "gemini-2.5-flash", false, "v1beta")
+	if generateCacheKey(changed, defaultLastNMessages, true) == first {
+		t.Fatal("generationConfig must affect the gemini cache key")
+	}
+}
+
+func TestBuildRequestCacheKeyUsesDifferentWindows(t *testing.T) {
+	withSettings(t, func(s *config.Settings) { s.CacheExpiryTime = 7; s.MaxCacheEntries = 9 })
+	req := openAIRequest("gemini-2.5-flash", false)
+	if buildRequestCacheKey(req, false) != generateCacheKey(req, 9, false) {
+		t.Fatal("openai format must use MAX_CACHE_ENTRIES as window")
+	}
+	geminiReq := core.NewGeminiRequest(map[string]any{"contents": []any{}}, "gemini-2.5-flash", false, "v1beta")
+	if buildRequestCacheKey(geminiReq, true) != generateCacheKey(geminiReq, 7, true) {
+		t.Fatal("gemini format must use CACHE_EXPIRY_TIME as window")
+	}
+}
+
+// ---- fnmatch / User-Agent ----
+
+func TestFnmatchCase(t *testing.T) {
+	cases := []struct {
+		name    string
+		pattern string
+		want    bool
+	}{
+		{"curl/8.0", "curl/*", true},
+		{"curl/8.0", "Curl/*", false},
+		{"python-requests/2.31", "python-requests/*", true},
+		{"abc", "a?c", true},
+		{"abc", "a[bd]c", true},
+		{"abc", "a[!bd]c", false},
+		{"abc", "a[!x]c", true},
+		{"a.c", "a.c", true},
+		{"abc", "a.c", false},
+	}
+	for _, tc := range cases {
+		if got := fnmatchCase(tc.name, tc.pattern); got != tc.want {
+			t.Errorf("fnmatchCase(%q, %q) = %v, want %v", tc.name, tc.pattern, got, tc.want)
+		}
+	}
+}
+
+func TestVerifyUserAgent(t *testing.T) {
+	withSettings(t, func(s *config.Settings) { s.WhitelistUserAgent = nil })
+	rt := newTestRuntime(t)
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	request.Header.Set("User-Agent", "anything")
+	if !rt.VerifyUserAgent(request) {
+		t.Fatal("empty whitelist must allow every client")
+	}
+
+	withSettings(t, func(s *config.Settings) { s.WhitelistUserAgent = []string{"curl/*"} })
+	allowed := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	allowed.Header.Set("User-Agent", "CURL/8.0")
+	if !rt.VerifyUserAgent(allowed) {
+		t.Fatal("UA must be lowercased before matching")
+	}
+	denied := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	denied.Header.Set("User-Agent", "python-requests/2.31")
+	if rt.VerifyUserAgent(denied) {
+		t.Fatal("non matching UA must be rejected")
+	}
+	err := rt.CheckUserAgent(denied)
+	if err == nil || err.Error() != "Not allowed client" {
+		t.Fatalf("error = %v", err)
+	}
+	var httpErr *HTTPError
+	if !asHTTPError(err, &httpErr) || httpErr.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %v", httpErr)
+	}
+}
+
+func asHTTPError(err error, target **HTTPError) bool {
+	httpErr, ok := err.(*HTTPError)
+	if ok {
+		*target = httpErr
+	}
+	return ok
+}
+
+// ---- 模型列表 ----
+
+func TestBuildAistudioModelList(t *testing.T) {
+	list := BuildAistudioModelList([]string{"a", "b", "c"}, nil, []string{"b"})
+	data := core.GetSlice(list, "data")
+	if len(data) != 2 {
+		t.Fatalf("data = %v", data)
+	}
+	first := core.AsMap(data[0])
+	if first["id"] != "a" || first["object"] != "model" || first["owned_by"] != "organization-owner" {
+		t.Fatalf("entry = %v", first)
+	}
+	if _, ok := first["created"]; !ok {
+		t.Fatal("created is required")
+	}
+	whitelisted := core.GetSlice(BuildAistudioModelList([]string{"a", "b"}, []string{"b"}, nil), "data")
+	if len(whitelisted) != 1 || core.AsMap(whitelisted[0])["id"] != "b" {
+		t.Fatalf("whitelist filter failed: %v", whitelisted)
+	}
+}
+
+func TestBuildClaudeModelList(t *testing.T) {
+	// 别名优先，通配别名忽略，目标不在可用列表里的别名忽略。
+	list := BuildClaudeModelList([]string{"gemini-2.5-flash"}, nil, nil, map[string]any{
+		"claude-3-5-sonnet": "gemini-2.5-flash",
+		"claude-*":          "gemini-2.5-flash",
+		"missing":           "nope",
+	}, "")
+	data := core.GetSlice(list, "data")
+	if len(data) != 1 {
+		t.Fatalf("data = %v", data)
+	}
+	entry := core.AsMap(data[0])
+	if entry["id"] != "claude-3-5-sonnet" || entry["type"] != "model" || entry["display_name"] != "claude-3-5-sonnet" {
+		t.Fatalf("entry = %v", entry)
+	}
+	if entry["created_at"] != "2024-01-01T00:00:00Z" {
+		t.Fatalf("created_at = %v", entry["created_at"])
+	}
+	if list["has_more"] != false || list["first_id"] != "claude-3-5-sonnet" || list["last_id"] != "claude-3-5-sonnet" {
+		t.Fatalf("list = %v", list)
+	}
+
+	// 没有别名时退回默认模型。
+	defaulted := BuildClaudeModelList([]string{"gemini-2.5-flash"}, nil, nil, nil, "gemini-2.5-flash")
+	if core.GetSlice(defaulted, "data")[0].(map[string]any)["id"] != "gemini-2.5-flash" {
+		t.Fatalf("default model fallback failed: %v", defaulted)
+	}
+	// 空列表时 first/last 为 null。
+	empty := BuildClaudeModelList(nil, nil, nil, nil, "")
+	if empty["first_id"] != nil || empty["last_id"] != nil {
+		t.Fatalf("empty list must have nil first/last: %v", empty)
+	}
+}
+
+func TestFilterModelNames(t *testing.T) {
+	if got := filterModelNames([]string{"a", "b"}, []string{"b"}, []string{"a"}); len(got) != 1 || got[0] != "b" {
+		t.Fatalf("whitelist wins: %v", got)
+	}
+	if got := filterModelNames([]string{"a", "b"}, nil, []string{"a"}); len(got) != 1 || got[0] != "b" {
+		t.Fatalf("blocked filter: %v", got)
+	}
+}
+
+// ---- 假流式 ----
+
+func TestKeepalivePayload(t *testing.T) {
+	openaiReq := openAIRequest("gemini-2.5-flash", true)
+	payload := keepalivePayload(openaiReq, false)
+	choices := core.GetSlice(payload, "choices")
+	if len(choices) != 1 {
+		t.Fatalf("choices = %v", payload)
+	}
+	delta := core.AsMap(core.AsMap(choices[0])["delta"])
+	// Python 的 `if content:` 让空 content 的 delta 变成 {}（不写 content 字段）。
+	if _, hasContent := delta["content"]; hasContent {
+		t.Fatalf("keepalive delta must be empty: %v", delta)
+	}
+	sse := core.SSEData(payload)
+	if !strings.HasPrefix(sse, "data: ") || !strings.HasSuffix(sse, "\n\n") {
+		t.Fatalf("sse framing = %q", sse)
+	}
+	if strings.Count(sse, "\n\n") != 1 {
+		t.Fatalf("sse must contain exactly one blank line: %q", sse)
+	}
+
+	geminiReq := core.NewGeminiRequest(map[string]any{"contents": []any{}}, "gemini-2.5-flash", true, "v1beta")
+	geminiPayload := keepalivePayload(geminiReq, true)
+	if _, ok := geminiPayload["candidates"]; !ok {
+		t.Fatalf("gemini keepalive payload = %v", geminiPayload)
+	}
+}
+
+func TestJitteredIntervalBounds(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		got := jitteredInterval(1.0)
+		if got < 700*time.Millisecond || got > 1300*time.Millisecond {
+			t.Fatalf("jitter out of range: %v", got)
+		}
+	}
+	if got := jitteredInterval(0); got != 50*time.Millisecond {
+		t.Fatalf("zero interval floor = %v", got)
+	}
+}
+
+// ---- 批次记账 ----
+
+func doneTask(apiKey, status string, response *core.GeminiResponse) *keyedTask {
+	task := &keyedTask{apiKey: apiKey, status: status, response: response, done: make(chan struct{})}
+	close(task.done)
+	return task
+}
+
+func newBatch(tasks ...*keyedTask) *keyedBatch {
+	batch := &keyedBatch{tasks: tasks, ready: make(chan *keyedTask, len(tasks)+4), cancel: func() {}}
+	return batch
+}
+
+func TestRemoveCompleted(t *testing.T) {
+	done := doneTask("k1", "success", nil)
+	pending := &keyedTask{apiKey: "k2", done: make(chan struct{})}
+	remaining := removeCompleted([]*keyedTask{done, pending})
+	if len(remaining) != 1 || remaining[0] != pending {
+		t.Fatalf("remaining = %v", remaining)
+	}
+}
+
+func TestRunNonstreamBatchUntilSuccessSuccess(t *testing.T) {
+	withSettings(t, func(s *config.Settings) { s.MaxEmptyResponses = 5 })
+	rt := newTestRuntime(t)
+	response := core.WrapGemini(map[string]any{
+		"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{map[string]any{"text": "hello"}}}, "finishReason": "STOP"}},
+	})
+	empty := doneTask("k1", "empty", nil)
+	success := doneTask("k2", "success", response)
+	batch := newBatch(empty, success)
+	batch.ready <- empty
+	batch.ready <- success
+
+	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, batch.tasks, openAIRequest("gemini-2.5-flash", false), false, 0, 0, false)
+	if !outcome.success || outcome.result == nil {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if outcome.emptyResponseCount != 1 {
+		t.Fatalf("empty count = %d", outcome.emptyResponseCount)
+	}
+	if !outcome.hasEmpty {
+		t.Fatal("hasEmpty must be true")
+	}
+	if !strings.Contains(string(outcome.result.Body), "hello") {
+		t.Fatalf("body = %s", outcome.result.Body)
+	}
+	if outcome.result.gemini == nil {
+		t.Fatal("gemini response must be retained for protocol converters")
+	}
+}
+
+func TestRunNonstreamBatchUntilSuccessAllEmpty(t *testing.T) {
+	withSettings(t, func(s *config.Settings) { s.MaxEmptyResponses = 5 })
+	rt := newTestRuntime(t)
+	first := doneTask("k1", "empty", nil)
+	second := doneTask("k2", "error", nil)
+	batch := newBatch(first, second)
+	batch.ready <- first
+	batch.ready <- second
+
+	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, batch.tasks, openAIRequest("gemini-2.5-flash", false), false, 2, 0, false)
+	if outcome.success {
+		t.Fatal("must not succeed")
+	}
+	if outcome.emptyResponseCount != 3 {
+		t.Fatalf("empty count = %d", outcome.emptyResponseCount)
+	}
+}
+
+func TestRunNonstreamBatchUntilSuccessTimeout(t *testing.T) {
+	rt := newTestRuntime(t)
+	pending := &keyedTask{apiKey: "k1", done: make(chan struct{})}
+	batch := newBatch(pending)
+
+	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, batch.tasks, openAIRequest("gemini-2.5-flash", false), false, 0, 10*time.Millisecond, true)
+	if !outcome.pending || len(outcome.remaining) != 1 {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+}
+
+func TestRunNonstreamBatchUntilSuccessSerializesJSON(t *testing.T) {
+	rt := newTestRuntime(t)
+	response := core.WrapGemini(map[string]any{
+		"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{map[string]any{"text": "hi"}}}, "finishReason": "STOP"}},
+	})
+	task := doneTask("k1", "success", response)
+	batch := newBatch(task)
+	batch.ready <- task
+
+	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, batch.tasks, openAIRequest("gemini-2.5-flash", false), false, 0, 0, true)
+	if !outcome.success || outcome.result != nil {
+		t.Fatalf("serialized outcome must not build ChatResult: %+v", outcome)
+	}
+	if !strings.HasPrefix(outcome.body, "{") {
+		t.Fatalf("body = %q", outcome.body)
+	}
+}
+
+// ---- 错误体 ----
+
+func TestErrorHelpers(t *testing.T) {
+	if !bodyHasError([]byte(`{"error":{"message":"x"}}`)) {
+		t.Fatal("error body must be detected")
+	}
+	if bodyHasError([]byte(`{"choices":[]}`)) {
+		t.Fatal("non error body must not be detected")
+	}
+	if got := errorStatusFromMap(map[string]any{"error": map[string]any{"code": float64(429)}}); got != 429 {
+		t.Fatalf("status = %d", got)
+	}
+	if got := errorStatusFromMap(map[string]any{"error": map[string]any{"type": "rate_limit_error"}}); got != http.StatusTooManyRequests {
+		t.Fatalf("status = %d", got)
+	}
+	if got := errorStatusFromMap(map[string]any{}); got != http.StatusBadGateway {
+		t.Fatalf("status = %d", got)
+	}
+	if got := errorMessageFromBody([]byte("data: {\"error\":{\"message\":\"boom\"}}\n\n")); got != "boom" {
+		t.Fatalf("message = %q", got)
+	}
+	if got := errorMessageFromMap(map[string]any{}); got != "Upstream service error" {
+		t.Fatalf("message = %q", got)
+	}
+}
+
+func TestDetailResult(t *testing.T) {
+	result := detailResult(http.StatusBadRequest, "无效的模型")
+	if result.StatusCode != http.StatusBadRequest || result.ContentType != "application/json" {
+		t.Fatalf("result = %+v", result)
+	}
+	if string(result.Body) != `{"detail":"无效的模型"}` {
+		t.Fatalf("body = %s", result.Body)
+	}
+	validation := validationResult(&validationError{})
+	if validation.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d", validation.StatusCode)
+	}
+}
+
+// validationError 模拟 messages.ValidationError 的形态。
+type validationError struct{}
+
+func (e *validationError) Error() string { return "Invalid request messages: bad" }
+
+// ---- 入参归一化 ----
+
+func TestNormalizeChatInput(t *testing.T) {
+	two := openAIRequest("gemini-2.5-flash", false)
+	two.OpenAI.N = intPtr(2)
+	result := normalizeChatInput(two)
+	if result == nil || result.StatusCode != http.StatusBadRequest {
+		t.Fatalf("result = %+v", result)
+	}
+	if !strings.Contains(string(result.Body), "n=1") {
+		t.Fatalf("body = %s", result.Body)
+	}
+	if result := normalizeChatInput(openAIRequest("gemini-2.5-flash", false)); result != nil {
+		t.Fatalf("valid request must pass: %+v", result)
+	}
+	geminiReq := core.NewGeminiRequest(map[string]any{"contents": []any{}}, "gemini-2.5-flash", false, "v1beta")
+	if result := normalizeChatInput(geminiReq); result != nil {
+		t.Fatalf("gemini format must be skipped: %+v", result)
+	}
+}
+
+// ---- 协议适配（非流式） ----
+
+func TestAdaptClaudeResultUsesGeminiResponse(t *testing.T) {
+	rt := newTestRuntime(t)
+	response := core.WrapGemini(map[string]any{
+		"candidates":    []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{map[string]any{"text": "hello"}}}, "finishReason": "STOP"}},
+		"usageMetadata": map[string]any{"promptTokenCount": 1, "candidatesTokenCount": 2, "totalTokenCount": 3},
+	})
+	result := jsonResult(200, openai.FromGeminiWithOptions(context.Background(), response, "gemini-2.5-flash", openai.ConvertOptions{Stream: false}))
+	result.gemini = response
+
+	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash", true)
+	if adapted.StatusCode != 200 || adapted.ContentType != "application/json" {
+		t.Fatalf("adapted = %+v", adapted)
+	}
+	if !strings.Contains(string(adapted.Body), `"type":"message"`) || !strings.Contains(string(adapted.Body), "hello") {
+		t.Fatalf("body = %s", adapted.Body)
+	}
+}
+
+func TestAdaptClaudeResultErrorBody(t *testing.T) {
+	rt := newTestRuntime(t)
+	result := jsonResult(http.StatusServiceUnavailable, map[string]any{
+		"error": map[string]any{"message": "The model is currently overloaded. Please try again later.", "code": 503},
+	})
+	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash", true)
+	if adapted.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d", adapted.StatusCode)
+	}
+	body := string(adapted.Body)
+	if !strings.Contains(body, `"type":"error"`) || !strings.Contains(body, "overloaded") {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestAdaptResponsesResultErrorBody(t *testing.T) {
+	rt := newTestRuntime(t)
+	result := jsonResult(http.StatusBadGateway, map[string]any{
+		"error": map[string]any{"message": "boom", "code": 502},
+	})
+	adapted := rt.adaptResponsesResult(context.Background(), result, "gemini-2.5-flash", map[string]any{"model": "gemini-2.5-flash"})
+	if adapted.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d", adapted.StatusCode)
+	}
+	body := string(adapted.Body)
+	if !strings.Contains(body, `"error"`) || !strings.Contains(body, "boom") {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+// ---- 端到端（httptest + gemini.BaseURL 覆盖） ----
+
+const fakeGeminiCompletion = `{"candidates":[{"content":{"role":"model","parts":[{"text":"Hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15},"modelVersion":"gemini-2.5-flash"}`
+
+func TestHandleAistudioChatNonStream(t *testing.T) {
+	withSettings(t, func(s *config.Settings) {
+		s.WhitelistModels = nil
+		s.FakeStreaming = false
+		s.NonstreamKeepaliveEnabled = false
+		s.PublicMode = false
+		s.EnableVertex = false
+		s.MaxRetryNum = 1
+	})
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(fakeGeminiCompletion))
+	}))
+	defer srv.Close()
+	withBaseURL(t, srv)
+
+	rt := newTestRuntime(t)
+	result, err := rt.HandleAistudioChat(context.Background(), openAIRequest("gemini-2.5-flash", false),
+		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if result.StatusCode != 200 {
+		t.Fatalf("status = %d, body = %s", result.StatusCode, result.Body)
+	}
+	if !strings.HasPrefix(gotPath, "/v1beta/models/gemini-2.5-flash") {
+		t.Fatalf("upstream path = %q", gotPath)
+	}
+	body := string(result.Body)
+	if !strings.Contains(body, `"choices"`) || !strings.Contains(body, "Hello") {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestHandleAistudioChatUnknownModel(t *testing.T) {
+	rt := newTestRuntime(t)
+	result, err := rt.HandleAistudioChat(context.Background(), openAIRequest("nope", false),
+		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if result.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d", result.StatusCode)
+	}
+	if string(result.Body) != `{"detail":"无效的模型"}` {
+		t.Fatalf("body = %s", result.Body)
+	}
+}
+
+func TestHandleAistudioChatGeminiPayloadRequired(t *testing.T) {
+	rt := newTestRuntime(t)
+	req := core.NewGeminiRequest(nil, "gemini-2.5-flash", false, "v1beta")
+	result, err := rt.HandleAistudioChat(context.Background(), req, httptest.NewRequest(http.MethodPost, "/v1beta/models/x:generateContent", nil))
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if result.StatusCode != http.StatusBadRequest || !strings.Contains(string(result.Body), "payload") {
+		t.Fatalf("result = %+v %s", result, result.Body)
+	}
+}
+
+func TestHandleAistudioChatStream(t *testing.T) {
+	withSettings(t, func(s *config.Settings) {
+		s.WhitelistModels = nil
+		s.FakeStreaming = false
+		s.PublicMode = false
+		s.MaxRetryNum = 1
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"He\"}]}}]}\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		_, _ = io.WriteString(w, "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"llo\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"totalTokenCount\":3}}\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer srv.Close()
+	withBaseURL(t, srv)
+
+	rt := newTestRuntime(t)
+	result, err := rt.HandleAistudioChat(context.Background(), openAIRequest("gemini-2.5-flash", true),
+		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if result.Stream == nil || result.ContentType != "text/event-stream" {
+		t.Fatalf("result = %+v", result)
+	}
+	body, err := io.ReadAll(result.Stream)
+	if err != nil {
+		t.Fatalf("read stream: %v", err)
+	}
+	_ = result.Stream.Close()
+	text := string(body)
+	if !strings.Contains(text, "He") || !strings.Contains(text, "llo") {
+		t.Fatalf("stream body = %q", text)
+	}
+	if !strings.HasSuffix(text, "data: [DONE]\n\n") {
+		t.Fatalf("stream must end with [DONE]: %q", text)
+	}
+}

@@ -1,0 +1,86 @@
+{
+  "model": "claude-3-5-sonnet-20241022",
+  "messages": [
+    {
+      "role": "system",
+      "content": "你是助手"
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "你好"
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "data:image/png;base64,AAAA"
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": "我在",
+      "tool_calls": [
+        {
+          "id": "toolu_01",
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "arguments": "{\"city\": \"北京\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "toolu_01",
+      "content": "晴",
+      "name": "get_weather"
+    }
+  ],
+  "temperature": 0.3,
+  "top_p": 0.9,
+  "top_k": null,
+  "n": 1,
+  "stream": true,
+  "stop": [
+    "END"
+  ],
+  "max_tokens": 256,
+  "response_format": null,
+  "presence_penalty": 0.0,
+  "frequency_penalty": 0.0,
+  "seed": null,
+  "logprobs": null,
+  "response_logprobs": null,
+  "thinking_budget": 1024,
+  "enable_thinking": true,
+  "reasoning_effort": null,
+  "expose_reasoning": false,
+  "source_protocol": "claude",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "get_weather",
+        "description": "查天气",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "city"
+          ]
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": null
+}

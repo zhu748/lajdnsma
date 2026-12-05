@@ -1,0 +1,322 @@
+// Package stats 对应 app/utils/stats.py：调用计数、分钟桶、per-key RPM 滑动窗口。
+package stats
+
+import (
+	"os"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"lajdnsma-go/internal/redact"
+)
+
+const (
+	rpmWindowSeconds    = 60.0
+	rpmWindowMaxEntries = 120
+	maxTrackedKeys      = 4096
+)
+
+type bucket struct {
+	Calls  int64 `json:"calls"`
+	Tokens int64 `json:"tokens"`
+}
+
+type Manager struct {
+	mu             sync.Mutex
+	apiKeyCounts   map[string]int64
+	modelCounts    map[string]int64
+	apiModelCounts map[string]map[string]int64
+	apiKeyTokens   map[string]int64
+	modelTokens    map[string]int64
+	apiModelTokens map[string]map[string]int64
+	timeBuckets    map[int64]*bucket
+	rpm            map[string][]float64
+	generation     int64
+	periodStarted  time.Time
+	lastCleanup    time.Time
+}
+
+func NewManager() *Manager {
+	return &Manager{
+		apiKeyCounts:   map[string]int64{},
+		modelCounts:    map[string]int64{},
+		apiModelCounts: map[string]map[string]int64{},
+		apiKeyTokens:   map[string]int64{},
+		modelTokens:    map[string]int64{},
+		apiModelTokens: map[string]map[string]int64{},
+		timeBuckets:    map[int64]*bucket{},
+		rpm:            map[string][]float64{},
+		periodStarted:  time.Now(),
+		lastCleanup:    time.Now(),
+	}
+}
+
+// Default 是进程级统计管理器。
+var Default = NewManager()
+
+func minuteTS(t time.Time) int64 { return t.Unix() / 60 * 60 }
+
+// MaxOutboundRPM 对应 MAX_OUTBOUND_RPM（默认 15）。
+func MaxOutboundRPM() int {
+	if v, err := strconv.Atoi(os.Getenv("MAX_OUTBOUND_RPM")); err == nil && v > 0 {
+		return v
+	}
+	return 15
+}
+
+// OutboundRPMBackoffFraction 对应 OUTBOUND_RPM_BACKOFF_FRACTION（默认 0.8）。
+func OutboundRPMBackoffFraction() float64 {
+	if v, err := strconv.ParseFloat(os.Getenv("OUTBOUND_RPM_BACKOFF_FRACTION"), 64); err == nil && v > 0 && v <= 1 {
+		return v
+	}
+	return 0.8
+}
+
+// Update 对应 update_stats：记录一次完成的调用。
+func (m *Manager) Update(apiKey, model string, tokens int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if tokens < 0 {
+		tokens = 0
+	}
+	m.apiKeyCounts[apiKey]++
+	m.modelCounts[model]++
+	if m.apiModelCounts[apiKey] == nil {
+		m.apiModelCounts[apiKey] = map[string]int64{}
+	}
+	m.apiModelCounts[apiKey][model]++
+	m.apiKeyTokens[apiKey] += tokens
+	m.modelTokens[model] += tokens
+	if m.apiModelTokens[apiKey] == nil {
+		m.apiModelTokens[apiKey] = map[string]int64{}
+	}
+	m.apiModelTokens[apiKey][model] += tokens
+	ts := minuteTS(time.Now())
+	b := m.timeBuckets[ts]
+	if b == nil {
+		b = &bucket{}
+		m.timeBuckets[ts] = b
+	}
+	b.Calls++
+	b.Tokens += tokens
+}
+
+// RecordOutbound 在上游请求发射时记录 RPM 窗口时间戳。
+func (m *Manager) RecordOutbound(apiKey, model string) {
+	now := float64(time.Now().UnixMilli()) / 1000
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.rpm[apiKey]
+	if !ok && len(m.rpm) >= maxTrackedKeys {
+		return
+	}
+	w = append(w, now)
+	cutoff := now - rpmWindowSeconds
+	i := 0
+	for i < len(w) && w[i] < cutoff {
+		i++
+	}
+	if i > 0 {
+		w = w[i:]
+	}
+	if len(w) > rpmWindowMaxEntries {
+		w = w[len(w)-rpmWindowMaxEntries:]
+	}
+	m.rpm[apiKey] = w
+}
+
+// CallsLastMinuteForKey 返回 key 最近 60 秒的发射次数。
+func (m *Manager) CallsLastMinuteForKey(apiKey string) int {
+	now := float64(time.Now().UnixMilli()) / 1000
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w := m.rpm[apiKey]
+	cutoff := now - rpmWindowSeconds
+	i := 0
+	for i < len(w) && w[i] < cutoff {
+		i++
+	}
+	w = w[i:]
+	m.rpm[apiKey] = w
+	return len(w)
+}
+
+// Usage 返回 key 自上次重置以来的调用次数（model 非空时为该模型的次数）。
+func (m *Manager) Usage(apiKey string, model string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if model != "" {
+		return m.apiModelCounts[apiKey][model]
+	}
+	return m.apiKeyCounts[apiKey]
+}
+
+// CallsLast24H 返回自上次每日重置以来的总调用次数。
+func (m *Manager) CallsLast24H() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, v := range m.apiKeyCounts {
+		n += v
+	}
+	return n
+}
+
+func (m *Manager) sumBuckets(field string, cutoff int64) int64 {
+	var n int64
+	for ts, b := range m.timeBuckets {
+		if ts < cutoff {
+			continue
+		}
+		if field == "tokens" {
+			n += b.Tokens
+		} else {
+			n += b.Calls
+		}
+	}
+	return n
+}
+
+func (m *Manager) sumSince(field string, d time.Duration) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sumBuckets(field, minuteTS(time.Now().Add(-d)))
+}
+
+func (m *Manager) CallsLastHour() int64    { return m.sumSince("calls", time.Hour) }
+func (m *Manager) CallsLastMinute() int64  { return m.sumSince("calls", time.Minute) }
+func (m *Manager) TokensLast24H() int64    { return m.sumSince("tokens", 24*time.Hour) }
+func (m *Manager) TokensLastHour() int64   { return m.sumSince("tokens", time.Hour) }
+func (m *Manager) TokensLastMinute() int64 { return m.sumSince("tokens", time.Minute) }
+
+// TokensLast24HTotal 返回自上次重置以来的 token 总量。
+func (m *Manager) TokensLast24HTotal() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, v := range m.apiKeyTokens {
+		n += v
+	}
+	return n
+}
+
+type Point struct {
+	Time  string `json:"time"`
+	Value int64  `json:"value"`
+}
+
+// TimeSeries 返回最近 minutes 分钟的（调用, token）序列。
+//
+// 与 Python 版 get_time_series_data 保持一致：序列包含 minutes+1 个点
+// （从 now-minutes 到 now，含首尾），下游前端按数组长度直接绘图。
+func (m *Manager) TimeSeries(minutes int) (calls, tokens []Point) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	if minutes < 0 {
+		minutes = 0
+	}
+	n := minutes + 1
+	calls = make([]Point, 0, n)
+	tokens = make([]Point, 0, n)
+	for i := minutes; i >= 0; i-- {
+		t := now.Add(-time.Duration(i) * time.Minute)
+		ts := minuteTS(t)
+		label := t.Format("15:04")
+		b := m.timeBuckets[ts]
+		if b == nil {
+			calls = append(calls, Point{label, 0})
+			tokens = append(tokens, Point{label, 0})
+			continue
+		}
+		calls = append(calls, Point{label, b.Calls})
+		tokens = append(tokens, Point{label, b.Tokens})
+	}
+	return
+}
+
+type ModelStat struct {
+	Calls  int64 `json:"calls"`
+	Tokens int64 `json:"tokens"`
+}
+
+type KeyStat struct {
+	APIKey       string               `json:"api_key"`
+	Calls24H     int64                `json:"calls_24h"`
+	TotalTokens  int64                `json:"total_tokens"`
+	Limit        int                  `json:"limit"`
+	UsagePercent float64              `json:"usage_percent"`
+	ModelStats   map[string]ModelStat `json:"model_stats"`
+}
+
+// APIKeyStats 汇总每个密钥的用量，按 usage_percent 降序。
+func (m *Manager) APIKeyStats(keys []string, dailyLimit int) []KeyStat {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]KeyStat, 0, len(keys))
+	for _, key := range keys {
+		st := KeyStat{
+			APIKey:      redact.KeyID(key),
+			Calls24H:    m.apiKeyCounts[key],
+			TotalTokens: m.apiKeyTokens[key],
+			Limit:       dailyLimit,
+			ModelStats:  map[string]ModelStat{},
+		}
+		for model, c := range m.apiModelCounts[key] {
+			st.ModelStats[model] = ModelStat{Calls: c, Tokens: m.apiModelTokens[key][model]}
+		}
+		if dailyLimit > 0 {
+			st.UsagePercent = float64(int64(float64(st.Calls24H)/float64(dailyLimit)*10000+0.5)) / 100
+		}
+		out = append(out, st)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UsagePercent > out[j].UsagePercent })
+	return out
+}
+
+// Cleanup 删除 24 小时前的时间桶。
+func (m *Manager) Cleanup() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cutoff := minuteTS(time.Now().Add(-24 * time.Hour))
+	for ts := range m.timeBuckets {
+		if ts < cutoff {
+			delete(m.timeBuckets, ts)
+		}
+	}
+	m.lastCleanup = time.Now()
+}
+
+// MaybeCleanup 每小时清理一次（force 强制）。
+func (m *Manager) MaybeCleanup(force bool) {
+	m.mu.Lock()
+	due := time.Since(m.lastCleanup) > time.Hour
+	m.mu.Unlock()
+	if force || due {
+		m.Cleanup()
+	}
+}
+
+// PeriodStartedAt 返回当前统计周期的开始时间。
+func (m *Manager) PeriodStartedAt() time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.periodStarted
+}
+
+// Reset 清空全部统计（每日 15:00 定时任务）。
+func (m *Manager) Reset() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.generation++
+	m.apiKeyCounts = map[string]int64{}
+	m.modelCounts = map[string]int64{}
+	m.apiModelCounts = map[string]map[string]int64{}
+	m.apiKeyTokens = map[string]int64{}
+	m.modelTokens = map[string]int64{}
+	m.apiModelTokens = map[string]map[string]int64{}
+	m.timeBuckets = map[int64]*bucket{}
+	m.rpm = map[string][]float64{}
+	m.periodStarted = time.Now()
+}
