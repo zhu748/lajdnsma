@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { downloadAuthorizedFile, errorMessage, managementRequest } from '@/services/http'
+import { downloadAuthorizedFile, errorMessage, managementRequest, readOptionalJSON, withTimeoutSignal } from '@/services/http'
 import { defaultDebugCaptureState } from './defaults'
 
 // Download-only debug capture metadata & retention settings slice.
@@ -10,12 +10,16 @@ export function createDebugCaptureSlice({
   authHeaders,
   handleUnauthorized,
   updateConfig,
-  refreshLive,
+  getSessionVersion,
 }) {
   const debugCapture = ref(defaultDebugCaptureState())
+  const debugError = ref('')
+  let pending = null
 
   function resetDebugCapture() {
+    stopDebugRecords()
     debugCapture.value = defaultDebugCaptureState()
+    debugError.value = ''
   }
 
   function applyDebugMetadata(data) {
@@ -35,23 +39,54 @@ export function createDebugCaptureSlice({
     config.value.debugMaxTotalMb = maxTotalMb
   }
 
-  async function fetchDebugRecords() {
+  function stopDebugRecords() {
+    pending?.controller.abort()
+    pending = null
+  }
+
+  function fetchDebugRecords({ force = false } = {}) {
     if (!hasSavedSession.value) return null
-    const response = await fetch('/api/debug/records', {
-      headers: authHeaders(),
-      credentials: 'same-origin',
-    })
-    if (response.status === 401) {
-      handleUnauthorized()
+    if (force) stopDebugRecords()
+    if (pending) return pending.promise
+    const version = getSessionVersion()
+    const operation = { controller: new AbortController(), promise: null }
+    pending = operation
+    const current = () => pending === operation && version === getSessionVersion()
+    operation.promise = withTimeoutSignal(
+      {
+        signal: operation.controller.signal,
+        timeout: 10000,
+        cancelMsg: '调试记录更新已取消',
+        timeoutMsg: '调试记录更新超时',
+      },
+      async (signal) => {
+        const response = await fetch('/api/debug/records', {
+          headers: authHeaders(),
+          credentials: 'same-origin',
+          signal,
+        })
+        if (!current()) return null
+        if (response.status === 401) {
+          handleUnauthorized()
+          return null
+        }
+        if (!response.ok) {
+          const data = await readOptionalJSON(response)
+          throw new Error(errorMessage(data, `HTTP ${response.status}`))
+        }
+        const data = await response.json()
+        if (!current()) return null
+        applyDebugMetadata(data)
+        debugError.value = ''
+        return data
+      }
+    ).catch((error) => {
+      if (current()) debugError.value = error.message || '调试记录更新失败'
       return null
-    }
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}))
-      throw new Error(errorMessage(data, `HTTP ${response.status}`))
-    }
-    const data = await response.json()
-    applyDebugMetadata(data)
-    return data
+    }).finally(() => {
+      if (pending === operation) pending = null
+    })
+    return operation.promise
   }
 
   async function setDebugMode(enabled) {
@@ -59,11 +94,12 @@ export function createDebugCaptureSlice({
     await updateConfig('debugMode', next)
     config.value.debugMode = next
     debugCapture.value.enabled = next
-    await fetchDebugRecords().catch(() => {})
+    await fetchDebugRecords({ force: true })
     return next
   }
 
   async function updateDebugRetention({ maxRecords, maxTotalMb } = {}) {
+    const version = getSessionVersion()
     const updated = {}
     if (maxRecords != null) {
       const nextCount = Number(maxRecords)
@@ -73,13 +109,14 @@ export function createDebugCaptureSlice({
       updated.maxRecords = nextCount
     }
     if (maxTotalMb != null) {
+      if (version !== getSessionVersion()) throw new Error('会话已变更，请重新登录')
       const nextMb = Number(maxTotalMb)
       await updateConfig('debugMaxTotalMb', nextMb)
       config.value.debugMaxTotalMb = nextMb
       debugCapture.value.max_total_mb = nextMb
       updated.maxTotalMb = nextMb
     }
-    await fetchDebugRecords().catch(() => {})
+    await fetchDebugRecords({ force: true })
     return updated
   }
 
@@ -100,6 +137,7 @@ export function createDebugCaptureSlice({
   }
 
   async function deleteDebugRecord(requestId) {
+    const version = getSessionVersion()
     const payload = {
       request_id: requestId,
       ...(sessionPassword.value ? { password: sessionPassword.value } : {}),
@@ -107,30 +145,33 @@ export function createDebugCaptureSlice({
     const res = await managementRequest('/api/debug/delete', payload, {
       headers: authHeaders(),
     })
-    await fetchDebugRecords().catch(() => {})
+    if (version === getSessionVersion()) await fetchDebugRecords({ force: true })
     return res
   }
 
   async function clearDebugRecords() {
+    const version = getSessionVersion()
     const payload = sessionPassword.value ? { password: sessionPassword.value } : {}
     const res = await managementRequest('/api/debug/clear', payload, {
       headers: authHeaders(),
     })
+    if (version !== getSessionVersion()) return res
     debugCapture.value = {
       ...debugCapture.value,
       count: 0,
       total_bytes: 0,
       records: [],
     }
-    await refreshLive().catch(() => {})
+    await fetchDebugRecords({ force: true })
     return res
   }
 
   return {
     debugCapture,
+    debugError,
     resetDebugCapture,
-    applyDebugMetadata,
     fetchDebugRecords,
+    stopDebugRecords,
     setDebugMode,
     updateDebugRetention,
     downloadDebugRecord,

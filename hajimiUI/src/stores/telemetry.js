@@ -9,7 +9,6 @@ export function createTelemetrySlice({
   getSessionVersion,
   authHeaders,
   handleUnauthorized,
-  applyDebugMetadata,
 }) {
   const monitor = ref(defaultMonitor())
   const liveError = ref('')
@@ -23,11 +22,19 @@ export function createTelemetrySlice({
   let logInstance = ''
   let runtimeCursor = 0
 
-  function applyMonitor(data) {
+  function applyMonitor(data, full = false) {
     if (!data?.instance_id) return
     const changed = monitor.value.instance_id && monitor.value.instance_id !== data.instance_id
-    const recent = changed ? [] : monitor.value.requests.filter((r) => r.ended_at)
+    if (!changed && (data.cursor || 0) < runtimeCursor) return
+    const replaceHistory = changed || full || data.gap || data.history_reset
     const incoming = data.requests || []
+    const previous = monitor.value.requests
+    if (!replaceHistory && incoming.length === 0 && previous.every((row) => row.ended_at)) {
+      monitor.value = { ...data, requests: previous }
+      runtimeCursor = data.cursor || 0
+      return
+    }
+    const recent = replaceHistory ? [] : previous.filter((r) => r.ended_at)
     const ids = new Set(incoming.map((r) => r.request_id))
     const merged = [...incoming, ...recent.filter((r) => !ids.has(r.request_id))].sort(
       (a, b) =>
@@ -55,15 +62,33 @@ export function createTelemetrySlice({
   function applyLogFeed(feed) {
     if (!feed?.instance_id) return
     const restart = logInstance && logInstance !== feed.instance_id
+    const incoming = feed.logs || []
+    const cursor = feed.cursor || 0
+    const previous = logRetention.value
+    const sameWindow =
+      logInstance === feed.instance_id && !feed.gap && cursor === logCursor &&
+      feed.capacity === previous.capacity && feed.oldest_sequence === previous.oldest_sequence &&
+      feed.oldest_timestamp === previous.oldest_timestamp
+    if (sameWindow && incoming.length === 0) {
+      if (feed.retention_hours != null && feed.retention_hours !== previous.retention_hours) {
+        logRetention.value = { ...previous, retention_hours: feed.retention_hours }
+      }
+      return
+    }
     const cutoff = feed.oldest_timestamp || ''
-    const existing = restart
+    const existing = restart || feed.gap || feed.oldest_timestamp === null
       ? []
-      : logs.value.filter((l) => !cutoff || !l.timestamp || l.timestamp >= cutoff)
+      : logs.value.filter((entry) => {
+          if (feed.oldest_sequence && Number.isSafeInteger(entry.seq)) {
+            return entry.seq >= feed.oldest_sequence
+          }
+          return !cutoff || !entry.timestamp || entry.timestamp >= cutoff
+        })
     const merged = new Map(
-      existing.map((l) => [l.log_id || `${l.timestamp}-${l.message}`, l])
+      existing.map((entry) => [logEntryKey(entry), entry])
     )
-    for (const entry of feed.logs || []) {
-      merged.set(entry.log_id, entry)
+    for (const entry of incoming) {
+      merged.set(logEntryKey(entry), entry)
     }
     logs.value = [...merged.values()].slice(-(feed.capacity || 1000))
     logRetention.value = {
@@ -72,7 +97,7 @@ export function createTelemetrySlice({
       retention_hours: feed.retention_hours ?? logRetention.value.retention_hours,
       gap: logRetention.value.gap || feed.gap || Boolean(restart),
     }
-    logCursor = feed.cursor || 0
+    logCursor = cursor
     logInstance = feed.instance_id
   }
 
@@ -91,11 +116,10 @@ export function createTelemetrySlice({
           signal: controller.signal,
         }
         const responses = await Promise.all([
-          fetch(`/api/runtime-data?after=${runtimeCursor}`, opts),
-          fetch(`/api/logs?after=${logCursor}`, opts),
-          fetch('/api/debug/records', opts),
+          fetch(feedURL('/api/runtime-data', runtimeCursor, monitor.value.instance_id), opts),
+          fetch(feedURL('/api/logs', logCursor, logInstance), opts),
         ])
-        if (version !== getSessionVersion()) return
+        if (version !== getSessionVersion() || liveController !== controller) return
         if (responses.some((r) => r.status === 401)) {
           handleUnauthorized()
           return
@@ -104,12 +128,10 @@ export function createTelemetrySlice({
           throw new Error('实时数据更新失败')
         }
         const [runtime, feed] = await Promise.all([responses[0].json(), responses[1].json()])
-        const debugFeed = responses[2].ok ? await responses[2].json().catch(() => null) : null
-        if (version !== getSessionVersion()) return
+        if (version !== getSessionVersion() || liveController !== controller) return
 
         applyMonitor(runtime)
         applyLogFeed(feed)
-        applyDebugMetadata(debugFeed)
         liveError.value = ''
       } catch (error) {
         if (version === getSessionVersion() && liveController === controller) {
@@ -135,9 +157,13 @@ export function createTelemetrySlice({
   }
 
   async function clearLogs() {
+    const version = getSessionVersion()
     const payload = sessionPassword.value ? { password: sessionPassword.value } : {}
     await managementRequest('/api/clear-logs', payload, { headers: authHeaders() })
-    await fetchLiveData()
+    if (version === getSessionVersion()) {
+      stopLiveData()
+      await fetchLiveData()
+    }
     return true
   }
 
@@ -167,4 +193,14 @@ export function createTelemetrySlice({
     clearLogs,
     resetTelemetry,
   }
+}
+
+function logEntryKey(entry) {
+  return entry.log_id || entry.seq || entry.created_ns || `${entry.timestamp}-${entry.message}`
+}
+
+function feedURL(path, cursor, instance) {
+  const params = new URLSearchParams({ after: cursor })
+  if (instance) params.set('instance_id', instance)
+  return `${path}?${params}`
 }

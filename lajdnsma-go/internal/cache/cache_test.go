@@ -60,3 +60,28 @@ func TestEvictionAfterRemovingInterleavedKey(t *testing.T) {
 		t.Fatalf("c = %v, %v", got, ok)
 	}
 }
+
+type sizedPayload int64
+
+func (s sizedPayload) CacheSizeBytes() int64 { return int64(s) }
+
+func TestPayloadBudgetEvictsOldest(t *testing.T) {
+	m := NewManager(60, 20)
+	m.maxBytes = 12
+	m.Store("a", sizedPayload(5))
+	m.Store("b", sizedPayload(5))
+	m.Store("a", sizedPayload(7))
+	m.Store("oversize", sizedPayload(13))
+	if m.Len() != 2 || m.bytes != 12 {
+		t.Fatalf("retained %d entries weighing %d bytes", m.Len(), m.bytes)
+	}
+	if got, ok := m.GetAndRemove("a"); !ok || got != sizedPayload(7) {
+		t.Fatalf("remaining a = %v, %v", got, ok)
+	}
+	if _, ok := m.GetAndRemove("oversize"); ok {
+		t.Fatal("oversize entry was cached")
+	}
+	if m.bytes != 5 {
+		t.Fatalf("retained bytes after consuming a = %d, want 5", m.bytes)
+	}
+}

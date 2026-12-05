@@ -12,6 +12,15 @@ export function errorMessage(data, fallback = '请求失败') {
   return detail?.message || fallback
 }
 
+export async function readOptionalJSON(response) {
+  try {
+    return await response.json()
+  } catch (error) {
+    if (error.name === 'AbortError') throw error
+    return {}
+  }
+}
+
 // Run a fetch operation under a unified timeout + caller-abort signal lifecycle.
 export async function withTimeoutSignal({ signal, timeout = 15000, cancelMsg, timeoutMsg }, task) {
   const controller = new AbortController()
@@ -49,7 +58,7 @@ export function managementRequest(url, payload, { signal, timeout = 15000, heade
         body: JSON.stringify(payload),
         signal: requestSignal,
       })
-      const data = await response.json().catch(() => ({}))
+      const data = await readOptionalJSON(response)
       if (!response.ok) throw new Error(errorMessage(data, `HTTP ${response.status}`))
       return data
     }
@@ -84,7 +93,7 @@ export function downloadAuthorizedFile(
         signal: requestSignal,
       })
       if (!response.ok) {
-        const data = await response.json().catch(() => ({}))
+        const data = await readOptionalJSON(response)
         throw new Error(errorMessage(data, `HTTP ${response.status}`))
       }
       const filename = parseFilename(

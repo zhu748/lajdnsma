@@ -37,6 +37,8 @@ type App struct {
 	probeMin  time.Duration
 	probeMax  time.Duration
 	probeDone <-chan struct{}
+
+	modelCatalogTTL time.Duration
 }
 
 // New 按 Python main.py 的模块级初始化顺序构造单例：
@@ -44,12 +46,13 @@ type App struct {
 func New() *App {
 	settings := loadSettings()
 	a := &App{
-		Keys:         keypool.New(),
-		Cache:        cache.NewManager(settings.CacheExpiryTime, settings.MaxCacheEntries),
-		Active:       active.NewManager(),
-		SkipKeyCheck: strings.EqualFold(strings.TrimSpace(os.Getenv("SKIP_CHECK_API_KEY")), "true"),
-		probeMin:     300 * time.Millisecond,
-		probeMax:     800 * time.Millisecond,
+		Keys:            keypool.New(),
+		Cache:           cache.NewManager(settings.CacheExpiryTime, settings.MaxCacheEntries),
+		Active:          active.NewManager(),
+		SkipKeyCheck:    strings.EqualFold(strings.TrimSpace(os.Getenv("SKIP_CHECK_API_KEY")), "true"),
+		probeMin:        300 * time.Millisecond,
+		probeMax:        800 * time.Millisecond,
+		modelCatalogTTL: 30 * time.Minute,
 	}
 	a.Keys.SetPersister(func() {
 		if err := config.Save(); err != nil {
@@ -143,9 +146,9 @@ func DailyReset() {
 	}
 }
 
-// recoverModelCatalog retries catalog discovery after transient startup failures.
+// recoverModelCatalog recovers failed discovery and refreshes stale snapshots.
 func (a *App) recoverModelCatalog(ctx context.Context) {
-	if len(gemini.GetAvailableModels()) == 0 {
+	if gemini.ModelCatalogNeedsRefresh(a.modelCatalogTTL) {
 		a.loadModelsFor(ctx, a.Keys.Keys()...)
 	}
 }

@@ -57,6 +57,22 @@ function seedDeploy(store, overrides = {}) {
 }
 
 describe('deploy card github token', () => {
+  it('ignores a deployment request that finishes after the session changes', async () => {
+    const store = useDashboardStore()
+    await unlock(store)
+    let finishOldRequest
+    fetch.mockImplementationOnce(() => new Promise((resolve) => { finishOldRequest = resolve }))
+    const oldRequest = store.loadDeployInfo()
+    const { signal } = fetch.mock.lastCall[1]
+
+    await unlock(store)
+    expect(signal.aborted).toBe(true)
+    finishOldRequest({ status: 401, ok: false })
+    await oldRequest
+    expect(store.isUnlocked).toBe(true)
+    expect(store.deploy.loading).toBe(false)
+  })
+
   it('shows the 403 hint and saves a pasted token through /api/update-config', async () => {
     const store = useDashboardStore()
     await unlock(store)

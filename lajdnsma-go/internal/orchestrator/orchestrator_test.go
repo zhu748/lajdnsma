@@ -72,6 +72,37 @@ func openAIRequest(model string, stream bool) *core.Request {
 	return req
 }
 
+func TestStreamRetriesQuotaErrorBeforeOutput(t *testing.T) {
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if calls.Add(1) == 1 {
+			_, _ = io.WriteString(w, "data: {\"error\":{\"code\":429,\"message\":\"busy\"}}\n\n")
+			return
+		}
+		_, _ = io.WriteString(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"retry worked\"}]},\"finishReason\":\"STOP\"}]}\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	withBaseURL(t, srv)
+	withSettings(t, func(s *config.Settings) {
+		s.FakeStreaming = false
+		s.MaxRetryNum = 2
+		s.PvpMode = false
+		s.APIKeyDailyLimit = 100
+	})
+	rt := newTestRuntime(t)
+	rt.Keys.SetKeys([]string{"inline-quota-first", "inline-quota-second"})
+	result, err := rt.HandleAistudioChat(t.Context(), openAIRequest("gemini-2.5-flash", true), nil)
+	if err != nil || result == nil || result.Stream == nil {
+		t.Fatalf("result = %v, err = %v", result, err)
+	}
+	defer result.Stream.Close()
+	body, err := io.ReadAll(result.Stream)
+	if err != nil || calls.Load() != 2 || !strings.Contains(string(body), "retry worked") || strings.Contains(string(body), `"error"`) {
+		t.Fatalf("calls = %d, stream = %s, err = %v", calls.Load(), body, err)
+	}
+}
+
 // ---- 缓存键 ----
 
 func TestGenerateCacheKeyDeterministic(t *testing.T) {
@@ -387,11 +418,11 @@ func TestRunNonstreamBatchUntilSuccessSerializesJSON(t *testing.T) {
 // ---- 错误体 ----
 
 func TestErrorHelpers(t *testing.T) {
-	if !bodyHasError([]byte(`{"error":{"message":"x"}}`)) {
-		t.Fatal("error body must be detected")
+	if got := geminiJSONResult(map[string]any{"error": map[string]any{"message": "x"}}).StatusCode; got != http.StatusServiceUnavailable {
+		t.Fatalf("Gemini error status = %d", got)
 	}
-	if bodyHasError([]byte(`{"choices":[]}`)) {
-		t.Fatal("non error body must not be detected")
+	if got := geminiJSONResult(map[string]any{"candidates": []any{}}).StatusCode; got != http.StatusOK {
+		t.Fatalf("Gemini success status = %d", got)
 	}
 	if got := errorStatusFromMap(map[string]any{"error": map[string]any{"code": float64(429)}}); got != 429 {
 		t.Fatalf("status = %d", got)

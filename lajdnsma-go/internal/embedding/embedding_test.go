@@ -140,6 +140,34 @@ func TestCreateEmbeddingsCountMismatch(t *testing.T) {
 	}
 }
 
+func TestCreateEmbeddingsRejectsInvalidVectors(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		body   string
+		input  any
+		format string
+	}{
+		{"missing values", `{"embeddings":[{}]}`, "text", "float"},
+		{"non-numeric component", `{"embeddings":[{"values":[null]}]}`, "text", "float"},
+		{"float32 overflow", `{"embeddings":[{"values":[1e100]}]}`, "text", "base64"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(upstream.Close)
+			old := BaseURL
+			BaseURL = upstream.URL
+			t.Cleanup(func() { BaseURL = old })
+			req := &EmbeddingRequest{Input: tc.input, Model: "test-model", EncodingFormat: tc.format}
+			result, err := NewClient("test-key").CreateEmbeddings(t.Context(), req)
+			if err == nil || result != nil {
+				t.Fatalf("invalid vector returned %v, %v", result, err)
+			}
+		})
+	}
+}
+
 func TestCreateEmbeddingsUpstreamError(t *testing.T) {
 	original := BaseURL
 	defer func() { BaseURL = original }()

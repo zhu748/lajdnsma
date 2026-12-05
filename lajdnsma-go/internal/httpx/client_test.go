@@ -257,7 +257,7 @@ func TestSSEReaderParsesEvents(t *testing.T) {
 		": keep-alive comment",
 		"event: message",
 		"id: 1",
-		"data: {\"a\":1}",
+		"data: {\"a\":1,\"exact\":9007199254740993}",
 		"",
 		"data: {\"multi\":",
 		"data: \"line\"}",
@@ -275,6 +275,9 @@ func TestSSEReaderParsesEvents(t *testing.T) {
 	}
 	if got, _ := first["a"].(float64); got != 1 {
 		t.Fatalf("第一个事件 a = %v，期望 1", first["a"])
+	}
+	if got := first["exact"]; got != json.Number("9007199254740993") {
+		t.Fatalf("large SSE integer = %v (%T)", got, got)
 	}
 
 	second, err := r.Next()
@@ -355,7 +358,7 @@ func (c *trackingCloser) Close() error {
 }
 
 func TestSSEReaderHandlesLargeLine(t *testing.T) {
-	// 超过默认 64KiB scanner 上限的行也必须能读出（缓冲上限 32MiB）。
+	// Large events must grow past the scanner's initial buffer.
 	big := strings.Repeat("x", 100<<10)
 	event := `{"blob":"` + big + `"}`
 	r := NewSSEReader(strings.NewReader("data: " + event + "\n"))

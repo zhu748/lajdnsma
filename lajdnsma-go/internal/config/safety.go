@@ -53,7 +53,7 @@ func SafetySettingsForMode(mode string) (standard, g2 []SafetySetting) {
 		return nil, nil
 	case "permissive":
 		// 每个元素独占一行：不同版本的 gofmt 对“多行元素写在同一行”的缩进规则不同，
-		// 这样写可以让 Go 1.24 与更高版本的 gofmt 得到相同结果（CI 使用 1.24）。
+		// 保持 Go 1.24 与较新版本的 gofmt 输出一致。
 		standard := []SafetySetting{
 			{Category: HarmHarassment, Threshold: BlockNone},
 			{Category: HarmHateSpeech, Threshold: BlockNone},

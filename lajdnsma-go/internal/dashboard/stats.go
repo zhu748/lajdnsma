@@ -60,7 +60,7 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	callsSeries, tokensSeries := stats.Default.TimeSeries(30)
+	activity := stats.Default.Activity(30)
 	models := h.availableModels()
 
 	keys := h.keys().Keys()
@@ -96,7 +96,7 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	activeCount, activeDone := 0, 0
-	if h.deps.Active != nil {
+	if !summary && h.deps.Active != nil {
 		activeCount = h.deps.Active.Len()
 		for _, key := range h.deps.Active.Keys() {
 			if task := h.deps.Active.Get(key); task != nil && task.IsDone() {
@@ -119,7 +119,7 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 
 	data := map[string]any{
 		"monitor":                        nil,
-		"stats_period_started_at":        pyISO(stats.Default.PeriodStartedAt()),
+		"stats_period_started_at":        pyISO(activity.PeriodStartedAt),
 		"key_count":                      len(keys),
 		"disabled_key_count":             len(blockMap),
 		"model_count":                    len(models),
@@ -130,14 +130,14 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 		"claude_model_aliases":           settings.ClaudeModelAliases,
 		"retry_count":                    settings.MaxRetryNum,
 		"credentials_count":              credentialsCount,
-		"last_24h_calls":                 stats.Default.CallsLast24H(),
-		"hourly_calls":                   stats.Default.CallsLastHour(),
-		"minute_calls":                   stats.Default.CallsLastMinute(),
-		"last_24h_tokens":                stats.Default.TokensLast24HTotal(),
-		"hourly_tokens":                  stats.Default.TokensLastHour(),
-		"minute_tokens":                  stats.Default.TokensLastMinute(),
-		"calls_time_series":              callsSeries,
-		"tokens_time_series":             tokensSeries,
+		"last_24h_calls":                 activity.TotalCalls,
+		"hourly_calls":                   activity.HourlyCalls,
+		"minute_calls":                   activity.MinuteCalls,
+		"last_24h_tokens":                activity.TotalTokens,
+		"hourly_tokens":                  activity.HourlyTokens,
+		"minute_tokens":                  activity.MinuteTokens,
+		"calls_time_series":              activity.CallsSeries,
+		"tokens_time_series":             activity.TokensSeries,
 		"current_time":                   now.Format("15:04:05"),
 		"logs":                           recentLogs,
 		"api_key_stats":                  keyStats,
@@ -242,7 +242,7 @@ func (h *Handler) handleRuntimeData(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, observability.Default.Snapshot(int64(after)))
+	writeJSON(w, http.StatusOK, observability.Default.SnapshotForInstance(int64(after), r.URL.Query().Get("instance_id")))
 }
 
 // handleLogs 对应 GET /logs?after=0。
@@ -252,5 +252,5 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, logging.Default.GetFeed(int64(after), config.Get().LogRetentionHours))
+	writeJSON(w, http.StatusOK, logging.Default.GetFeedForInstance(int64(after), r.URL.Query().Get("instance_id"), config.Get().LogRetentionHours))
 }

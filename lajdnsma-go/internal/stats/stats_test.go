@@ -75,6 +75,29 @@ func TestRecordOutboundAndWindowTrim(t *testing.T) {
 	}
 }
 
+func TestActivitySnapshotWindowsAndReset(t *testing.T) {
+	m := NewManager()
+	m.Update("key-1", "model", 10)
+	now := time.Now()
+	m.timeBuckets[minuteTS(now.Add(-15*time.Minute))] = &bucket{Calls: 2, Tokens: 20}
+	m.timeBuckets[minuteTS(now.Add(-2*time.Hour))] = &bucket{Calls: 3, Tokens: 30}
+	m.periodTotal = bucket{Calls: 6, Tokens: 60}
+
+	snapshot := m.Activity(30)
+	if snapshot.TotalCalls != 6 || snapshot.HourlyCalls != 3 || snapshot.MinuteCalls != 1 ||
+		snapshot.TotalTokens != 60 || snapshot.HourlyTokens != 30 || snapshot.MinuteTokens != 10 {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if len(snapshot.CallsSeries) != 31 || len(snapshot.TokensSeries) != 31 {
+		t.Fatalf("unexpected series lengths: %d, %d", len(snapshot.CallsSeries), len(snapshot.TokensSeries))
+	}
+	m.Reset()
+	if reset := m.Activity(0); reset.TotalCalls != 0 || reset.HourlyTokens != 0 ||
+		reset.CallsSeries[0].Value != 0 || reset.PeriodStartedAt.Before(snapshot.PeriodStartedAt) {
+		t.Fatalf("snapshot after reset = %+v", reset)
+	}
+}
+
 func TestTimeSeriesShape(t *testing.T) {
 	m := NewManager()
 	m.Update("key-1", "gemini-2.5-pro", 100)

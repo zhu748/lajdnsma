@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/redact"
 	"lajdnsma-go/internal/stealth"
@@ -49,6 +50,38 @@ func FromResponse(resp *http.Response, body []byte, readErr error) *UpstreamErro
 	err.RetryAfter = resp.Header.Get("Retry-After")
 	err.Err = readErr
 	return err
+}
+
+// FromGooglePayload recognizes an error carried in a successful HTTP response.
+// A streamed status can arrive after the upstream has sent its response headers.
+func FromGooglePayload(payload map[string]any) *UpstreamError {
+	detail := core.GetMap(payload, "error")
+	if len(detail) == 0 {
+		return nil
+	}
+	status, _ := core.AsInt(detail["code"])
+	if status < 400 || status > 599 {
+		switch core.GetString(detail, "status") {
+		case "INVALID_ARGUMENT", "FAILED_PRECONDITION", "OUT_OF_RANGE":
+			status = http.StatusBadRequest
+		case "UNAUTHENTICATED":
+			status = http.StatusUnauthorized
+		case "PERMISSION_DENIED":
+			status = http.StatusForbidden
+		case "NOT_FOUND":
+			status = http.StatusNotFound
+		case "RESOURCE_EXHAUSTED":
+			status = http.StatusTooManyRequests
+		case "UNAVAILABLE":
+			status = http.StatusServiceUnavailable
+		case "DEADLINE_EXCEEDED":
+			status = http.StatusGatewayTimeout
+		default:
+			status = http.StatusBadGateway
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"error": detail})
+	return New(status, body)
 }
 
 // Wrap 把任意错误归类为超时 / 连接 / 其他。

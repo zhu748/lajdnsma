@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"lajdnsma-go/internal/config"
@@ -525,6 +526,9 @@ func TestCompleteChat(t *testing.T) {
 	if resp.Text() != "Hello" {
 		t.Errorf("Text() = %q", resp.Text())
 	}
+	if got := resp.CacheSizeBytes(); got != int64(len(fakeGeminiJSON)) {
+		t.Errorf("cache payload bytes = %d, want %d", got, len(fakeGeminiJSON))
+	}
 	if thoughts := resp.Thoughts(); thoughts == nil || *thoughts != "thinking..." {
 		t.Errorf("Thoughts() = %v", thoughts)
 	}
@@ -579,6 +583,65 @@ func (f *fakeEchoFilter) FilterGeminiChunk(chunk map[string]any) {
 func (f *fakeEchoFilter) FilterCompleteResponse(map[string]any) {}
 func (f *fakeEchoFilter) FinalizeGemini() []messages.PrefillTail {
 	return []messages.PrefillTail{{Index: 0, Text: f.prefill}}
+}
+
+func TestStreamChatPreservesPendingTextBeforeReadError(t *testing.T) {
+	wire := "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hello\"}]}}]}\n\n"
+	stream := &Stream{
+		ctx:    t.Context(),
+		reader: httpx.NewSSEReader(io.MultiReader(strings.NewReader(wire), iotest.ErrReader(io.ErrUnexpectedEOF))),
+		filter: messages.NewEchoStreamFilter("hello world"),
+	}
+	defer stream.Close()
+	if chunk, err := stream.Next(); err != nil || chunk.Text() != "" {
+		t.Fatalf("pending prefix chunk = %v, %v", chunk, err)
+	}
+	if chunk, err := stream.Next(); err != nil || chunk.Text() != "hello" {
+		t.Fatalf("tail chunk = %v, %v", chunk, err)
+	}
+	if _, err := stream.Next(); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("stream error = %v", err)
+	}
+}
+
+func TestGoogleErrorInsideSuccessfulHTTPResponse(t *testing.T) {
+	const failure = `{"error":{"status":"RESOURCE_EXHAUSTED","message":"busy"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "7")
+		if r.URL.Query().Get("alt") == "sse" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: "+failure+"\n\n")
+		} else {
+			_, _ = io.WriteString(w, failure)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	withBaseURL(t, srv)
+	req := core.NewGeminiRequest(map[string]any{}, "gemini-2.5-flash", true, "v1beta")
+	client := NewClient()
+	check := func(err error) {
+		t.Helper()
+		var failure *upstreamerr.UpstreamError
+		if !errors.As(err, &failure) || failure.StatusCode != http.StatusTooManyRequests ||
+			failure.RetryAfter != "7" || upstreamerr.Classify(err) != "quota" {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+
+	stream, err := client.StreamChat(t.Context(), req, "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	chunk, err := stream.Next()
+	if chunk != nil {
+		t.Fatalf("received content for an error response: %v", chunk)
+	}
+	check(err)
+	_, err = client.CompleteChat(t.Context(), req, "key")
+	check(err)
+	_, err = client.ListNativeModels(t.Context(), "key", "", "")
+	check(err)
 }
 
 func TestStreamChat(t *testing.T) {

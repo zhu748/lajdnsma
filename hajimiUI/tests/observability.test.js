@@ -55,12 +55,86 @@ it('clears old runtime and logs after a server restart', async () => {
   await store.fetchLiveData(); instance='two'; await store.fetchLiveData()
   expect(store.monitor.requests.map(r=>r.request_id)).toEqual(['two'])
   expect(store.logs.map(l=>l.request_id)).toEqual(['two']); expect(store.logRetention.gap).toBe(true)
+  expect(fetch).toHaveBeenCalledWith('/api/runtime-data?after=1&instance_id=one', expect.any(Object))
+  expect(fetch).toHaveBeenCalledWith('/api/logs?after=1&instance_id=one', expect.any(Object))
+})
+
+it('drops retained rows when a feed is cleared', async () => {
+  const store = useDashboardStore()
+  store.setSessionPassword('test')
+  const reply = (data) => ({ok: true, status: 200, json: async () => data})
+  fetch.mockResolvedValueOnce(reply({}))
+  await store.fetchDashboardData()
+  let cleared = false
+  fetch.mockImplementation(async (url) => url.startsWith('/api/logs')
+    ? reply({
+        instance_id: 'logs', cursor: 1,
+        oldest_timestamp: cleared ? null : '2026-10-26 00:00:00',
+        logs: cleared ? [] : [entry(1)],
+      })
+    : reply({
+        instance_id: 'runtime', cursor: 1, history_reset: cleared,
+        requests: cleared ? [] : [{ request_id: 'one', received_at: '2026-10-26T00:00:00Z', ended_at: 'done' }],
+      }))
+  await store.fetchLiveData()
+  expect(store.monitor.requests).toHaveLength(1)
+  expect(store.logs).toHaveLength(1)
+  cleared = true
+  await store.fetchLiveData()
+  expect(store.monitor.requests).toEqual([])
+  expect(store.logs).toEqual([])
 })
 it('aborts management actions on timeout', async () => {
   vi.useFakeTimers(); fetch.mockImplementation((url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError')))))
   const assertion=expect(managementRequest('/api/test',{}, {timeout:100})).rejects.toThrow('操作超时')
   await vi.advanceTimersByTimeAsync(100); await assertion
   expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+})
+
+it('keeps distinct same-second logs and reuses rows when an incremental poll has no changes', async () => {
+  const store = useDashboardStore()
+  store.setSessionPassword('test')
+  const reply = (data) => ({ ok: true, status: 200, json: async () => data })
+  fetch.mockResolvedValueOnce(reply({}))
+  await store.fetchDashboardData()
+  const timestamp = '2026-10-26 12:00:00'
+  const first = { seq: 1, timestamp, message: 'same message' }
+  const second = { seq: 2, timestamp, message: 'same message' }
+  const ended = { request_id: 'finished', received_at: '2026-10-26T12:00:00Z', ended_at: 'done' }
+  let incoming = [first, second]
+  let requests = [ended]
+  let oldestSequence = 1
+  fetch.mockImplementation(async (url) => url.startsWith('/api/logs')
+    ? reply({ instance_id: 'logs', cursor: 2, oldest_timestamp: timestamp,
+        oldest_sequence: oldestSequence, logs: incoming })
+    : reply({ instance_id: 'runtime', cursor: 1, requests }))
+
+  await store.fetchLiveData()
+  expect(store.logs.map((row) => row.seq)).toEqual([1, 2])
+  const logs = store.logs
+  const history = store.monitor.requests
+  incoming = []
+  requests = []
+  await store.fetchLiveData()
+  expect(store.logs).toBe(logs)
+  expect(store.monitor.requests).toBe(history)
+
+  oldestSequence = 2
+  await store.fetchLiveData()
+  expect(store.logs.map((row) => row.seq)).toEqual([2])
+})
+
+it('reports a timeout while reading a management response body', async () => {
+  vi.useFakeTimers()
+  fetch.mockImplementation(async (_, { signal }) => ({
+    ok: true,
+    json: () => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+    }),
+  }))
+  const result = expect(managementRequest('/api/test', {}, { timeout: 100 })).rejects.toThrow('操作超时')
+  await vi.advanceTimersByTimeAsync(100)
+  await result
 })
 
 it('shows retry reasons, wait duration and key transitions in request details', async () => {

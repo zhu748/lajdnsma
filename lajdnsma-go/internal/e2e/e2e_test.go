@@ -351,6 +351,55 @@ func TestEmptyNativeStreamCountsTowardEmptyLimit(t *testing.T) {
 	}
 }
 
+func TestProtocolKeepalivePreservesUpstreamFailure(t *testing.T) {
+	e := newEnv(t)
+	e.upstream.SetFail(e.key, http.StatusServiceUnavailable)
+	config.Update(func(s *config.Settings) {
+		s.NonstreamKeepaliveEnabled = true
+		s.MaxRetryNum = 1
+	})
+
+	for _, tc := range []struct {
+		path    string
+		payload map[string]any
+		field   string
+		want    string
+	}{
+		{"/v1/responses", map[string]any{"model": "gemini-2.5-flash", "input": "Hello"}, "status", "failed"},
+		{"/v1/messages", map[string]any{"model": "gemini-2.5-flash", "max_tokens": 64, "messages": []any{map[string]any{"role": "user", "content": "Hello"}}}, "type", "error"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			e.app.Keys.ClearCooldown(e.key)
+			status, _, body := e.do(t, http.MethodPost, tc.path, tc.payload, e.authed())
+			if status != http.StatusOK {
+				t.Fatalf("keepalive status = %d, body = %s", status, body)
+			}
+			data := decode(t, body)
+			if got := core.GetString(core.GetMap(data, "error"), "message"); data[tc.field] != tc.want || got != retry.AllKeysFailedContent {
+				t.Fatalf("expected protocol error, body = %s", body)
+			}
+		})
+	}
+}
+
+func TestGeminiNativeReturnsMediaOnlyOutput(t *testing.T) {
+	e := newEnv(t)
+	e.upstream.SetBody(e.key, `{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"aW1hZ2U="}}]},"finishReason":"STOP"}]}`)
+	payload := map[string]any{"contents": []any{map[string]any{
+		"role": "user", "parts": []any{map[string]any{"text": "Draw an image"}},
+	}}}
+	before := len(e.upstream.Requests())
+	for range 2 {
+		status, _, body := e.do(t, http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", payload, e.authed())
+		if status != http.StatusOK || !strings.Contains(string(body), `"data":"aW1hZ2U="`) {
+			t.Fatalf("status = %d body = %s", status, body)
+		}
+	}
+	if calls := len(e.upstream.Requests()) - before; calls != 1 {
+		t.Fatalf("generateContent calls = %d, want one call and one cache hit", calls)
+	}
+}
+
 func TestGeminiNativeGenerateContent(t *testing.T) {
 	e := newEnv(t)
 	payload := map[string]any{

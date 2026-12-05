@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { errorMessage } from '@/services/http'
+import { errorMessage, readOptionalJSON } from '@/services/http'
 import { defaultConfig, defaultStatus } from './defaults'
 import { createUiSlice } from './ui'
 import { createDeploySlice } from './deploy'
@@ -78,8 +78,6 @@ export const useDashboardStore = defineStore('dashboard', () => {
     handleUnauthorized,
   })
 
-  // debugCapture 与 telemetry 互相引用少量回调，通过闭包延迟绑定避免循环依赖。
-  let telemetry
   const debugSlice = createDebugCaptureSlice({
     config,
     sessionPassword,
@@ -87,16 +85,15 @@ export const useDashboardStore = defineStore('dashboard', () => {
     authHeaders,
     handleUnauthorized,
     updateConfig,
-    refreshLive: () => telemetry.fetchLiveData(),
+    getSessionVersion: () => sessionVersion,
   })
 
-  telemetry = createTelemetrySlice({
+  const telemetry = createTelemetrySlice({
     isUnlocked,
     sessionPassword,
     getSessionVersion: () => sessionVersion,
     authHeaders,
     handleUnauthorized,
-    applyDebugMetadata: debugSlice.applyDebugMetadata,
   })
 
   function resetStateForSessionChange() {
@@ -154,7 +151,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
       })
       if (version !== sessionVersion) throw new Error('会话已变更，请重试')
       if (typeof response.json === 'function') {
-        loginData = await response.json().catch(() => ({}))
+        loginData = await readOptionalJSON(response)
       }
       if (response.status === 401) {
         throw new Error(errorMessage(loginData, '密码验证失败'))
@@ -277,7 +274,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     status.value = {
       keyCount: data.key_count || 0,
       modelCount: data.model_count || 0,
-      retryCount: data.retry_count || 0,
+      retryCount: data.retry_count ?? status.value.retryCount,
       last24hCalls: data.last_24h_calls || 0,
       hourlyCalls: data.hourly_calls || 0,
       minuteCalls: data.minute_calls || 0,
@@ -381,7 +378,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     }
 
     if (data.logs && !telemetry.hasLogInstance()) telemetry.logs.value = data.logs
-    if (data.monitor && !telemetry.hasActiveLiveOperation()) telemetry.applyMonitor(data.monitor)
+    if (data.monitor && !telemetry.hasActiveLiveOperation()) telemetry.applyMonitor(data.monitor, true)
     telemetry.statsPeriodStartedAt.value =
       data.stats_period_started_at || telemetry.statsPeriodStartedAt.value
     isConfigLoaded.value = true
@@ -424,7 +421,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
         signal: controller.signal,
         body: JSON.stringify(body),
       })
-      const data = await response.json().catch(() => ({}))
+      const data = await readOptionalJSON(response)
       if (version !== sessionVersion) throw new Error('会话已变更，请重新登录')
       if (!response.ok) throw new Error(errorMessage(data, `HTTP ${response.status}`))
       return data
@@ -450,6 +447,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     logRetention: telemetry.logRetention,
     statsPeriodStartedAt: telemetry.statsPeriodStartedAt,
     debugCapture: debugSlice.debugCapture,
+    debugError: debugSlice.debugError,
     config,
     deploy: deploySlice.deploy,
     apiKeyStats,
@@ -484,6 +482,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     authHeaders,
     clearLogs: telemetry.clearLogs,
     fetchDebugRecords: debugSlice.fetchDebugRecords,
+    stopDebugRecords: debugSlice.stopDebugRecords,
     setDebugMode: debugSlice.setDebugMode,
     updateDebugRetention: debugSlice.updateDebugRetention,
     downloadDebugRecord: debugSlice.downloadDebugRecord,

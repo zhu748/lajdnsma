@@ -19,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"lajdnsma-go/internal/core"
 )
 
 const (
@@ -226,19 +228,25 @@ type SSELine struct {
 
 func NewSSELine(r io.Reader) *SSELine {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
+	sc.Buffer(nil, maxSSEEventBytes)
 	return &SSELine{sc: sc}
 }
 
 // Next 返回下一行（不含换行）；io.EOF 表示结束。
 func (s *SSELine) Next() (string, error) {
+	line, err := s.nextBytes()
+	return string(line), err
+}
+
+// nextBytes borrows the scanner buffer until the next call.
+func (s *SSELine) nextBytes() ([]byte, error) {
 	if s.sc.Scan() {
-		return s.sc.Text(), nil
+		return s.sc.Bytes(), nil
 	}
 	if err := s.sc.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
-	return "", io.EOF
+	return nil, io.EOF
 }
 
 const maxSSEEventBytes = 32 << 20
@@ -260,7 +268,7 @@ func (s *SSEReader) Next() (map[string]any, error) {
 		return nil, io.EOF
 	}
 	for {
-		line, err := s.lines.Next()
+		line, err := s.lines.nextBytes()
 		if err != nil {
 			s.done = true
 			if errors.Is(err, io.EOF) {
@@ -270,24 +278,24 @@ func (s *SSEReader) Next() (map[string]any, error) {
 			}
 			return nil, err
 		}
-		if strings.TrimSpace(line) == "" {
+		if len(bytes.TrimSpace(line)) == 0 {
 			if obj := s.finishEvent(); obj != nil {
 				return obj, nil
 			}
 			continue
 		}
-		data, ok := strings.CutPrefix(line, "data:")
+		data, ok := bytes.CutPrefix(line, []byte("data:"))
 		if !ok {
 			continue
 		}
-		data = strings.TrimPrefix(data, " ")
-		if strings.TrimSpace(data) == "[DONE]" {
+		data = bytes.TrimPrefix(data, []byte(" "))
+		if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
 			s.done = true
 			return nil, io.EOF
 		}
 		if s.event.Len() == 0 {
 			// Some proxies omit the empty line between complete JSON objects.
-			if obj := parseSSEObject([]byte(data)); obj != nil {
+			if obj := parseSSEObject(data); obj != nil {
 				return obj, nil
 			}
 		}
@@ -296,7 +304,7 @@ func (s *SSEReader) Next() (map[string]any, error) {
 			s.event = bytes.Buffer{}
 			return nil, errors.New("upstream SSE event exceeds size limit")
 		}
-		s.event.WriteString(data)
+		s.event.Write(data)
 		s.event.WriteByte('\n')
 	}
 }
@@ -311,11 +319,11 @@ func (s *SSEReader) finishEvent() map[string]any {
 }
 
 func parseSSEObject(data []byte) map[string]any {
-	var obj map[string]any
-	if err := json.Unmarshal(data, &obj); err != nil {
+	value, err := core.Unmarshal(data)
+	if err != nil {
 		return nil
 	}
-	return obj
+	return core.AsMap(value)
 }
 
 // MaxResponseBytes limits buffered upstream responses after decompression.

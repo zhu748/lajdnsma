@@ -3,7 +3,6 @@ package orchestrator
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -107,8 +106,13 @@ func adaptProtocolJSON(ctx context.Context, result *ChatResult, convert func(map
 		return nil
 	}
 	convertResult := func(data map[string]any) map[string]any {
-		if result.StatusCode >= http.StatusBadRequest {
-			return errorBody(errorMessageFromMap(data), result.StatusCode)
+		status := result.StatusCode
+		if status < http.StatusBadRequest && truthy(data["error"]) {
+			// JSON keepalive commits HTTP 200 before the upstream result is known.
+			status = errorStatusFromMap(data)
+		}
+		if status >= http.StatusBadRequest {
+			return errorBody(errorMessageFromMap(data), status)
 		}
 		return convert(data)
 	}
@@ -120,8 +124,9 @@ func adaptProtocolJSON(ctx context.Context, result *ChatResult, convert func(map
 	if result.chatPayload != nil {
 		return jsonResult(result.StatusCode, convertResult(result.chatPayload))
 	}
-	var data map[string]any
-	if err := json.Unmarshal(result.Body, &data); err != nil || data == nil {
+	decoded, err := core.Unmarshal(result.Body)
+	data := core.AsMap(decoded)
+	if err != nil || data == nil {
 		return result
 	}
 	return jsonResult(result.StatusCode, convertResult(data))
@@ -151,8 +156,9 @@ func convertKeepaliveJSON(ctx context.Context, dst io.Writer, src io.Reader, con
 			return err
 		}
 	}
-	var payload map[string]any
-	if err := json.Unmarshal(body.Bytes(), &payload); err != nil || payload == nil {
+	decoded, err := core.Unmarshal(body.Bytes())
+	payload := core.AsMap(decoded)
+	if err != nil || payload == nil {
 		logging.Warnf(ctx, "保活响应解析失败，返回原始响应")
 		return writeBytes(dst, body.Bytes())
 	}
@@ -293,8 +299,12 @@ func errorStatusFromMap(data map[string]any) int {
 	if errMap == nil {
 		return http.StatusBadGateway
 	}
-	if code, ok := core.AsInt(errMap["code"]); ok {
-		return int(code)
+	code, numeric := core.AsInt(errMap["code"])
+	if !numeric {
+		code, _ = strconv.Atoi(core.GetString(errMap, "code"))
+	}
+	if code >= 400 && code <= 599 {
+		return code
 	}
 	if strings.Contains(core.GetString(errMap, "type"), "rate_limit") {
 		return http.StatusTooManyRequests

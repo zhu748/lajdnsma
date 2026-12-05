@@ -17,6 +17,7 @@ import (
 	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/observability"
 	"lajdnsma-go/internal/stealth"
+	"lajdnsma-go/internal/upstreamerr"
 )
 
 // 以下变量允许测试替换端点，生产环境保持 Google 官方地址。
@@ -202,13 +203,14 @@ func (c *vertexClient) generateContent(ctx context.Context, model string, body m
 		return nil, err
 	}
 	observability.RecordHTTPResponseMeta(ctx, resp)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		payload, _ := httpx.ReadAllLimit(resp, 1<<20)
+		observability.RecordHTTPResponseError(ctx, resp, payload)
+		return nil, &upstreamHTTPError{StatusCode: resp.StatusCode, Body: truncateText(string(payload), 1024)}
+	}
 	payload, err := httpx.ReadAllLimit(resp, maxUpstreamBodyBytes)
 	if err != nil {
 		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		observability.RecordHTTPResponseError(ctx, resp, payload)
-		return nil, &upstreamHTTPError{StatusCode: resp.StatusCode, Body: truncateText(string(payload), 1024)}
 	}
 	parsed, err := core.Unmarshal(payload)
 	if err != nil {
@@ -219,6 +221,9 @@ func (c *vertexClient) generateContent(ctx context.Context, model string, body m
 		return nil, fmt.Errorf("upstream response is not a JSON object")
 	}
 	observability.RecordUpstreamResponseBody(ctx, object, false)
+	if failure := upstreamerr.FromGooglePayload(object); failure != nil {
+		return nil, &upstreamHTTPError{StatusCode: failure.StatusCode, Body: truncateText(string(failure.Body), 1024)}
+	}
 	attempt.Observe(ctx, object)
 	return object, nil
 }
@@ -236,6 +241,11 @@ func (s *vertexStream) Next() (map[string]any, error) {
 	payload, err := s.reader.Next()
 	if err == nil {
 		observability.RecordUpstreamResponseBody(s.ctx, payload, true)
+		if failure := upstreamerr.FromGooglePayload(payload); failure != nil {
+			err = &upstreamHTTPError{StatusCode: failure.StatusCode, Body: truncateText(string(failure.Body), 1024)}
+			s.attempt.Finish(s.ctx, err)
+			return nil, err
+		}
 		s.attempt.Observe(s.ctx, payload)
 	} else if err != io.EOF {
 		s.attempt.Finish(s.ctx, err)

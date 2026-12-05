@@ -993,7 +993,7 @@ func TestFinalizeGeminiResponse_CacheFailure(t *testing.T) {
 		})
 	}
 
-	status, out := FinalizeGeminiResponseWithOptions(context.Background(), mk(), "k1", "chat", "m1", cache, "ck", rec, false)
+	status, out := FinalizeGeminiResponseWithOptions(context.Background(), mk(), "k1", "chat", "m1", cache, "ck", rec, FinalizeOptions{SkipStats: true})
 	if status != "success" || out == nil {
 		t.Fatalf("cache failure must not fail the response: %q %v", status, out)
 	}
@@ -1019,7 +1019,7 @@ func TestFinalizeGeminiResponse_CacheFailure(t *testing.T) {
 
 	// 没有 cache_manager：Python 会在 await None.store(...) 时抛 AttributeError 并同样记录警告后继续。
 	buf.Reset()
-	status, out = FinalizeGeminiResponseWithOptions(context.Background(), mk(), "k", "chat", "m", nil, "ck", rec, false)
+	status, out = FinalizeGeminiResponseWithOptions(context.Background(), mk(), "k", "chat", "m", nil, "ck", rec, FinalizeOptions{SkipStats: true})
 	if status != "success" || out == nil {
 		t.Fatalf("nil cache: %q %v", status, out)
 	}

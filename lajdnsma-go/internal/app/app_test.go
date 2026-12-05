@@ -254,11 +254,14 @@ func TestProbeKeysRecoversAfterTemporaryUpstreamFailure(t *testing.T) {
 func TestRecoverModelCatalogAfterTemporaryFailure(t *testing.T) {
 	var requests atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if requests.Add(1) == 1 {
+		switch requests.Add(1) {
+		case 1, 3:
 			http.Error(w, "temporary", http.StatusServiceUnavailable)
-			return
+		case 2:
+			_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-3-pro"}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-3-flash"}]}`))
 		}
-		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-3-pro"}]}`))
 	}))
 	t.Cleanup(upstream.Close)
 	baseURL := gemini.BaseURL
@@ -287,5 +290,14 @@ func TestRecoverModelCatalogAfterTemporaryFailure(t *testing.T) {
 	a.recoverModelCatalog(t.Context())
 	if requests.Load() != 2 {
 		t.Fatalf("healthy catalog made extra requests: %d", requests.Load())
+	}
+	a.modelCatalogTTL = 0
+	a.recoverModelCatalog(t.Context())
+	if !gemini.HasAvailableModel("gemini-3-pro", false) {
+		t.Fatal("failed refresh replaced the last working catalog")
+	}
+	a.recoverModelCatalog(t.Context())
+	if !gemini.HasAvailableModel("gemini-3-flash", false) || gemini.HasAvailableModel("gemini-3-pro", false) {
+		t.Fatalf("stale catalog was not replaced: %v", gemini.GetAvailableModels())
 	}
 }

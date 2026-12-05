@@ -384,6 +384,7 @@ func (r *Request) GeminiPayload() map[string]any { return r.Payload }
 // GeminiResponse 对应 GeminiResponseWrapper。
 type GeminiResponse struct {
 	Data             map[string]any
+	WireBytes        int // Decompressed upstream JSON size before parsing.
 	model            string
 	finishReason     string
 	text             string
@@ -393,6 +394,14 @@ type GeminiResponse struct {
 	candidatesTokens *int
 	totalTokens      *int
 	thoughtsTokens   *int
+}
+
+// CacheSizeBytes is the upstream JSON size used for cache capacity accounting.
+func (r *GeminiResponse) CacheSizeBytes() int64 {
+	if r == nil {
+		return 0
+	}
+	return int64(r.WireBytes)
 }
 
 // WrapGemini 构造包装器。
@@ -486,6 +495,28 @@ func (r *GeminiResponse) ThoughtsTokenCount() *int   { return r.thoughtsTokens }
 // IsEmpty 对应 is_empty_gemini_response：无正文且无函数调用。
 func (r *GeminiResponse) IsEmpty() bool {
 	return r == nil || (r.text == "" && len(r.functionCalls) == 0)
+}
+
+// HasNativeOutput recognizes outputs the Chat adapter does not represent.
+func (r *GeminiResponse) HasNativeOutput() bool {
+	if r == nil {
+		return false
+	}
+	for _, candidate := range GetSlice(r.Data, "candidates") {
+		for _, value := range GetSlice(GetMap(AsMap(candidate), "content"), "parts") {
+			part := AsMap(value)
+			if AsBool(part["thought"]) {
+				continue
+			}
+			if GetString(part, "text") != "" || len(GetMap(part, "functionCall")) > 0 ||
+				GetString(GetMap(part, "inlineData"), "data") != "" ||
+				GetString(GetMap(part, "fileData"), "fileUri") != "" ||
+				len(GetMap(part, "executableCode")) > 0 || len(GetMap(part, "codeExecutionResult")) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // JSONDumps 对应 json_dumps（indent=4）。

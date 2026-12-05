@@ -17,6 +17,7 @@ package orchestrator
 import (
 	"errors"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -60,7 +61,16 @@ func newHTTPError(status int, detail any) *HTTPError {
 
 // jsonResult 生成 application/json 响应（对应 JSONResponse）。
 func jsonResult(status int, payload any) *ChatResult {
-	return &ChatResult{StatusCode: status, ContentType: "application/json", Body: []byte(marshalString(payload))}
+	body, _ := core.MarshalJSON(payload)
+	return jsonBodyResult(status, "application/json", body)
+}
+
+func geminiJSONResult(payload map[string]any) *ChatResult {
+	status := http.StatusOK
+	if truthy(payload["error"]) {
+		status = http.StatusServiceUnavailable
+	}
+	return jsonResult(status, payload)
 }
 
 func chatCompletionResult(payload map[string]any) *ChatResult {
@@ -89,19 +99,6 @@ func validationResult(err error) *ChatResult {
 		return detailResult(validationErr.Status, validationErr.Msg)
 	}
 	return detailResult(400, err.Error())
-}
-
-// bodyHasError 对应 `isinstance(response, dict) and response.get("error")`。
-func bodyHasError(body []byte) bool {
-	if len(body) == 0 {
-		return false
-	}
-	parsed, err := core.Unmarshal(body)
-	if err != nil {
-		return false
-	}
-	value, ok := core.AsMap(parsed)["error"]
-	return ok && truthy(value)
 }
 
 // truthy 复刻 Python 的真值判断（用于 error 对象是否为空）。

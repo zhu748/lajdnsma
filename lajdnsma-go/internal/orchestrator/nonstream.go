@@ -123,7 +123,8 @@ func (rt *Runtime) runSingleNonstreamCall(ctx context.Context, req *core.Request
 		logging.Infof(ctx, "伪流式上游响应已收到，正在保存缓存",
 			"key", keyPreview(apiKey), "request_type", requestType, "model", req.Model)
 	}
-	status, finalized := openai.FinalizeGeminiResponse(ctx, response, apiKey, requestType, req.Model, rt.cacheStore(cacheKey), cacheKey, recordStats)
+	status, finalized := openai.FinalizeGeminiResponseWithOptions(ctx, response, apiKey, requestType, req.Model, rt.cacheStore(cacheKey), cacheKey, recordStats,
+		openai.FinalizeOptions{NativeOutput: req.IsGemini()})
 	return status, finalized
 }
 
@@ -154,7 +155,7 @@ func (rt *Runtime) handleNonstreamTaskStatus(ctx context.Context, task *keyedTas
 			return "success", nil, marshalString(payload), emptyCount
 		}
 		if isGemini {
-			return "success", jsonResult(200, payload), "", emptyCount
+			return "success", geminiJSONResult(payload), "", emptyCount
 		}
 		return "success", chatCompletionResult(payload), "", emptyCount
 	case "empty":

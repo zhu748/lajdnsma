@@ -117,7 +117,7 @@ func (rt *Runtime) getCache(ctx context.Context, cacheKey string, isStream, isGe
 		return &ChatResult{StatusCode: 200, ContentType: "text/event-stream", Stream: newStringStream(core.SSEData(payload))}, true
 	}
 	if isGemini {
-		return jsonResult(200, openai.EnsureGeminiTimingFields(response.Data)), true
+		return geminiJSONResult(openai.EnsureGeminiTimingFields(response.Data)), true
 	}
 	converted := openai.FromGeminiWithOptions(ctx, response, response.Model(), openai.ConvertOptions{
 		Stream:           isStream,

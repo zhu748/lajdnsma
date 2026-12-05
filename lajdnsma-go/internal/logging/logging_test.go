@@ -248,6 +248,9 @@ func TestGetFeedCursorGapAndCapacity(t *testing.T) {
 	if got := m.GetFeed(3, 24); len(got.Logs) != 0 || got.Logs == nil {
 		t.Fatalf("after=cursor logs = %#v", got.Logs)
 	}
+	if got := m.GetFeedForInstance(2, "previous-process", 24); len(got.Logs) != 3 || got.Gap {
+		t.Fatalf("foreign cursor feed = %#v", got)
+	}
 
 	// 清空后 seq 继续增长，旧 cursor 落在窗口之前时标记 gap。
 	m.ClearAll("")
@@ -295,6 +298,10 @@ func TestPanelAndFeedCapacity(t *testing.T) {
 	if feed.Logs[0].Seq != 6 {
 		t.Fatalf("oldest seq = %d, want 6", feed.Logs[0].Seq)
 	}
+	delta := m.GetFeed(feed.Cursor-2, 0)
+	if len(delta.Logs) != 2 || delta.Logs[0].Seq != feed.Cursor-1 || delta.Logs[1].Seq != feed.Cursor || delta.OldestSequence != 6 {
+		t.Fatalf("wrapped feed delta = %#v", delta)
+	}
 }
 
 func TestPurgeExpired(t *testing.T) {
@@ -304,8 +311,8 @@ func TestPurgeExpired(t *testing.T) {
 		out:        io.Discard,
 		loc:        time.UTC,
 		instanceID: "inst",
-		panel:      []Entry{{Seq: 1, CreatedNS: old}, {Seq: 2, CreatedNS: now}},
-		feed:       []Entry{{Seq: 1, CreatedNS: old}, {Seq: 2, CreatedNS: now}},
+		panel:      entryRing{entries: []Entry{{Seq: 1, CreatedNS: old}, {Seq: 2, CreatedNS: now}}},
+		feed:       entryRing{entries: []Entry{{Seq: 2, CreatedNS: now}, {Seq: 1, CreatedNS: old}}, start: 1},
 	}
 	if got := m.PurgeExpired(0); got != 0 {
 		t.Fatalf("hours=0 removed %d", got)
@@ -316,11 +323,34 @@ func TestPurgeExpired(t *testing.T) {
 	if got := m.PurgeExpired(1); got != 2 {
 		t.Fatalf("removed = %d, want 2", got)
 	}
-	if len(m.panel) != 1 || len(m.feed) != 1 {
-		t.Fatalf("panel = %d feed = %d", len(m.panel), len(m.feed))
+	if m.panel.len() != 1 || m.feed.len() != 1 {
+		t.Fatalf("panel = %d feed = %d", m.panel.len(), m.feed.len())
 	}
-	if m.feed[0].Seq != 2 {
-		t.Fatalf("kept seq = %d", m.feed[0].Seq)
+	if m.feed.at(0).Seq != 2 {
+		t.Fatalf("kept seq = %d", m.feed.at(0).Seq)
+	}
+}
+
+func TestLogJSONPreservesTimestampAndSkipsUnsupportedFields(t *testing.T) {
+	const timestamp = int64(1796486400000000001)
+	entry := Entry{
+		CreatedNS: timestamp,
+		Fields: map[string]any{
+			"request_id":    "audit-request",
+			"invalid_field": func() {},
+		},
+	}
+	body, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		CreatedNS int64  `json:"created_ns"`
+		RequestID string `json:"request_id"`
+	}
+	if err := json.Unmarshal(body, &decoded); err != nil || decoded.CreatedNS != timestamp ||
+		decoded.RequestID != "audit-request" || bytes.Contains(body, []byte("invalid_field")) {
+		t.Fatalf("log JSON = %s, error = %v", body, err)
 	}
 }
 
@@ -422,9 +452,9 @@ func TestVertexPanelIsSeparate(t *testing.T) {
 	// 按时间淘汰也要覆盖两个缓冲：直接写入两条过期日志。
 	m.mu.Lock()
 	old := time.Now().Add(-48 * time.Hour).UnixNano()
-	m.panel = append(m.panel, Entry{CreatedNS: old})
-	m.vertexPanel = append(m.vertexPanel, Entry{CreatedNS: old})
-	m.feed = append(m.feed, Entry{CreatedNS: old})
+	m.panel.push(Entry{CreatedNS: old}, PanelCapacity)
+	m.vertexPanel.push(Entry{CreatedNS: old}, PanelCapacity)
+	m.feed.push(Entry{CreatedNS: old}, FeedCapacity)
 	m.mu.Unlock()
 	if n := m.PurgeExpired(1); n != 3 {
 		t.Errorf("PurgeExpired 清理 %d 条, want 3", n)

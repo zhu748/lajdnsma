@@ -105,9 +105,9 @@ const (
 
 type Manager struct {
 	mu          sync.Mutex
-	panel       []Entry
-	vertexPanel []Entry
-	feed        []Entry
+	panel       entryRing
+	vertexPanel entryRing
+	feed        entryRing
 	seq         int64
 	instanceID  string
 	out         io.Writer
@@ -151,7 +151,11 @@ func randomHex(n int) string {
 var Default = NewManager(os.Stderr)
 
 // InstanceID 返回当前日志实例标识（清空日志后变化）。
-func (m *Manager) InstanceID() string { return m.instanceID }
+func (m *Manager) InstanceID() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.instanceID
+}
 
 // Log 写一条日志：kv 为交替的 "键", 值；ctx 中的请求报告补齐 request_id/path/model/attempt_id。
 func (m *Manager) Log(ctx context.Context, level Level, msg string, kv ...any) Entry {
@@ -198,9 +202,10 @@ func (m *Manager) LogFields(level Level, msg string, fields map[string]any) Entr
 			fields[k] = redact.RedactLogText(s)
 		}
 	}
+	now := time.Now()
 	e := Entry{
-		CreatedNS:    time.Now().UnixNano(),
-		Timestamp:    time.Now().In(m.loc).Format("2006-01-02 15:04:05"),
+		CreatedNS:    now.UnixNano(),
+		Timestamp:    now.In(m.loc).Format("2006-01-02 15:04:05"),
 		Level:        levelNames[level],
 		LevelLabel:   levelLabels[level],
 		Key:          strField(fields, "key"),
@@ -212,7 +217,7 @@ func (m *Manager) LogFields(level Level, msg string, fields map[string]any) Entr
 		Fields:       fields,
 	}
 	e.RequestTypeLabel = TypeLabel(e.RequestType)
-	e.Formatted = FormatEntry(e)
+	e.Formatted = formatEntry(e, e.Timestamp, e.RequestTypeLabel)
 	m.mu.Lock()
 	m.seq++
 	e.Seq = m.seq
@@ -220,20 +225,11 @@ func (m *Manager) LogFields(level Level, msg string, fields map[string]any) Entr
 	// vertex_log_manager），面板接口把两者合并后再取尾部（dashboard/stats.py:61）。
 	// 共用一个缓冲会让 Vertex 启动期的日志把请求日志挤掉。
 	if e.RequestType == "vertex" {
-		m.vertexPanel = append(m.vertexPanel, e)
-		if len(m.vertexPanel) > PanelCapacity {
-			m.vertexPanel = m.vertexPanel[len(m.vertexPanel)-PanelCapacity:]
-		}
+		m.vertexPanel.push(e, PanelCapacity)
 	} else {
-		m.panel = append(m.panel, e)
-		if len(m.panel) > PanelCapacity {
-			m.panel = m.panel[len(m.panel)-PanelCapacity:]
-		}
+		m.panel.push(e, PanelCapacity)
 	}
-	m.feed = append(m.feed, e)
-	if len(m.feed) > FeedCapacity {
-		m.feed = m.feed[len(m.feed)-FeedCapacity:]
-	}
+	m.feed.push(e, FeedCapacity)
 	m.mu.Unlock()
 	if m.out != nil {
 		fmt.Fprintln(m.out, e.Formatted)
@@ -272,13 +268,17 @@ func levelLabelName(level string) string {
 
 // FormatEntry 对应 format_log_message。
 func FormatEntry(e Entry) string {
-	var b strings.Builder
 	ts := time.Unix(0, e.CreatedNS).In(location()).Format("2006-01-02 15:04:05")
+	return formatEntry(e, ts, TypeLabel(e.RequestType))
+}
+
+func formatEntry(e Entry, ts, requestTypeLabel string) string {
+	var b strings.Builder
 	status := ""
 	if e.StatusCode != nil {
 		status = fmt.Sprint(e.StatusCode)
 	}
-	fmt.Fprintf(&b, "[%s] [%s] [%s]-%s-[%s]-%s: %s", ts, levelLabelName(e.Level), e.Key, TypeLabel(e.RequestType), e.Model, status, e.Message)
+	fmt.Fprintf(&b, "[%s] [%s] [%s]-%s-[%s]-%s: %s", ts, levelLabelName(e.Level), e.Key, requestTypeLabel, e.Model, status, e.Message)
 	if e.ErrorMessage != nil {
 		if s := fmt.Sprint(e.ErrorMessage); s != "" && s != "<nil>" {
 			b.WriteString("｜错误详情：")
@@ -335,31 +335,37 @@ type Feed struct {
 	Gap             bool    `json:"gap"`
 	Capacity        int     `json:"capacity"`
 	OldestTimestamp *string `json:"oldest_timestamp"`
+	OldestSequence  int64   `json:"oldest_sequence,omitempty"`
 	RetentionHours  float64 `json:"retention_hours"`
 	Logs            []Entry `json:"logs"`
 }
 
 // GetFeed 返回 seq > after 的日志。
 func (m *Manager) GetFeed(after int64, retentionHours float64) Feed {
+	return m.GetFeedForInstance(after, "", retentionHours)
+}
+
+// GetFeedForInstance replays retained entries when the cursor is from an old feed.
+func (m *Manager) GetFeedForInstance(after int64, instanceID string, retentionHours float64) Feed {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Python get_log_feed：cursor 来自旧实例（after > _feed_seq）时从 0 重放，避免清空/重启后永久丢日志。
-	if after > m.seq {
+	if after > m.seq || (instanceID != "" && instanceID != m.instanceID) {
 		after = 0
 	}
 	f := Feed{InstanceID: m.instanceID, Cursor: m.seq, Capacity: FeedCapacity, RetentionHours: retentionHours, Logs: []Entry{}}
-	if len(m.feed) > 0 {
+	if m.feed.len() > 0 {
 		// Python: oldest_timestamp 直接复用最早一条日志的 timestamp 字符串。
-		oldest := m.feed[0].Timestamp
+		first := m.feed.at(0)
+		oldest := first.Timestamp
 		f.OldestTimestamp = &oldest
-		if after > 0 && after < m.feed[0].Seq-1 {
+		f.OldestSequence = first.Seq
+		if after > 0 && after < first.Seq-1 {
 			f.Gap = true
 		}
 	}
-	for i := range m.feed {
-		if m.feed[i].Seq > after {
-			f.Logs = append(f.Logs, m.feed[i])
-		}
+	start := sort.Search(m.feed.len(), func(i int) bool { return m.feed.at(i).Seq > after })
+	if count := m.feed.len() - start; count > 0 {
+		f.Logs = m.feed.appendFrom(make([]Entry, 0, count), start)
 	}
 	return f
 }
@@ -371,10 +377,8 @@ func (m *Manager) GetFeed(after int64, retentionHours float64) Feed {
 func (m *Manager) Snapshot() []Entry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]Entry, 0, len(m.panel)+len(m.vertexPanel))
-	out = append(out, m.panel...)
-	out = append(out, m.vertexPanel...)
-	return out
+	out := make([]Entry, 0, m.panel.len()+m.vertexPanel.len())
+	return m.vertexPanel.appendFrom(m.panel.appendFrom(out, 0), 0)
 }
 
 // PurgeExpired 清理超过保留期的日志，返回清理条数。
@@ -385,29 +389,15 @@ func (m *Manager) PurgeExpired(hours float64) int {
 	cutoff := time.Now().Add(-time.Duration(hours * float64(time.Hour))).UnixNano()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := len(m.panel) + len(m.vertexPanel) + len(m.feed)
-	m.panel = filterSince(m.panel, cutoff)
-	m.vertexPanel = filterSince(m.vertexPanel, cutoff)
-	m.feed = filterSince(m.feed, cutoff)
-	return n - len(m.panel) - len(m.vertexPanel) - len(m.feed)
-}
-
-func filterSince(in []Entry, cutoff int64) []Entry {
-	out := in[:0]
-	for _, e := range in {
-		if e.CreatedNS >= cutoff {
-			out = append(out, e)
-		}
-	}
-	return out
+	return m.panel.purge(cutoff) + m.vertexPanel.purge(cutoff) + m.feed.purge(cutoff)
 }
 
 // ClearAll 清空日志并轮换 instance_id。
 func (m *Manager) ClearAll(reason string) {
 	m.mu.Lock()
-	m.panel = nil
-	m.vertexPanel = nil
-	m.feed = nil
+	m.panel = entryRing{}
+	m.vertexPanel = entryRing{}
+	m.feed = entryRing{}
 	m.instanceID = randomHex(12)
 	m.mu.Unlock()
 	if reason != "" {
@@ -417,43 +407,40 @@ func (m *Manager) ClearAll(reason string) {
 
 // MarshalJSON 平铺报告字段。
 func (e Entry) MarshalJSON() ([]byte, error) {
-	type alias Entry
-	m := map[string]any{}
-	b, err := json.Marshal((*alias)(&e))
-	if err != nil {
-		return nil, err
+	fields := e.jsonFields()
+	e.addReportFields(fields, false)
+	if body, err := json.Marshal(fields); err == nil {
+		return body, nil
 	}
-	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, err
+	// A non-serializable optional report field must not break the log feed.
+	fields = e.jsonFields()
+	e.addReportFields(fields, true)
+	return json.Marshal(fields)
+}
+
+func (e Entry) jsonFields() map[string]any {
+	return map[string]any{
+		"seq": e.Seq, "created_ns": e.CreatedNS, "timestamp": e.Timestamp,
+		"level": e.Level, "level_label": e.LevelLabel, "key": e.Key,
+		"request_type": e.RequestType, "request_type_label": e.RequestTypeLabel,
+		"model": e.Model, "status_code": e.StatusCode, "message": e.Message,
+		"error_message": e.ErrorMessage, "formatted": e.Formatted,
 	}
-	for k, v := range e.Fields {
-		if k == "key" || k == "request_type" || k == "model" || k == "status_code" || k == "error_message" {
+}
+
+func (e Entry) addReportFields(fields map[string]any, validate bool) {
+	for key, value := range e.Fields {
+		switch key {
+		case "key", "request_type", "model", "status_code", "error_message":
 			continue
 		}
-		m[k] = v
-	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var sb strings.Builder
-	sb.WriteByte('{')
-	for i, k := range keys {
-		if i > 0 {
-			sb.WriteByte(',')
+		if validate {
+			if _, err := json.Marshal(value); err != nil {
+				continue
+			}
 		}
-		kb, _ := json.Marshal(k)
-		vb, err := json.Marshal(m[k])
-		if err != nil {
-			continue
-		}
-		sb.Write(kb)
-		sb.WriteByte(':')
-		sb.Write(vb)
+		fields[key] = value
 	}
-	sb.WriteByte('}')
-	return []byte(sb.String()), nil
 }
 
 // 包级便捷函数（使用 Default 管理器）。

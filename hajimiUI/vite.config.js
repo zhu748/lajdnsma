@@ -10,6 +10,14 @@ export default defineConfig({
     // Vite rewrites imports, CSS URLs and lazy chunk references using content hashes.
     outDir: 'dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        // Keep the chart renderer on the lazy chart path with its own cacheable asset.
+        manualChunks(id) {
+          if (id.includes('/node_modules/zrender/')) return 'zrender'
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

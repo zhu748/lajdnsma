@@ -231,6 +231,11 @@ async function confirmClear() {
         </div>
       </div>
 
+      <div v-if="store.debugError" role="alert" class="banner banner--warning mb-4">
+        <span>{{ store.debugError }}</span>
+        <button type="button" class="btn btn--sm btn--secondary" @click="store.fetchDebugRecords()">重试</button>
+      </div>
+
       <div class="debug-policy" role="note">
         <span class="pill pill--accent">仅限下载查看</span>
         <span>网页端不展示请求体与模型回复正文，请通过下方「下载 JSON」或「下载 TXT」导出到本地查看完整未截断内容。</span>

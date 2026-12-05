@@ -151,8 +151,8 @@ async function clearAllLogs() {
 watch(
   () => dashboardStore.logs,
   async (next, previous = []) => {
-    const ids = new Set(previous.map((l) => l.log_id || l.created_ns || l.message))
-    const added = next.filter((l) => !ids.has(l.log_id || l.created_ns || l.message)).length
+    const ids = new Set(previous.map((l) => l.log_id || l.seq || l.created_ns || l.message))
+    const added = next.filter((l) => !ids.has(l.log_id || l.seq || l.created_ns || l.message)).length
     const follow = autoScroll.value && !paused.value
     if (paused.value || !autoScroll.value) unseen.value += added
     await nextTick()
@@ -291,7 +291,7 @@ onMounted(() => {
 
         <LogEntryRow
           v-for="(log, index) in filteredLogs"
-          :key="log.log_id || log.created_ns || `${log.timestamp}-${log.message}-${index}`"
+          :key="log.log_id || log.seq || log.created_ns || `${log.timestamp}-${log.message}-${index}`"
           :log="log"
           :level-label="log.level_label || filterLabels[log.level] || log.level || '信息'"
         />

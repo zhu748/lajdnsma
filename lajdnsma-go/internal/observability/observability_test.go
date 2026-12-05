@@ -167,6 +167,9 @@ func TestRegistryStartFinishSnapshot(t *testing.T) {
 	if got := reg.Snapshot(1); len(got.Requests) != 0 {
 		t.Fatalf("after=1 requests = %d", len(got.Requests))
 	}
+	if got := reg.SnapshotForInstance(1, "previous-process"); len(got.Requests) != 1 {
+		t.Fatalf("foreign cursor replay returned %d requests, want 1", len(got.Requests))
+	}
 	// after 大于游标时归零重放（对应 Python 的 `if after > sequence: after = 0`）。
 	if got := reg.Snapshot(99); len(got.Requests) != 1 {
 		t.Fatalf("after=99 requests = %d，应归零重放", len(got.Requests))
@@ -194,6 +197,10 @@ func TestRegistryResetAndClearHistory(t *testing.T) {
 	reg.ClearHistory()
 	if got := reg.Snapshot(0); len(got.Requests) != 0 {
 		t.Fatalf("ClearHistory 后 requests = %d", len(got.Requests))
+	}
+	cleared := reg.Snapshot(snap.Cursor)
+	if !cleared.HistoryReset || cleared.Gap || cleared.Cursor != snap.Cursor || len(cleared.Requests) != 0 {
+		t.Fatalf("incremental snapshot after history clear = %+v", cleared)
 	}
 }
 
@@ -292,8 +299,11 @@ func TestRegistryHistoryWrapPreservesOrderAndCursor(t *testing.T) {
 	}
 	reg.ClearHistory()
 	finish()
-	if snap := reg.Snapshot(6); snap.Gap || len(snap.Requests) != 1 || snap.Requests[0]["sequence"] != int64(7) {
-		t.Fatalf("snapshot after clear: gap=%v reports=%v", snap.Gap, snap.Requests)
+	if snap := reg.Snapshot(6); snap.Gap || !snap.HistoryReset || len(snap.Requests) != 1 || snap.Requests[0]["sequence"] != int64(7) {
+		t.Fatalf("snapshot after clear: gap=%v reset=%v reports=%v", snap.Gap, snap.HistoryReset, snap.Requests)
+	}
+	if snap := reg.Snapshot(7); snap.HistoryReset || len(snap.Requests) != 0 {
+		t.Fatal("the new cursor still reports cleared history")
 	}
 }
 

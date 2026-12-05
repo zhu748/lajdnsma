@@ -48,6 +48,7 @@ func ParseExtraModels(raw string) []string {
 
 type modelCatalog struct {
 	revision uint64
+	loadedAt time.Time
 	base     modelCatalogView
 	search   modelCatalogView
 }
@@ -87,13 +88,19 @@ func HasAvailableModel(model string, search bool) bool {
 	return ok
 }
 
+// ModelCatalogNeedsRefresh reports whether discovery is missing or stale.
+func ModelCatalogNeedsRefresh(maxAge time.Duration) bool {
+	catalog := availableModels.Load()
+	return catalog == nil || len(catalog.base.names) == 0 || time.Since(catalog.loadedAt) >= maxAge
+}
+
 // SetAvailableModels 发布完整目录，并预先生成两个模式下的视图。
 func SetAvailableModels(models []string) {
 	publishModelCatalog(buildModelCatalog(modelCatalogRevision.Add(1), models))
 }
 
 func buildModelCatalog(revision uint64, models []string) *modelCatalog {
-	catalog := &modelCatalog{revision: revision}
+	catalog := &modelCatalog{revision: revision, loadedAt: time.Now()}
 	if models != nil {
 		catalog.base = modelNamesWithAliases(models, false)
 		catalog.search = modelNamesWithAliases(models, true)
@@ -310,16 +317,14 @@ func readChatHTTPError(ctx context.Context, resp *http.Response, key, requestTyp
 // Stream 对应 stream_chat 的异步生成器：Next 逐个返回 SSE JSON 块（已过 debug 记录与 prefill 回显过滤），
 // 流结束时补发被扣留的 prefill 前缀尾块（若有）。Close 必须调用（对应生成器关闭时的 finally）。
 type Stream struct {
-	ctx      context.Context
-	resp     *http.Response
-	reader   *httpx.SSEReader
-	filter   prefillEchoFilter
-	attempt  any
-	tail     map[string]any
-	done     bool
-	finished bool
-	err      error
-	once     sync.Once
+	ctx     context.Context
+	resp    *http.Response
+	reader  *httpx.SSEReader
+	filter  prefillEchoFilter
+	attempt any
+	done    bool
+	err     error
+	once    sync.Once
 }
 
 // Response 返回上游 HTTP 响应（状态 200）。
@@ -328,7 +333,6 @@ func (s *Stream) Response() *http.Response { return s.resp }
 // finish 对应生成器的 finally：关闭响应体、记录「流式请求结束」、结束观测 attempt。只执行一次。
 func (s *Stream) finish(err error) {
 	s.once.Do(func() {
-		s.finished = true
 		if s.resp != nil && s.resp.Body != nil {
 			_ = s.resp.Body.Close()
 		}
@@ -343,39 +347,40 @@ func (s *Stream) Next() (*core.GeminiResponse, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	if s.tail != nil {
-		tail := s.tail
-		s.tail = nil
-		observePayload(s.ctx, s.attempt, tail)
-		return core.WrapGemini(tail), nil
-	}
 	if s.done {
 		return nil, io.EOF
 	}
 
 	chunk, err := s.reader.Next()
-	if err != nil {
-		if errors.Is(err, io.EOF) {
-			s.done = true
-			var tails []messages.PrefillTail
-			if s.filter != nil {
-				tails = s.filter.FinalizeGemini()
+	if err == nil {
+		if RecordUpstreamResponseBody != nil {
+			safeCall(func() { RecordUpstreamResponseBody(s.ctx, chunk, true) })
+		}
+		if failure := upstreamerr.FromGooglePayload(chunk); failure != nil {
+			if s.resp != nil {
+				failure.RetryAfter = s.resp.Header.Get("Retry-After")
 			}
-			s.finish(nil)
-			if tail := messages.BuildTailChunk(tails); tail != nil {
+			err = failure
+		}
+	} else if !errors.Is(err, io.EOF) {
+		err = wrapReadErr(s.resp, err)
+	}
+	if err != nil {
+		s.done = true
+		if !errors.Is(err, io.EOF) {
+			s.err = err
+		}
+		if s.filter != nil && s.ctx.Err() == nil {
+			if tail := messages.BuildTailChunk(s.filter.FinalizeGemini()); tail != nil {
 				observePayload(s.ctx, s.attempt, tail)
+				s.finish(s.err)
 				return core.WrapGemini(tail), nil
 			}
-			return nil, io.EOF
 		}
-		s.err = wrapReadErr(s.resp, err)
 		s.finish(s.err)
-		return nil, s.err
+		return nil, err
 	}
 
-	if RecordUpstreamResponseBody != nil {
-		safeCall(func() { RecordUpstreamResponseBody(s.ctx, chunk, true) })
-	}
 	if s.filter != nil {
 		s.filter.FilterGeminiChunk(chunk)
 	}
@@ -506,12 +511,18 @@ func (c *Client) completeChat(ctx context.Context, req *core.Request, key string
 	if RecordUpstreamResponseBody != nil {
 		safeCall(func() { RecordUpstreamResponseBody(ctx, payload, false) })
 	}
+	if failure := upstreamerr.FromGooglePayload(payload); failure != nil {
+		failure.RetryAfter = resp.Header.Get("Retry-After")
+		return nil, failure
+	}
 	if config.CurrentGenerationSettings(ctx).Settings.PrefillFixStripEcho {
 		if filter := newEchoFilter(built.PrefillEcho); filter != nil {
 			filter.FilterCompleteResponse(payload)
 		}
 	}
-	return core.WrapGemini(payload), nil
+	result := core.WrapGemini(payload)
+	result.WireBytes = len(body)
+	return result, nil
 }
 
 // ConvertMessages 对应 GeminiClient.convert_messages：OpenAI 消息 → (contents, system_instruction)。
@@ -576,6 +587,10 @@ func (c *Client) ListNativeModels(ctx context.Context, apiKey, pageSize, pageTok
 	data := core.AsMap(decoded)
 	if data == nil {
 		return nil, errors.New("gemini: 上游 models 响应不是 JSON 对象")
+	}
+	if failure := upstreamerr.FromGooglePayload(data); failure != nil {
+		failure.RetryAfter = resp.Header.Get("Retry-After")
+		return nil, failure
 	}
 	return data, nil
 }

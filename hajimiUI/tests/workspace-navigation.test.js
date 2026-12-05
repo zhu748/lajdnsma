@@ -13,6 +13,7 @@ beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
   window.location.hash = ''
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
     ok: true,
     status: 200,
@@ -53,6 +54,36 @@ async function mountUnlocked() {
 }
 
 describe('multi-view editorial workspace navigation', () => {
+  it('loads debug records only on the capture tab without blocking telemetry', async () => {
+    let finishDebug
+    let debugSignal
+    const reply = (data) => ({ ok: true, status: 200, json: async () => data })
+    fetch.mockImplementation((url, { signal } = {}) => {
+      if (url === '/api/debug/records') {
+        debugSignal = signal
+        return new Promise((resolve) => { finishDebug = resolve })
+      }
+      if (url.startsWith('/api/runtime-data')) {
+        return Promise.resolve(reply({ instance_id: 'live', active_count: 3, requests: [] }))
+      }
+      return Promise.resolve(reply({}))
+    })
+
+    const store = useDashboardStore(await mountUnlocked())
+    expect(debugSignal).toBeUndefined()
+    await wrapper.findAll('.sidebar-nav__item').find((b) => b.text().includes('监控诊断')).trigger('click')
+    await wrapper.findAll('[role="tab"]').find((b) => b.text().includes('调试抓包')).trigger('click')
+    expect(debugSignal.aborted).toBe(false)
+
+    await store.fetchLiveData()
+    expect(store.monitor.active_count).toBe(3)
+    await wrapper.findAll('[role="tab"]').find((b) => b.text().includes('系统日志')).trigger('click')
+    expect(debugSignal.aborted).toBe(true)
+    finishDebug(reply({ enabled: true, count: 1, records: [{ request_id: 'old' }] }))
+    await flushPromises()
+    expect(store.debugCapture.records).toEqual([])
+  })
+
   it('switches cleanly between all 5 sidebar views and syncs URL hash', async () => {
     await mountUnlocked()
     expect(wrapper.get('h1').text()).toBe('服务总览')
@@ -67,7 +98,7 @@ describe('multi-view editorial workspace navigation', () => {
 
     await wrapper.findAll('[role="tab"]').find((b) => b.text().includes('调试抓包')).trigger('click')
     expect(window.location.hash).toBe('#monitor/debug')
-    expect(wrapper.text()).toContain('仅限下载查看')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('仅限下载查看'))
     expect(wrapper.find('pre').exists()).toBe(false)
 
     await wrapper.findAll('.sidebar-nav__item').find((b) => b.text().includes('密钥与模型')).trigger('click')
@@ -80,7 +111,7 @@ describe('multi-view editorial workspace navigation', () => {
 
     await wrapper.findAll('.sidebar-nav__item').find((b) => b.text().includes('服务配置')).trigger('click')
     expect(wrapper.get('h1').text()).toBe('服务配置')
-    expect(wrapper.text()).toContain('基础与限流')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('基础与限流'))
   })
 
   it('maps legacy anchor hashes to the corresponding workspace views', async () => {

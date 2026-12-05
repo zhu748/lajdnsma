@@ -1,13 +1,11 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, defineAsyncComponent } from 'vue'
 import TrafficTrends from '@/components/dashboard/TrafficTrends.vue'
 import RuntimeOverview from '@/components/dashboard/RuntimeOverview.vue'
 import RequestActivity from '@/components/dashboard/RequestActivity.vue'
-import DebugCaptureSection from '@/components/dashboard/DebugCaptureSection.vue'
 import StatusSection from '@/components/dashboard/StatusSection.vue'
 import StatusStats from '@/components/dashboard/status/StatusStats.vue'
 import ModelCatalogCard from '@/components/dashboard/ModelCatalogCard.vue'
-import ConfigSection from '@/components/dashboard/ConfigSection.vue'
 import ProtocolEndpoints from '@/components/dashboard/ProtocolEndpoints.vue'
 import LogSection from '@/components/dashboard/LogSection.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -19,6 +17,9 @@ import { useDashboardStore } from '@/stores/dashboard'
 import { useWorkspaceNav } from '@/composables/useWorkspaceNav'
 import { useDashboardPolling } from '@/composables/useDashboardPolling'
 import { timeOnly } from '@/services/format'
+
+const ConfigSection = defineAsyncComponent(() => import('@/components/dashboard/ConfigSection.vue'))
+const DebugCaptureSection = defineAsyncComponent(() => import('@/components/dashboard/DebugCaptureSection.vue'))
 
 const dashboardStore = useDashboardStore()
 
@@ -61,7 +62,8 @@ const successRateText = computed(() => {
   return `${((ok / finished) * 100).toFixed(1)}%`
 })
 
-const { stopPolling } = useDashboardPolling(dashboardStore, isUnlocked)
+const showingDebug = computed(() => activeView.value === 'monitor' && monitorTab.value === 'debug')
+const { stopPolling } = useDashboardPolling(dashboardStore, isUnlocked, showingDebug)
 
 onMounted(async () => {
   if (dashboardStore.hasSavedSession && !dashboardStore.isUnlocked) {
@@ -83,6 +85,7 @@ function lock() {
 function handleRefresh() {
   dashboardStore.fetchDashboardData()
   dashboardStore.fetchLiveData()
+  if (showingDebug.value) dashboardStore.fetchDebugRecords()
 }
 
 async function toggleVertex() {

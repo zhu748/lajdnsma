@@ -34,14 +34,7 @@ func (rt *Runtime) HandleAistudioChat(ctx context.Context, req *core.Request, _ 
 		return invalid, nil
 	}
 	result, err := rt.aistudioChat(ctx, req)
-	result, err = finalizeChatResult(result, err)
-	// 对应 `if isinstance(response, dict) and response.get("error"): JSONResponse(response, 503)`
-	if err == nil && result != nil && result.Stream == nil && bodyHasError(result.Body) {
-		normalized := *result
-		normalized.StatusCode = http.StatusServiceUnavailable
-		result = &normalized
-	}
-	return result, err
+	return finalizeChatResult(result, err)
 }
 
 // HandleVertexChat 对应 chat_routes.vertex_chat_completions。
@@ -89,19 +82,23 @@ func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request) (*ChatRe
 	if invalid := rt.ensureModelAvailable(ctx, req.Model, generation.Settings.Search.SearchMode); invalid != nil {
 		return invalid, nil
 	}
-	cacheKey := buildRequestCacheKey(req, isGemini, generation)
-	observability.RecordRequestParams(ctx, map[string]any{"cache_key_prefix": cacheKeyPrefix(cacheKey)})
-	// Python 此处固定写 "non-stream"（即便请求是流式），保持一致。
-	logging.Infof(ctx, fmt.Sprintf("请求缓存键: %s...", cacheKeyPrefix(cacheKey)),
-		"request_type", "non-stream", "model", req.Model)
+	settings := generation.Settings
+	keepalive := settings.NonstreamKeepaliveEnabled
+	shareTask := !settings.PublicMode && !req.Stream && !keepalive
+	var cacheKey string
+	if shareTask || (rt.Cache != nil && rt.Cache.Enabled()) {
+		cacheKey = buildRequestCacheKey(req, isGemini, generation)
+		observability.RecordRequestParams(ctx, map[string]any{"cache_key_prefix": cacheKeyPrefix(cacheKey)})
+		// Python 此处固定写 "non-stream"（即便请求是流式），保持一致。
+		logging.Infof(ctx, fmt.Sprintf("请求缓存键: %s...", cacheKeyPrefix(cacheKey)),
+			"request_type", "non-stream", "model", req.Model)
+	}
 
 	includeReasoning := openai.IncludeReasoningForRequest(req.OpenAI)
 	if cached, ok := rt.getCache(ctx, cacheKey, req.Stream, isGemini, includeReasoning); ok {
 		return cached, nil
 	}
-	settings := generation.Settings
-	keepalive := settings.NonstreamKeepaliveEnabled
-	if settings.PublicMode || req.Stream || keepalive || cacheKey == "" {
+	if !shareTask || cacheKey == "" {
 		return rt.processRequest(ctx, req, cacheKey, isGemini, keepalive)
 	}
 	if rt.Active == nil {

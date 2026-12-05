@@ -42,6 +42,7 @@ type Snapshot struct {
 	Requests        []map[string]any  `json:"requests"`
 	Cursor          int64             `json:"cursor"`
 	Gap             bool              `json:"gap"`
+	HistoryReset    bool              `json:"history_reset,omitempty"`
 	HistoryCapacity int               `json:"history_capacity"`
 	TimeSeries      []TimeSeriesPoint `json:"time_series"`
 	Generation      int64             `json:"-"`
@@ -58,6 +59,7 @@ type Registry struct {
 	recent          []map[string]any
 	recentStart     int // index of the oldest retained record
 	sequence        int64
+	historyCleared  int64 // last completed sequence before the most recent clear
 	periodStartedAt string
 	generation      int64
 	counts          map[string]int64
@@ -117,6 +119,9 @@ func (r *Registry) Reset() {
 func (r *Registry) ClearHistory() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if len(r.recent) > 0 {
+		r.historyCleared = r.sequence
+	}
 	r.recent = nil
 	r.recentStart = 0
 }
@@ -234,8 +239,13 @@ func recordUsage(v any) map[string]any {
 
 // Snapshot 对应 snapshot(after=0)：运行中的请求（后开始者在前）与 sequence > after 的历史记录。
 func (r *Registry) Snapshot(after int64) Snapshot {
+	return r.SnapshotForInstance(after, "")
+}
+
+// SnapshotForInstance validates the history cursor against the instance that issued it.
+func (r *Registry) SnapshotForInstance(after int64, instanceID string) Snapshot {
 	r.mu.Lock()
-	if after > r.sequence {
+	if after > r.sequence || (instanceID != "" && instanceID != r.instanceID) {
 		after = 0
 	}
 	active := make([]*RequestReport, 0, r.activeOrder.Len())
@@ -280,6 +290,7 @@ func (r *Registry) Snapshot(after int64) Snapshot {
 		Requests:        requests,
 		Cursor:          r.sequence,
 		Gap:             gap,
+		HistoryReset:    after != 0 && after <= r.historyCleared,
 		HistoryCapacity: r.capacity,
 		TimeSeries:      points,
 		Generation:      r.generation,

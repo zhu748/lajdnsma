@@ -31,6 +31,7 @@ type Manager struct {
 	modelTokens    map[string]int64
 	apiModelTokens map[string]map[string]int64
 	timeBuckets    map[int64]*bucket
+	periodTotal    bucket
 	rpm            map[string][]float64
 	generation     int64
 	periodStarted  time.Time
@@ -100,6 +101,8 @@ func (m *Manager) Update(apiKey, model string, tokens int64) {
 	}
 	b.Calls++
 	b.Tokens += tokens
+	m.periodTotal.Calls++
+	m.periodTotal.Tokens += tokens
 }
 
 // OutboundLimit describes why an outbound request could not be admitted.
@@ -197,11 +200,7 @@ func (m *Manager) Usage(apiKey string, model string) int64 {
 func (m *Manager) CallsLast24H() int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var n int64
-	for _, v := range m.apiKeyCounts {
-		n += v
-	}
-	return n
+	return m.periodTotal.Calls
 }
 
 func (m *Manager) sumBuckets(field string, cutoff int64) int64 {
@@ -235,16 +234,51 @@ func (m *Manager) TokensLastMinute() int64 { return m.sumSince("tokens", time.Mi
 func (m *Manager) TokensLast24HTotal() int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var n int64
-	for _, v := range m.apiKeyTokens {
-		n += v
-	}
-	return n
+	return m.periodTotal.Tokens
 }
 
 type Point struct {
 	Time  string `json:"time"`
 	Value int64  `json:"value"`
+}
+
+// Activity is a dashboard snapshot taken at a single point in the stats period.
+type Activity struct {
+	PeriodStartedAt time.Time
+	TotalCalls      int64
+	HourlyCalls     int64
+	MinuteCalls     int64
+	TotalTokens     int64
+	HourlyTokens    int64
+	MinuteTokens    int64
+	CallsSeries     []Point
+	TokensSeries    []Point
+}
+
+func (m *Manager) Activity(minutes int) Activity {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := time.Now()
+	current := minuteTS(now)
+	hourCutoff := minuteTS(now.Add(-time.Hour))
+	minuteCutoff := minuteTS(now.Add(-time.Minute))
+	result := Activity{
+		PeriodStartedAt: m.periodStarted,
+		TotalCalls:      m.periodTotal.Calls, TotalTokens: m.periodTotal.Tokens,
+	}
+	for timestamp := hourCutoff; timestamp <= current; timestamp += 60 {
+		if b := m.timeBuckets[timestamp]; b != nil {
+			result.HourlyCalls += b.Calls
+			result.HourlyTokens += b.Tokens
+			if timestamp >= minuteCutoff {
+				result.MinuteCalls += b.Calls
+				result.MinuteTokens += b.Tokens
+			}
+		}
+	}
+	result.CallsSeries, result.TokensSeries = m.timeSeriesLocked(now, minutes)
+	return result
 }
 
 // TimeSeries 返回最近 minutes 分钟的（调用, token）序列。
@@ -254,10 +288,11 @@ type Point struct {
 func (m *Manager) TimeSeries(minutes int) (calls, tokens []Point) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Now()
-	if minutes < 0 {
-		minutes = 0
-	}
+	return m.timeSeriesLocked(time.Now(), minutes)
+}
+
+func (m *Manager) timeSeriesLocked(now time.Time, minutes int) (calls, tokens []Point) {
+	minutes = max(0, minutes)
 	n := minutes + 1
 	calls = make([]Point, 0, n)
 	tokens = make([]Point, 0, n)
@@ -373,6 +408,7 @@ func (m *Manager) Reset() {
 	m.modelTokens = map[string]int64{}
 	m.apiModelTokens = map[string]map[string]int64{}
 	m.timeBuckets = map[int64]*bucket{}
+	m.periodTotal = bucket{}
 	m.rpm = map[string][]float64{}
 	m.periodStarted = time.Now()
 }

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"lajdnsma-go/internal/config"
@@ -689,6 +690,39 @@ func TestExpressChatUsesPooledTransportAndLiveStreamingSettings(t *testing.T) {
 type vertexTestTransport func(*http.Request) (*http.Response, error)
 
 func (f vertexTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestVertexRealStreamPreservesPendingTextBeforeFailure(t *testing.T) {
+	manager := NewManager()
+	t.Cleanup(manager.Close)
+	const partial = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hello\"}]}}]}\n\n"
+	for _, tc := range []struct {
+		name string
+		body io.Reader
+	}{
+		{"missing finish reason", strings.NewReader(partial)},
+		{"read error", io.MultiReader(strings.NewReader(partial), iotest.ErrReader(io.ErrUnexpectedEOF))},
+		{"in-band error after finish marker", strings.NewReader(partial +
+			"data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n" +
+			"data: {\"error\":{\"code\":503,\"message\":\"unavailable\"}}\n\n")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newExpressClient(manager.Config(), "test-key")
+			client.httpClient = &http.Client{Transport: vertexTestTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(tc.body)}, nil
+			})}
+			var output strings.Builder
+			request := &core.ChatCompletionRequest{Model: "gemini-2.5-flash"}
+			if err := manager.geminiRealStream(t.Context(), &output, client, request.Model, map[string]any{}, request, "hello world"); err != nil {
+				t.Fatal(err)
+			}
+			text := output.String()
+			content, failure := strings.Index(text, `"content":"hello"`), strings.Index(text, `"error":`)
+			if content < 0 || failure <= content {
+				t.Fatalf("expected pending text before stream error, got %s", text)
+			}
+		})
+	}
+}
 
 func TestModelCatalogKeepsServingDuringRefresh(t *testing.T) {
 	refreshStarted := make(chan struct{})

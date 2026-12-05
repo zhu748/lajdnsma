@@ -61,17 +61,22 @@ func SelectSafetySettings(model string, standard, g2 []config.SafetySetting) []c
 // model, response_cache_manager, cache_key, update_stats=True)：返回 ("empty", nil) 或 ("success", rc)。
 // 缓存只是可选加速层：写入失败不会丢弃已完成的响应。
 func FinalizeGeminiResponse(ctx context.Context, rc *core.GeminiResponse, apiKey, requestType, model string, cache CacheStore, cacheKey string, recordStats RecordStatsFunc) (string, *core.GeminiResponse) {
-	return FinalizeGeminiResponseWithOptions(ctx, rc, apiKey, requestType, model, cache, cacheKey, recordStats, true)
+	return FinalizeGeminiResponseWithOptions(ctx, rc, apiKey, requestType, model, cache, cacheKey, recordStats, FinalizeOptions{})
 }
 
-// FinalizeGeminiResponseWithOptions 是 finalize_gemini_response 的完整形态（含 update_stats 开关）。
-func FinalizeGeminiResponseWithOptions(ctx context.Context, rc *core.GeminiResponse, apiKey, requestType, model string, cache CacheStore, cacheKey string, recordStats RecordStatsFunc, updateStats bool) (string, *core.GeminiResponse) {
+type FinalizeOptions struct {
+	NativeOutput bool
+	SkipStats    bool
+}
+
+// FinalizeGeminiResponseWithOptions accounts for protocol-specific output.
+func FinalizeGeminiResponseWithOptions(ctx context.Context, rc *core.GeminiResponse, apiKey, requestType, model string, cache CacheStore, cacheKey string, recordStats RecordStatsFunc, opts FinalizeOptions) (string, *core.GeminiResponse) {
 	if rc != nil {
 		rc.SetModel(model)
 	}
 	keyID := redact.KeyID(apiKey)
 
-	if IsEmptyGeminiResponse(rc) {
+	if IsEmptyGeminiResponse(rc) && !(opts.NativeOutput && rc.HasNativeOutput()) {
 		logging.Warnf(ctx, keyID+" 返回空响应",
 			"key", keyID,
 			"request_type", requestType,
@@ -85,7 +90,7 @@ func FinalizeGeminiResponseWithOptions(ctx context.Context, rc *core.GeminiRespo
 		logging.Warnf(ctx, "响应缓存写入失败，继续返回已完成的响应", "model", model)
 	}
 
-	if updateStats && recordStats != nil && apiKey != "" && model != "" {
+	if !opts.SkipStats && recordStats != nil && apiKey != "" && model != "" {
 		recordStats(apiKey, model, int64(intOrZero(rc.TotalTokenCount())))
 	}
 

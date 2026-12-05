@@ -6,6 +6,7 @@ HAJIMI 是用 Go 编写的 Gemini API 代理，支持 Google AI Studio 和 Verte
 
 - `lajdnsma-go/cmd/hajimi` 是服务入口，`lajdnsma-go/internal` 包含协议转换、上游客户端、运行时和管理面板 API。
 - `hajimiUI` 是 Vue 控制台源码。生产资源由 Vite 构建并写入 `lajdnsma-go/internal/web/templates`，Go 通过 `go:embed` 将其编入二进制。
+- CI 和容器使用 Go 1.26，前端构建及测试使用 Node.js 22.12 或更新的受支持版本。
 
 ```bash
 cd hajimiUI
@@ -97,7 +98,7 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 
 ### ⚡ 并发与缓存
 
-*   非流式和假流式的成功上游响应可按完整请求缓存。匹配时取出并消费一条响应。设置 `MAX_CACHE_ENTRIES=0` 可关闭响应缓存。
+*   非流式和假流式的成功上游响应可按完整请求缓存。匹配时取出并消费一条响应。缓存同时限制条目数和上游 JSON 响应总大小（64 MiB），超过容量时优先淘汰最早的条目。设置 `MAX_CACHE_ENTRIES=0` 可关闭响应缓存。
 *   `CONCURRENT_REQUESTS` 默认是 1。提高并发数会为单次生成同时发起多个上游请求，可能使用更多配额。返回首个成功结果后会取消尚未完成的请求，已完成的响应可进入缓存。
 *   非流式 JSON 保活默认关闭。启用 `NONSTREAM_KEEPALIVE_ENABLED` 后，Chat Completions、Responses、Messages 和 Gemini 原生的 AI Studio 非流式响应会在等待期间发送 JSON 空白，最终返回完整的协议响应。
 
@@ -129,6 +130,8 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 - **GET** `/v1/models` - 获取可用模型列表
 - **GET** `/models` - 获取可用模型列表（兼容旧版本）
 
+AI Studio 模型目录每 30 分钟在后台刷新，刷新失败时继续使用上次成功的目录。
+
 ### 聊天补全接口
 
 - **POST** `/v1/chat/completions` - 聊天补全接口，支持流式和非流式响应
@@ -159,7 +162,7 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 
 ### 并发与缓存配置
 
-- `CONCURRENT_REQUESTS` - 首批请求的并发数，默认 1，受 `MAX_CONCURRENT_REQUESTS` 限制。`fill` 模式优先使用当前密钥，其余并发位置使用其他可用密钥。
+- `CONCURRENT_REQUESTS` - 首批请求的目标并发数，默认 1，受 `MAX_CONCURRENT_REQUESTS` 限制。`fill` 模式每批最多选一个新密钥，`polling` 模式可用多个密钥填满一批。
 - `INCREASE_CONCURRENT_ON_FAILURE` - 失败时增加的并发数，默认为0
 - `MAX_CONCURRENT_REQUESTS` - 最大并发请求数，默认为3
 - `CACHE_EXPIRY_TIME` - 缓存过期时间（秒），默认为21600（6小时）
@@ -208,7 +211,7 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 ### 速率限制配置
 
 - `MAX_RETRY_NUM` - 请求时的最大总轮询key数，默认为15
-- `MAX_REQUESTS_PER_MINUTE` 为每个 IP、每类生成或向量接口的分钟额度，默认 30。同类接口的别名共用额度。
+- `MAX_REQUESTS_PER_MINUTE` 为每个 IP、每个生成或向量接口路径的分钟额度，默认 30。日额度由这些路径共用。
 - `MAX_REQUESTS_PER_DAY_PER_IP` 为每个 IP 的日额度，默认 600。生成、向量、AI Studio 和 Vertex 共用计数。
 - `TRUSTED_PROXIES` 接受用英文逗号分隔的反向代理 IP 或 CIDR。仅当连接来自受信任代理时才根据 `X-Forwarded-For` 识别客户端。默认按直接连接的 IP 计数。
 - `API_KEY_DAILY_LIMIT` - 每个API密钥每天使用限制，默认为100

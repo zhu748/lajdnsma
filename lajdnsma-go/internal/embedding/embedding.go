@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"lajdnsma-go/internal/observability"
 	"lajdnsma-go/internal/redact"
 	"lajdnsma-go/internal/stealth"
+	"lajdnsma-go/internal/upstreamerr"
 )
 
 // BaseURL 与 app/services/embedding.py 中的上游地址一致；测试可覆盖。
@@ -214,7 +216,7 @@ func NewClient(apiKey string) *Client { return &Client{APIKey: apiKey} }
 func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest) (_ *EmbeddingResponse, err error) {
 	modelName := strings.TrimPrefix(request.Model, "models/")
 
-	url := fmt.Sprintf("%s/v1beta/models/%s:batchEmbedContents", BaseURL, modelName)
+	target := fmt.Sprintf("%s/v1beta/models/%s:batchEmbedContents", BaseURL, url.PathEscape(modelName))
 	headers := stealth.EmbeddingHeaders()
 	headers["x-goog-api-key"] = c.APIKey
 
@@ -239,9 +241,9 @@ func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest
 		"message_count":   len(inputs),
 		"response_format": request.EncodingFormat,
 	})
-	observability.RecordUpstreamRequest(ctx, "POST", url, headers, data)
+	observability.RecordUpstreamRequest(ctx, "POST", target, headers, data)
 
-	httpReq, err := httpx.NewJSONRequest(ctx, http.MethodPost, url, data, headers)
+	httpReq, err := httpx.NewJSONRequest(ctx, http.MethodPost, target, data, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -250,13 +252,14 @@ func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest
 		return nil, err
 	}
 	observability.RecordHTTPResponseMeta(ctx, resp)
+	if resp.StatusCode != http.StatusOK {
+		body, _ := httpx.ReadAllLimit(resp, 1<<20)
+		observability.RecordHTTPResponseError(ctx, resp, body)
+		return nil, &UpstreamStatusError{StatusCode: resp.StatusCode, Body: body}
+	}
 	body, err := httpx.ReadAll(resp)
 	if err != nil {
 		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		observability.RecordHTTPResponseError(ctx, resp, body)
-		return nil, &UpstreamStatusError{StatusCode: resp.StatusCode, Body: body}
 	}
 
 	var responseJSON map[string]any
@@ -264,21 +267,35 @@ func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest
 		return nil, err
 	}
 	observability.RecordUpstreamResponseBody(ctx, responseJSON, false)
+	if failure := upstreamerr.FromGooglePayload(responseJSON); failure != nil {
+		return nil, &UpstreamStatusError{StatusCode: failure.StatusCode, Body: failure.Body}
+	}
 
 	embeddings, _ := responseJSON["embeddings"].([]any)
 	if len(embeddings) != len(inputs) {
 		return nil, fmt.Errorf("Upstream returned an unexpected number of embeddings")
 	}
-	logging.Default.Log(ctx, logging.Info, fmt.Sprintf("向量生成请求完成，返回 %d 个向量", len(embeddings)),
-		"key", redact.KeyID(c.APIKey), "model", modelName)
-
 	embeddingData := make([]EmbeddingData, 0, len(embeddings))
+	base64Format := request.EncodingFormat == "base64"
 	for i, item := range embeddings {
 		itemMap, _ := item.(map[string]any)
 		values, _ := itemMap["values"].([]any)
+		if len(values) == 0 {
+			return nil, fmt.Errorf("upstream embedding %d has no values", i)
+		}
 		var embedding any = values
-		if request.EncodingFormat == "base64" {
-			embedding = encodeBase64Float32(values)
+		if base64Format {
+			encoded, err := encodeBase64Float32(values)
+			if err != nil {
+				return nil, fmt.Errorf("upstream embedding %d: %w", i, err)
+			}
+			embedding = encoded
+		} else {
+			for _, value := range values {
+				if _, ok := value.(float64); !ok {
+					return nil, fmt.Errorf("upstream embedding %d has a non-numeric value", i)
+				}
+			}
 		}
 		embeddingData = append(embeddingData, EmbeddingData{
 			Object:    "embedding",
@@ -286,6 +303,8 @@ func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest
 			Index:     i,
 		})
 	}
+	logging.Default.Log(ctx, logging.Info, fmt.Sprintf("向量生成请求完成，返回 %d 个向量", len(embeddings)),
+		"key", redact.KeyID(c.APIKey), "model", modelName)
 
 	// Gemini 不返回 embedding 的 token 用量，保持与 Python 相同的零值。
 	return &EmbeddingResponse{
@@ -309,13 +328,17 @@ func (e *UpstreamStatusError) Error() string {
 func (e *UpstreamStatusError) Code() int { return e.StatusCode }
 
 // encodeBase64Float32 对应 base64.b64encode(struct.pack(f"<{n}f", *values))。
-func encodeBase64Float32(values []any) string {
+func encodeBase64Float32(values []any) (string, error) {
 	buf := make([]byte, 4*len(values))
 	for i, value := range values {
-		f, _ := value.(float64)
-		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(float32(f)))
+		f, ok := value.(float64)
+		n := float32(f)
+		if !ok || math.IsInf(float64(n), 0) {
+			return "", fmt.Errorf("component %d is not a finite float32", i)
+		}
+		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(n))
 	}
-	return base64.StdEncoding.EncodeToString(buf)
+	return base64.StdEncoding.EncodeToString(buf), nil
 }
 
 // vectorBody 对应 _vector_body：请求体必须是含非空 model 的 JSON 对象。

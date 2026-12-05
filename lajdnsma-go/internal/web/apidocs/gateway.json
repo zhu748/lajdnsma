@@ -4905,6 +4905,15 @@
         "operationId": "get_runtime_data_api_runtime_data_get",
         "parameters": [
           {
+            "name": "instance_id",
+            "in": "query",
+            "required": false,
+            "description": "Instance that issued the cursor. A different instance returns all retained records.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "after",
             "in": "query",
             "required": false,
@@ -4979,6 +4988,15 @@
         "description": "Bounded incremental feed with restart and eviction detection.",
         "operationId": "get_logs_api_logs_get",
         "parameters": [
+          {
+            "name": "instance_id",
+            "in": "query",
+            "required": false,
+            "description": "Feed instance that issued the cursor. A different instance returns all retained logs.",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "after",
             "in": "query",

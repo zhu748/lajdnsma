@@ -568,15 +568,12 @@ func (m *Manager) geminiRealStream(ctx context.Context, writer io.Writer, client
 	echoFilter := messages.NewEchoStreamFilter(prefillEcho)
 	finalReason := ""
 	toolCount := 0
+	var streamErr error
 	for {
 		chunk, err := stream.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
 		if err != nil {
-			errorLog(ctx, fmt.Sprintf("流式上游调用失败，模型=%s，错误=%s: %v", modelToCall, typeName(err), err))
-			writeErrorFrames(writer)
-			return nil
+			streamErr = err
+			break
 		}
 		candidates := core.GetSlice(chunk, "candidates")
 		if len(candidates) > 0 {
@@ -591,6 +588,19 @@ func (m *Manager) geminiRealStream(ctx context.Context, writer io.Writer, client
 			toolCount += countFunctionCalls(core.AsMap(candidates[0]))
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if tailText := echoFilter.FinalizeText(0); tailText != "" {
+		if _, err := io.WriteString(writer, buildOpenAIChunk(responseID, createdTS, request.Model, map[string]any{"content": tailText}, nil, nil, 1)); err != nil {
+			return err
+		}
+	}
+	if !errors.Is(streamErr, io.EOF) {
+		errorLog(ctx, fmt.Sprintf("流式上游调用失败，模型=%s，错误=%s: %v", modelToCall, typeName(streamErr), streamErr))
+		writeErrorFrames(writer)
+		return nil
+	}
 	if finalReason == "" {
 		errorLog(ctx, fmt.Sprintf(
 			"流式上游调用失败，模型=%s，错误=ValueError: Upstream stream ended without a finish reason",
@@ -601,11 +611,6 @@ func (m *Manager) geminiRealStream(ctx context.Context, writer io.Writer, client
 	}
 	if toolCount > 0 && finalReason == "stop" {
 		finalReason = "tool_calls"
-	}
-	if tailText := echoFilter.FinalizeText(0); tailText != "" {
-		if _, err := io.WriteString(writer, buildOpenAIChunk(responseID, createdTS, request.Model, map[string]any{"content": tailText}, nil, nil, 1)); err != nil {
-			return err
-		}
 	}
 	if _, err := io.WriteString(writer, createFinalChunk(request.Model, responseID, candidateCount, createdTS, nil, finalReason)); err != nil {
 		return err
