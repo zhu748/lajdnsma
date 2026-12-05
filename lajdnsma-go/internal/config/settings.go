@@ -30,6 +30,7 @@ type Settings struct {
 	DashboardSessionTTLDays int
 	AllowedOrigins          []string
 	AllowedOriginsStr       string
+	TrustedProxies          []string
 
 	KeyRotationStrategy         string
 	FakeStreaming               bool
@@ -123,6 +124,7 @@ func (s *Settings) Clone() *Settings {
 	c.BlockedModels = cloneStrings(s.BlockedModels)
 	c.WhitelistUserAgent = cloneStrings(s.WhitelistUserAgent)
 	c.AllowedOrigins = cloneStrings(s.AllowedOrigins)
+	c.TrustedProxies = cloneStrings(s.TrustedProxies)
 	c.PrefillFixModels = cloneStrings(s.PrefillFixModels)
 	c.PrefillFixExcludeModels = cloneStrings(s.PrefillFixExcludeModels)
 	c.MaxThinkingModelLevels = cloneMap(s.MaxThinkingModelLevels)
@@ -225,6 +227,7 @@ func Load() *Settings {
 			s.AllowedOrigins = append(s.AllowedOrigins, origin)
 		}
 	}
+	s.TrustedProxies = envCSVList("TRUSTED_PROXIES")
 	s.InvalidAPIKeys = envStr("INVALID_API_KEYS", "", false, false)
 	s.DisabledAPIKeys = envStr("DISABLED_API_KEYS", "", false, false)
 	s.FakeStreamingInterval = envFloat("FAKE_STREAMING_INTERVAL", 1.0, floatPtr(0.05), nil)

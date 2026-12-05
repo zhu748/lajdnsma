@@ -23,7 +23,7 @@ var VertexHandler func(ctx context.Context, httpReq *http.Request, req *core.Req
 
 // HandleAistudioChat 对应 chat_routes.aistudio_chat_completions：
 // 先做入参归一化（normalize_chat_messages / n=1），再走 chat_orchestrator。
-func (rt *Runtime) HandleAistudioChat(ctx context.Context, req *core.Request, httpReq *http.Request) (*ChatResult, error) {
+func (rt *Runtime) HandleAistudioChat(ctx context.Context, req *core.Request, _ *http.Request) (*ChatResult, error) {
 	if req == nil {
 		return detailResult(http.StatusBadRequest, "Request body is required"), nil
 	}
@@ -31,7 +31,7 @@ func (rt *Runtime) HandleAistudioChat(ctx context.Context, req *core.Request, ht
 	if invalid := normalizeChatInput(req); invalid != nil {
 		return invalid, nil
 	}
-	result, err := rt.aistudioChat(ctx, req, httpReq)
+	result, err := rt.aistudioChat(ctx, req)
 	result, err = finalizeChatResult(result, err)
 	// 对应 `if isinstance(response, dict) and response.get("error"): JSONResponse(response, 503)`
 	if err == nil && result != nil && result.Stream == nil && bodyHasError(result.Body) {
@@ -72,13 +72,10 @@ func normalizeChatInput(req *core.Request) *ChatResult {
 }
 
 // aistudioChat 对应 chat_orchestrator.handle_aistudio_chat_completion。
-func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request, httpReq *http.Request) (*ChatResult, error) {
+func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request) (*ChatResult, error) {
 	isGemini := req.IsGemini()
 	if isGemini && req.Payload == nil {
 		return detailResult(http.StatusBadRequest, "Gemini-format request requires a `payload` field"), nil
-	}
-	if limited := rt.protectFromAbuse(httpReq); limited != nil {
-		return limited, nil
 	}
 	cacheKey := buildRequestCacheKey(req, isGemini)
 	observability.RecordRequestParams(ctx, map[string]any{"cache_key_prefix": cacheKeyPrefix(cacheKey)})

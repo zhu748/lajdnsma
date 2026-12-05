@@ -674,3 +674,78 @@ func TestAistudioFiltersPrefillEchoAcrossStreamChunks(t *testing.T) {
 		t.Fatalf("prefill returned in stream: status=%d body=%s", status, body)
 	}
 }
+
+func TestNativeGeminiModelsForwardsPagination(t *testing.T) {
+	e := newEnv(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		if query.Get("pageSize") != "1" || query.Get("pageToken") != "opaque+/=" || query.Has("key") {
+			t.Errorf("unexpected upstream query: %v", query)
+		}
+		if r.Header.Get("X-Goog-Api-Key") != e.key {
+			t.Error("upstream request must carry the provider key")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"models":[{"name":"models/gemini-3-pro"}],"nextPageToken":"continue"}`)
+	}))
+	t.Cleanup(upstream.Close)
+	baseURL := gemini.BaseURL
+	gemini.BaseURL = upstream.URL
+	t.Cleanup(func() { gemini.BaseURL = baseURL })
+
+	status, _, body := e.do(t, http.MethodGet, "/gemini/v1beta/models?pageSize=1&pageToken=opaque%2B%2F%3D&key="+testPassword, nil, nil)
+	if status != http.StatusOK || core.GetString(decode(t, body), "nextPageToken") != "continue" {
+		t.Fatalf("native model page = %d %s", status, body)
+	}
+}
+
+func TestDailyRateLimitIsSharedAcrossBackendsAndProtocols(t *testing.T) {
+	e := newEnv(t)
+	config.Update(func(s *config.Settings) { s.MaxRequestsPerDayPerIP = 2 })
+	messages := map[string]any{
+		"model":    "gemini-2.5-flash",
+		"messages": []any{map[string]any{"role": "user", "content": "daily limit test"}},
+	}
+	if status, _, body := e.do(t, http.MethodPost, "/aistudio/chat/completions", messages, e.authed()); status != http.StatusOK {
+		t.Fatalf("AI Studio request = %d %s", status, body)
+	}
+	embedding := map[string]any{"model": "text-embedding-004", "input": "daily limit test"}
+	if status, _, body := e.do(t, http.MethodPost, "/v1/embeddings", embedding, e.authed()); status != http.StatusOK {
+		t.Fatalf("embedding request = %d %s", status, body)
+	}
+
+	for _, tc := range []struct {
+		path string
+		body map[string]any
+	}{
+		{"/vertex/chat/completions", messages},
+		{"/v1/responses", map[string]any{"model": "gemini-2.5-flash", "input": "daily limit test", "stream": true}},
+		{"/v1/messages", map[string]any{"model": "gemini-2.5-flash", "messages": messages["messages"]}},
+	} {
+		status, _, body := e.do(t, http.MethodPost, tc.path, tc.body, e.authed())
+		if status != http.StatusTooManyRequests || !strings.Contains(string(body), "Too many requests per day from this IP") {
+			t.Errorf("%s = %d %s", tc.path, status, body)
+		}
+	}
+}
+
+func TestTrustedProxySeparatesDailyLimitsByClient(t *testing.T) {
+	t.Setenv("TRUSTED_PROXIES", "127.0.0.1")
+	e := newEnv(t)
+	config.Update(func(s *config.Settings) { s.MaxRequestsPerDayPerIP = 1 })
+	input := map[string]any{"model": "text-embedding-004", "input": "proxy test"}
+	for _, tc := range []struct {
+		ip   string
+		want int
+	}{
+		{"203.0.113.1", http.StatusOK},
+		{"203.0.113.2", http.StatusOK},
+		{"203.0.113.1", http.StatusTooManyRequests},
+	} {
+		headers := e.authed()
+		headers["X-Forwarded-For"] = tc.ip
+		if status, _, body := e.do(t, http.MethodPost, "/v1/embeddings", input, headers); status != tc.want {
+			t.Errorf("client %s = %d, want %d: %s", tc.ip, status, tc.want, body)
+		}
+	}
+}

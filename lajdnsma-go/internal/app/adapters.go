@@ -71,40 +71,6 @@ func adaptResult(result *orchestrator.ChatResult, err error) (*handlers.Result, 
 // vertexManager 是进程级 Vertex 管理器（对应 Python 模块级 app_config/credential_manager）。
 var vertexManager = vertex.NewManager()
 
-// NewVertexRuntime 返回 Vertex 直连适配器（实现 handlers.VertexRuntime）。
-func NewVertexRuntime() handlers.VertexRuntime {
-	return &vertexRuntime{mgr: vertexManager}
-}
-
-// VertexManager 暴露管理器（面板更新凭证时需要）。
-func VertexManager() *vertex.Manager { return vertexManager }
-
-type vertexRuntime struct {
-	mgr *vertex.Manager
-}
-
-func (v *vertexRuntime) Enabled() bool { return v.mgr.Enabled() }
-
-func (v *vertexRuntime) ChatCompletions(ctx context.Context, httpReq *http.Request, req *core.Request, apiKey string) (*handlers.Result, error) {
-	result, err := v.mgr.ChatCompletions(ctx, httpReq, req, apiKey)
-	if err != nil {
-		return nil, err
-	}
-	if result == nil {
-		return &handlers.Result{StatusCode: http.StatusOK, ContentType: "application/json"}, nil
-	}
-	return &handlers.Result{
-		StatusCode:  result.StatusCode,
-		ContentType: result.ContentType,
-		Body:        result.Body,
-		Stream:      result.Stream,
-	}, nil
-}
-
-func (v *vertexRuntime) ListModels(ctx context.Context) (map[string]any, error) {
-	return vertex.ListModels(ctx, v.mgr)
-}
-
 // InitVertex 对应 init_vertex_ai：加载 Vertex 配置与凭证（失败只记日志，不阻塞启动）。
 func InitVertex(ctx context.Context) {
 	if err := vertexManager.ReloadConfig(); err != nil {

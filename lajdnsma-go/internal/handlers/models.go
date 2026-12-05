@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"lajdnsma-go/internal/core"
@@ -20,50 +21,59 @@ func (h *Handler) Models(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := h.settings()
-	path := r.URL.Path
-	available := gemini.GetAvailableModels()
-	whitelist := s.WhitelistModels
-	blocked := s.BlockedModels
-
-	switch {
-	case path == "/aistudio/models":
-		writeModelList(w, BuildAistudioModelList(available, whitelist, blocked))
+	switch r.URL.Path {
+	case "/aistudio/models":
+		writeModelList(w, BuildAistudioModelList(gemini.GetAvailableModels(), s.WhitelistModels, s.BlockedModels))
 		return
-	case path == "/vertex/models":
-		if h.deps.Vertex != nil && h.deps.Vertex.Enabled() {
-			models, err := h.deps.Vertex.ListModels(r.Context())
-			if err != nil {
-				WriteDetail(w, http.StatusInternalServerError, "An unexpected error occurred. Please try again later.")
-				return
-			}
-			WriteJSON(w, http.StatusOK, "application/json", mustJSON(models))
-			return
-		}
-		writeModelList(w, BuildAistudioModelList(available, whitelist, blocked))
+	case "/vertex/models":
+		h.vertexModels(w, r, false)
 		return
-	case path == "/claude/v1/models" || path == "/anthropic/v1/models":
-		list := available
-		if s.EnableVertex && h.deps.Vertex != nil {
-			if models, err := h.deps.Vertex.ListModels(r.Context()); err == nil {
-				if items := extractModelNames(models); len(items) > 0 {
-					list = items
-				}
-			}
+	case "/claude/v1/models", "/anthropic/v1/models":
+		if s.EnableVertex {
+			h.vertexModels(w, r, true)
+		} else {
+			h.claudeModels(w, gemini.GetAvailableModels())
 		}
-		writeModelList(w, buildClaudeModelList(list, whitelist, blocked, s.ClaudeModelAliases, s.ClaudeDefaultModel))
 		return
 	}
 
-	// /v1/models 与 /models：先嗅探 Gemini 原生，再嗅探 Claude，最后按配置。
 	if isGeminiNativeModelRequest(r) {
 		h.geminiNativeModels(w, r)
 		return
 	}
-	if isClaudeModelRequest(r) {
-		writeModelList(w, buildClaudeModelList(available, whitelist, blocked, s.ClaudeModelAliases, s.ClaudeDefaultModel))
+	claude := isClaudeModelRequest(r)
+	if s.EnableVertex {
+		h.vertexModels(w, r, claude)
 		return
 	}
-	writeModelList(w, BuildAistudioModelList(available, whitelist, blocked))
+	available := gemini.GetAvailableModels()
+	if claude {
+		h.claudeModels(w, available)
+		return
+	}
+	writeModelList(w, BuildAistudioModelList(available, s.WhitelistModels, s.BlockedModels))
+}
+
+func (h *Handler) claudeModels(w http.ResponseWriter, available []string) {
+	s := h.settings()
+	writeModelList(w, buildClaudeModelList(available, s.WhitelistModels, s.BlockedModels, s.ClaudeModelAliases, s.ClaudeDefaultModel))
+}
+
+func (h *Handler) vertexModels(w http.ResponseWriter, r *http.Request, claude bool) {
+	if h.deps.ListVertexModels == nil {
+		WriteDetail(w, http.StatusServiceUnavailable, "Vertex AI backend is not configured")
+		return
+	}
+	models, err := h.deps.ListVertexModels(r.Context())
+	if err != nil {
+		WriteDetail(w, http.StatusInternalServerError, "An unexpected error occurred. Please try again later.")
+		return
+	}
+	if claude {
+		h.claudeModels(w, extractModelNames(models))
+		return
+	}
+	writeModelList(w, models)
 }
 
 // GeminiNativeModels 处理 GET /v1beta/models、/gemini/v1beta/models、/gemini/v1/models（透传上游）。
@@ -80,7 +90,8 @@ func (h *Handler) geminiNativeModels(w http.ResponseWriter, r *http.Request) {
 		WriteDetail(w, http.StatusUnauthorized, "No valid API keys available.")
 		return
 	}
-	payload, err := gemini.NewClientForKey(key).ListNativeModels(r.Context(), key)
+	query := r.URL.Query()
+	payload, err := gemini.NewClientForKey(key).ListNativeModels(r.Context(), key, query.Get("pageSize"), query.Get("pageToken"))
 	if err != nil {
 		WriteDetail(w, http.StatusInternalServerError, "An unexpected error occurred. Please try again later.")
 		return
@@ -139,7 +150,7 @@ func buildClaudeModelList(available, whitelist, blocked []string, aliases map[st
 	for alias := range aliases {
 		aliasKeys = append(aliasKeys, alias)
 	}
-	sortStrings(aliasKeys)
+	slices.Sort(aliasKeys)
 	for _, alias := range aliasKeys {
 		if strings.Contains(alias, "*") {
 			continue
@@ -214,22 +225,13 @@ func toSet(values []string) map[string]bool {
 	return out
 }
 
-// sortStrings 是 sort.Strings 的本地包装（保持 import 精简）。
-func sortStrings(values []string) {
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && values[j] < values[j-1]; j-- {
-			values[j], values[j-1] = values[j-1], values[j]
-		}
-	}
-}
-
 // extractModelNames 从 Vertex 的模型列表响应里取出模型名。
 func extractModelNames(payload map[string]any) []string {
-	raw, _ := payload["models"].([]any)
+	raw := core.GetSlice(payload, "data")
 	out := make([]string, 0, len(raw))
 	for _, item := range raw {
 		entry, _ := item.(map[string]any)
-		name, _ := entry["name"].(string)
+		name := core.GetString(entry, "id")
 		name = stripModelsPrefix(name)
 		if name != "" {
 			out = append(out, name)

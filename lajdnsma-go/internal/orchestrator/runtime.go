@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,7 +17,6 @@ import (
 	"lajdnsma-go/internal/keypool"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/protocol/openai"
-	"lajdnsma-go/internal/ratelimit"
 	"lajdnsma-go/internal/retry"
 	"lajdnsma-go/internal/stats"
 )
@@ -35,8 +33,6 @@ type Runtime struct {
 	Safety          []config.SafetySetting
 	SafetyG2        []config.SafetySetting
 
-	limiter *ratelimit.Limiter
-
 	mu    sync.Mutex
 	tasks map[string]*processingTask
 }
@@ -51,7 +47,6 @@ func NewRuntime(keys *keypool.Pool, cacheMgr *cache.Manager, activeMgr *active.M
 		AvailableModels: models,
 		Safety:          standard,
 		SafetyG2:        g2,
-		limiter:         ratelimit.New(),
 		tasks:           map[string]*processingTask{},
 	}
 }
@@ -294,35 +289,6 @@ func (nilCacheStore) Store(string, any) {}
 // recordStats 对应 update_api_call_stats 的写入侧。
 func recordStats(apiKey, model string, tokens int64) {
 	stats.Default.Update(apiKey, model, tokens)
-}
-
-// clientHost 对应 _client_host：取客户端 IP。
-func clientHost(r *http.Request) string {
-	if r == nil {
-		return ""
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
-
-// protectFromAbuse 对应 protect_from_abuse：超过限额返回 429（detail 为 {"message": ...}）。
-func (rt *Runtime) protectFromAbuse(httpReq *http.Request) *ChatResult {
-	if rt.limiter == nil || httpReq == nil {
-		return nil
-	}
-	settings := config.Get()
-	path := ""
-	if httpReq.URL != nil {
-		path = httpReq.URL.Path
-	}
-	err := rt.limiter.Check(clientHost(httpReq), path, settings.MaxRequestsPerMinute, settings.MaxRequestsPerDayPerIP)
-	if err == nil {
-		return nil
-	}
-	return jsonResult(http.StatusTooManyRequests, map[string]any{"detail": map[string]any{"message": err.Error()}})
 }
 
 // emptyLimitResult 把 retry 的 (status, content-type, body) 转成 ChatResult。

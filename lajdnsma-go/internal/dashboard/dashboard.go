@@ -70,10 +70,11 @@ type Deps struct {
 
 // Handler 是面板 API 的处理器集合。
 type Handler struct {
-	keyUpdateMu sync.Mutex
-	deps        Deps
-	progress    *testProgress
-	deploy      *deployInfo
+	keyUpdateMu        sync.Mutex
+	credentialUpdateMu sync.Mutex
+	deps               Deps
+	progress           *testProgress
+	deploy             *deployInfo
 }
 
 // New 创建面板 Handler。Keys 为 nil 时创建一个空池，避免端点 panic。

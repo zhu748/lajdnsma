@@ -186,26 +186,20 @@ func (h *Handler) refreshAvailableModels(ctx context.Context, keys []string,
 		keyID := strings.TrimPrefix(redact.KeyHexID(key), "key#")
 		logging.Infof(ctx, formatMessage(probeMsg, "key_id", keyID))
 
-		var models []string
+		var err error
 		if h.deps.RefreshModels != nil {
-			if err := h.deps.RefreshModels(ctx, []string{key}); err != nil {
-				logging.Warnf(ctx, formatMessage(errorMsg, "error", err.Error()))
-				return
-			}
-			models = gemini.GetAvailableModels()
+			err = h.deps.RefreshModels(ctx, []string{key})
 		} else {
-			allModels, err := gemini.NewClient().ListAvailableModels(ctx, key)
-			if err != nil {
-				logging.Warnf(ctx, formatMessage(errorMsg, "error", err.Error()))
+			err = gemini.NewClientForKey(key).RefreshModels(ctx, key)
+		}
+		if err != nil {
+			logging.Warnf(ctx, formatMessage(errorMsg, "error", err.Error()))
+			if ctx.Err() != nil {
 				return
 			}
-			cleaned := make([]string, 0, len(allModels))
-			for _, model := range allModels {
-				cleaned = append(cleaned, strings.ReplaceAll(model, "models/", ""))
-			}
-			gemini.SetAvailableModels(cleaned)
-			models = cleaned
+			continue
 		}
+		models := gemini.GetAvailableModels()
 		if len(models) > 0 {
 			logging.Infof(ctx, formatMessage(successMsg, "count", strconv.Itoa(len(models))))
 			return
@@ -253,12 +247,7 @@ func (h *Handler) updateSearchMode(ctx context.Context, value any) (map[string]a
 	}
 	config.Update(func(s *config.Settings) { s.Search.SearchMode = parsed })
 	logging.Infof(ctx, fmt.Sprintf("联网搜索模式已更新为：%s", pyBool(parsed)))
-	h.resetKeyStack()
-	h.refreshAvailableModels(ctx, h.keys().Keys(),
-		"使用API密钥 key#{key_id} 刷新可用模型列表",
-		"可用模型列表已更新，当前模型数量：{count}",
-		"没有可用的API密钥，无法刷新可用模型列表",
-		"")
+
 	return nil, nil
 }
 
@@ -313,6 +302,8 @@ func (h *Handler) updateGoogleCredentialsJSON(ctx context.Context, value any) (m
 	if err != nil {
 		return nil, httpError(http.StatusUnprocessableEntity, err.Error())
 	}
+	h.credentialUpdateMu.Lock()
+	defer h.credentialUpdateMu.Unlock()
 	if err := h.deps.ReplaceCredentials(prepared); err != nil {
 		return nil, err
 	}

@@ -7,10 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"sync"
+	"time"
 
 	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/stealth"
@@ -22,11 +21,18 @@ type modelsConfig struct {
 	VertexExpressModels []string
 }
 
-// modelsCacheState 对应 _model_cache + _cache_lock。
-var modelsCacheState = struct {
+type modelCatalog struct {
 	sync.Mutex
-	cache *modelsConfig
-}{}
+	url     string
+	models  *modelsConfig
+	loading *modelLoad
+}
+
+type modelLoad struct {
+	url    string
+	done   chan struct{}
+	result *modelsConfig
+}
 
 // validateModelsPayload 对应 _validate_models_payload：
 // 校验远程模型配置 JSON 结构，合法返回空串，否则返回错误说明。
@@ -47,11 +53,6 @@ func validateModelsPayload(data any) string {
 	return ""
 }
 
-// modelsConfigURL 对应 MODELS_CONFIG_URL 的解析顺序。
-func (m *Manager) modelsConfigURL() string {
-	return m.Config().ModelsConfigURL
-}
-
 // stringList 把 []any 转成 []string（跳过非字符串项）。
 func stringList(value any) []string {
 	items, ok := value.([]any)
@@ -67,141 +68,103 @@ func stringList(value any) []string {
 	return out
 }
 
-// fetchAndParseModelsConfig 对应 fetch_and_parse_models_config：
-// 拉取并解析远程模型配置 JSON；失败时返回 nil（避免误覆写已有缓存）。
-func (m *Manager) fetchAndParseModelsConfig(ctx context.Context) *modelsConfig {
-	modelsConfigURL := m.modelsConfigURL()
-	if modelsConfigURL == "" {
-		errorLog(ctx, "未配置模型配置地址 MODELS_CONFIG_URL")
+func fetchModelsPage(ctx context.Context, address string) (*modelsConfig, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := httpx.Do(ctx, req, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := httpx.ReadAllLimit(resp, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncateText(string(raw), 200))
+	}
+	var data any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, fmt.Errorf("JSON 解析失败: %w", err)
+	}
+	if invalid := validateModelsPayload(data); invalid != "" {
+		return nil, fmt.Errorf("%s", invalid)
+	}
+	payload := data.(map[string]any)
+	models := &modelsConfig{
+		VertexModels:        stringList(payload["vertex_models"]),
+		VertexExpressModels: stringList(payload["vertex_express_models"]),
+	}
+	for i, name := range models.VertexExpressModels {
+		models.VertexExpressModels[i] = expressPrefix + name
+	}
+	return models, nil
+}
+
+func fetchModelsConfig(ctx context.Context, address string) *modelsConfig {
+	if address == "" {
 		return &modelsConfig{}
 	}
-
-	host := "unknown"
-	if parsed, err := url.Parse(modelsConfigURL); err == nil && parsed.Host != "" {
-		host = parsed.Host
-	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	host := modelsHost(address)
 	infoLog(ctx, fmt.Sprintf("正在从 %s 获取模型配置", host))
-
-	const maxRetries = 3
-	var fetched *modelsConfig
-	for retry := 0; retry < maxRetries; retry++ {
-		errorReason := ""
-		func() {
-			request, err := httpx.NewJSONRequest(ctx, http.MethodGet, modelsConfigURL, nil, nil)
-			if err != nil {
-				errorReason = fmt.Sprintf("HTTP请求失败: %v", err)
-				return
-			}
-			response, err := httpx.Do(ctx, request, 0)
-			if err != nil {
-				errorReason = fmt.Sprintf("HTTP请求失败: %v", err)
-				return
-			}
-			defer response.Body.Close()
-			raw, readErr := io.ReadAll(response.Body)
-			if readErr != nil {
-				errorReason = fmt.Sprintf("HTTP请求失败: %v", readErr)
-				return
-			}
-			if response.StatusCode < 200 || response.StatusCode >= 300 {
-				errorReason = fmt.Sprintf("获取/解析模型配置异常: HTTP %d: %s",
-					response.StatusCode, truncateText(string(raw), 200))
-				return
-			}
-			var data any
-			if err := json.Unmarshal(raw, &data); err != nil {
-				errorReason = fmt.Sprintf("JSON解析失败: %v", err)
-				return
-			}
-			validationError := validateModelsPayload(data)
-			if validationError == "" {
-				asDict := data.(map[string]any)
-				vertexModels := stringList(asDict["vertex_models"])
-				expressModels := stringList(asDict["vertex_express_models"])
-				prefixed := make([]string, 0, len(expressModels))
-				for _, name := range expressModels {
-					prefixed = append(prefixed, expressPrefix+name)
-				}
-				infoLog(ctx, fmt.Sprintf(
-					"成功获取和解析模型配置。找到 %d 个标准模型和 %d 个Express模型。",
-					len(vertexModels), len(expressModels),
-				))
-				fetched = &modelsConfig{VertexModels: vertexModels, VertexExpressModels: prefixed}
-				return
-			}
-			errorReason = validationError
-		}()
-		if fetched != nil {
-			return fetched
+	for attempt := 1; attempt <= 3 && ctx.Err() == nil; attempt++ {
+		models, err := fetchModelsPage(ctx, address)
+		if err == nil {
+			return models
 		}
-
-		errorLog(ctx, fmt.Sprintf("%s (%d/%d)", errorReason, retry+1, maxRetries))
-		if retry < maxRetries-1 {
-			delay := stealth.FullJitterBackoff(retry+1, 1.0, 4.0)
-			infoLog(ctx, fmt.Sprintf("将在%.2f秒后重试...", delay))
-			if err := replaySleep(ctx, secondsDuration(delay)); err != nil {
-				return nil
-			}
+		warnLog(ctx, fmt.Sprintf("获取 Vertex 模型配置失败 (%d/3): %v", attempt, err))
+		if attempt == 3 || replaySleep(ctx, secondsDuration(stealth.FullJitterBackoff(attempt, 1, 4))) != nil {
+			break
 		}
 	}
-
-	errorLog(ctx, fmt.Sprintf("模型配置在 %d 次尝试后仍然失败，放弃刷新", maxRetries))
 	return nil
 }
 
-// getModelsConfig 对应 get_models_config：
-// 返回缓存的 Vertex 模型配置；首次为空时尝试拉取，失败则回退空结构。
-func (m *Manager) getModelsConfig(ctx context.Context) *modelsConfig {
-	modelsCacheState.Lock()
-	defer modelsCacheState.Unlock()
-	if modelsCacheState.cache == nil {
-		infoLog(ctx, "模型缓存为空，正在获取配置")
-		modelsCacheState.cache = m.fetchAndParseModelsConfig(ctx)
-		if modelsCacheState.cache == nil {
-			warnLog(ctx, "模型配置获取或解析失败，使用默认空配置")
-			modelsCacheState.cache = &modelsConfig{}
+// loadModelsConfig avoids holding the catalog lock while waiting for the
+// upstream. Ordinary reads can still use the last valid catalog during refresh.
+func (m *Manager) loadModelsConfig(ctx context.Context, refresh bool) *modelsConfig {
+	address := m.Config().ModelsConfigURL
+	catalog := &m.models
+	catalog.Lock()
+	if !refresh && catalog.url == address && catalog.models != nil {
+		models := catalog.models
+		catalog.Unlock()
+		return models
+	}
+	if pending := catalog.loading; pending != nil && pending.url == address {
+		catalog.Unlock()
+		select {
+		case <-pending.done:
+			return pending.result
+		case <-ctx.Done():
+			return nil
 		}
 	}
-	return modelsCacheState.cache
-}
+	load := &modelLoad{url: address, done: make(chan struct{})}
+	catalog.loading = load
+	catalog.Unlock()
 
-// getVertexModels 对应 get_vertex_models。
-func (m *Manager) getVertexModels(ctx context.Context) []string {
-	config := m.getModelsConfig(ctx)
-	if config == nil {
-		return nil
+	load.result = fetchModelsConfig(ctx, address)
+
+	catalog.Lock()
+	if catalog.loading == load {
+		catalog.loading = nil
+		if load.result != nil {
+			catalog.url, catalog.models = address, load.result
+		}
 	}
-	return config.VertexModels
+	close(load.done)
+	catalog.Unlock()
+	return load.result
 }
 
-// getVertexExpressModels 对应 get_vertex_express_models。
-func (m *Manager) getVertexExpressModels(ctx context.Context) []string {
-	config := m.getModelsConfig(ctx)
-	if config == nil {
-		return nil
-	}
-	return config.VertexExpressModels
-}
-
-// RefreshModelsConfigCache 对应 refresh_models_config_cache：
-// 强制刷新模型配置缓存，失败时保留旧缓存并返回 false。
+// RefreshModelsConfigCache refreshes the current source, preserving the last
+// valid catalog if the refresh fails.
 func (m *Manager) RefreshModelsConfigCache(ctx context.Context) bool {
-	infoLog(ctx, "正在刷新模型配置缓存")
-	modelsCacheState.Lock()
-	defer modelsCacheState.Unlock()
-	newConfig := m.fetchAndParseModelsConfig(ctx)
-	if newConfig != nil {
-		modelsCacheState.cache = newConfig
-		infoLog(ctx, "模型配置缓存刷新成功")
-		return true
-	}
-	errorLog(ctx, "模型配置缓存刷新失败")
-	return false
-}
-
-// resetModelsCache 清空缓存（测试用）。
-func resetModelsCache() {
-	modelsCacheState.Lock()
-	defer modelsCacheState.Unlock()
-	modelsCacheState.cache = nil
+	return m.loadModelsConfig(ctx, true) != nil
 }

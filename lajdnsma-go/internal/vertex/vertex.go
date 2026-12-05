@@ -30,6 +30,7 @@ type Manager struct {
 	cfg         Config
 	credentials *CredentialManager
 	clients     *clientPool
+	models      modelCatalog
 }
 
 // NewManager 对应模块导入期的初始化（构造配置视图、凭证管理器与客户端池）。

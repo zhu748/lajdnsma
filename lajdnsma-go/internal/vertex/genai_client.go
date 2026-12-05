@@ -144,11 +144,11 @@ func (c *vertexClient) requestHeaders(stream bool) map[string]string {
 }
 
 // refreshToken 刷新服务账号令牌（对应 google-auth 在 401 时的自动重取）。
-func (c *vertexClient) refreshToken(ctx context.Context) error {
+func (c *vertexClient) refreshToken(ctx context.Context, rejected string) error {
 	if c.credential == nil {
 		return fmt.Errorf("no credential to refresh")
 	}
-	token, err := refreshAuth(ctx, c.credential)
+	token, err := refreshAuthAfter(ctx, c.credential, rejected)
 	if err != nil {
 		return err
 	}
@@ -163,18 +163,20 @@ func (c *vertexClient) refreshToken(ctx context.Context) error {
 
 // doRequest 发送一次上游请求；服务账号模式遇到 401 时刷新令牌重试一次。
 func (c *vertexClient) doRequest(ctx context.Context, target string, body map[string]any, stream bool) (*http.Response, error) {
+	var sentToken string
 	send := func() (*http.Response, error) {
 		// 对应 google-auth 在发请求前自动获取令牌：池内新客户端可能还没有令牌。
 		c.mu.Lock()
 		needToken := !c.express && c.token == "" && c.credential != nil
 		c.mu.Unlock()
 		if needToken {
-			if err := c.refreshToken(ctx); err != nil {
+			if err := c.refreshToken(ctx, ""); err != nil {
 				return nil, err
 			}
 		}
 		c.mu.Lock()
 		headers := c.requestHeaders(stream)
+		sentToken = c.token
 		c.mu.Unlock()
 		observability.RecordUpstreamRequest(ctx, http.MethodPost, target, headers, body)
 		req, err := httpx.NewJSONRequest(ctx, http.MethodPost, target, body, headers)
@@ -191,7 +193,7 @@ func (c *vertexClient) doRequest(ctx context.Context, target string, body map[st
 	if resp.StatusCode == http.StatusUnauthorized && !c.express && c.credential != nil {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		resp.Body.Close()
-		if refreshErr := c.refreshToken(ctx); refreshErr != nil {
+		if refreshErr := c.refreshToken(ctx, sentToken); refreshErr != nil {
 			return nil, refreshErr
 		}
 		return send()
@@ -207,14 +209,10 @@ func (c *vertexClient) generateContent(ctx context.Context, model string, body m
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 	observability.RecordHTTPResponseMeta(ctx, resp)
-	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamBodyBytes+1))
+	payload, err := httpx.ReadAllLimit(resp, maxUpstreamBodyBytes)
 	if err != nil {
 		return nil, err
-	}
-	if len(payload) > maxUpstreamBodyBytes {
-		return nil, fmt.Errorf("upstream response exceeds size limit")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		observability.RecordHTTPResponseError(ctx, resp, payload)
@@ -273,9 +271,8 @@ func (c *vertexClient) generateContentStream(ctx context.Context, model string, 
 	}
 	observability.RecordHTTPResponseMeta(ctx, resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		payload, _ := httpx.ReadAllLimit(resp, 1<<20)
 		observability.RecordHTTPResponseError(ctx, resp, payload)
-		resp.Body.Close()
 		return nil, &upstreamHTTPError{StatusCode: resp.StatusCode, Body: truncateText(string(payload), 1024)}
 	}
 	return &vertexStream{body: resp.Body, reader: httpx.NewSSEReader(resp.Body), ctx: ctx, attempt: attempt}, nil

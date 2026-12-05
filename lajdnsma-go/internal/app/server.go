@@ -9,7 +9,7 @@ import (
 	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/handlers"
 	"lajdnsma-go/internal/observability"
-	"lajdnsma-go/internal/ratelimit"
+	"lajdnsma-go/internal/vertex"
 	"lajdnsma-go/internal/web"
 )
 
@@ -45,8 +45,9 @@ func BuildHandler(application *App) http.Handler {
 		Config:  config.Get,
 		Keys:    application.Keys,
 		Runtime: NewRuntime(application),
-		Vertex:  NewVertexRuntime(),
-		Limiter: ratelimit.New(),
+		ListVertexModels: func(ctx context.Context) (map[string]any, error) {
+			return vertex.ListModels(ctx, vertexManager)
+		},
 	})
 
 	settings := config.Get()

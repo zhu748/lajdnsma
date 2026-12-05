@@ -234,14 +234,10 @@ func (m *Manager) callOpenAIChatCompletion(ctx context.Context, httpClient *http
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
 	observability.RecordHTTPResponseMeta(ctx, response)
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxUpstreamBodyBytes+1))
+	raw, err := httpx.ReadAllLimit(response, maxUpstreamBodyBytes)
 	if err != nil {
 		return nil, err
-	}
-	if len(raw) > maxUpstreamBodyBytes {
-		return nil, errors.New("upstream response exceeds size limit")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		observability.RecordHTTPResponseError(ctx, response, raw)
@@ -360,7 +356,7 @@ func (m *Manager) openaiTrueStreamGenerator(ctx context.Context, writer io.Write
 	defer response.Body.Close()
 	observability.RecordHTTPResponseMeta(ctx, response)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		raw, _ := io.ReadAll(io.LimitReader(response.Body, maxUpstreamBodyBytes))
+		raw, _ := httpx.ReadAllLimit(response, 1<<20)
 		observability.RecordHTTPResponseError(ctx, response, raw)
 		attempt.Finish(ctx, &upstreamHTTPError{StatusCode: response.StatusCode, Body: truncateText(string(raw), 1024)})
 		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(string(raw), 1024)))

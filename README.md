@@ -234,8 +234,9 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 ### 速率限制配置
 
 - `MAX_RETRY_NUM` - 请求时的最大总轮询key数，默认为15
-- `MAX_REQUESTS_PER_MINUTE` - 每分钟最大请求数，默认为30
-- `MAX_REQUESTS_PER_DAY_PER_IP` - 每天每个IP最大请求数，默认为600
+- `MAX_REQUESTS_PER_MINUTE` 为每个 IP、每类生成或向量接口的分钟额度，默认 30。同类接口的别名共用额度。
+- `MAX_REQUESTS_PER_DAY_PER_IP` 为每个 IP 的日额度，默认 600。生成、向量、AI Studio 和 Vertex 共用计数。
+- `TRUSTED_PROXIES` 接受用英文逗号分隔的反向代理 IP 或 CIDR。仅当连接来自受信任代理时才根据 `X-Forwarded-For` 识别客户端。默认按直接连接的 IP 计数。
 - `API_KEY_DAILY_LIMIT` - 每个API密钥每天使用限制，默认为100
 
 ### 模型过滤配置

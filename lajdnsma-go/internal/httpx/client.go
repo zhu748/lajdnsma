@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -44,7 +46,20 @@ func NewClient() *http.Client {
 		ReadBufferSize:        64 << 10,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 	}
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: tr, CheckRedirect: sameOriginRedirect}
+}
+
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 upstream redirects")
+	}
+	origin := via[0].URL
+	if req.URL.Scheme != origin.Scheme || !strings.EqualFold(req.URL.Host, origin.Host) {
+		// In particular, net/http's default redirect policy does not strip
+		// provider-specific API-key headers.
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 // ErrIdleTimeout 表示流式读取在 ReadTimeout 内没有收到任何数据。
@@ -57,6 +72,7 @@ type idleBody struct {
 	timeout  time.Duration
 	timedOut atomic.Bool
 	once     sync.Once
+	closeErr error
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
@@ -74,8 +90,9 @@ func (b *idleBody) Close() error {
 	b.once.Do(func() {
 		b.timer.Stop()
 		b.cancel()
+		b.closeErr = b.rc.Close()
 	})
-	return b.rc.Close()
+	return b.closeErr
 }
 
 // Do 发送请求并返回响应；响应体在 idleTimeout 内无数据时自动取消。
@@ -100,26 +117,58 @@ func DoWithClient(ctx context.Context, client *http.Client, req *http.Request, i
 		cancel()
 	})
 	resp.Body = ib
-	// 请求显式发送了 Accept-Encoding，Transport 不会自动解压。
+	// Requests that set Accept-Encoding explicitly need manual decompression.
+	var decoder io.ReadCloser
 	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
 	case "gzip":
-		zr, err := gzip.NewReader(ib)
-		if err == nil {
-			resp.Body = &readCloser{Reader: zr, closer: ib, idle: ib}
-		}
+		decoder, err = gzip.NewReader(ib)
 	case "deflate":
-		resp.Body = &readCloser{Reader: flate.NewReader(ib), closer: ib, idle: ib}
+		decoder, err = newDeflateReader(ib)
+	}
+	if err != nil {
+		ib.Close()
+		return nil, fmt.Errorf("decode upstream response: %w", err)
+	}
+	if decoder != nil {
+		resp.Body = &decodedBody{decoder: decoder, idle: ib}
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Del("Content-Length")
+		resp.ContentLength = -1
+		resp.Uncompressed = true
 	}
 	return resp, nil
 }
 
-type readCloser struct {
-	io.Reader
-	closer io.Closer
-	idle   *idleBody
+func newDeflateReader(r io.Reader) (io.ReadCloser, error) {
+	buffered := bufio.NewReader(r)
+	header, err := buffered.Peek(2)
+	if err != nil {
+		return nil, err
+	}
+	// HTTP deflate uses a zlib wrapper. Some servers send raw DEFLATE.
+	if header[0]&0x0f == 8 && header[0]>>4 <= 7 && (int(header[0])*256+int(header[1]))%31 == 0 {
+		return zlib.NewReader(buffered)
+	}
+	return flate.NewReader(buffered), nil
 }
 
-func (r *readCloser) Close() error { return r.closer.Close() }
+type decodedBody struct {
+	decoder  io.ReadCloser
+	idle     *idleBody
+	once     sync.Once
+	closeErr error
+}
+
+func (b *decodedBody) Read(buf []byte) (int, error) {
+	return b.decoder.Read(buf)
+}
+
+func (b *decodedBody) Close() error {
+	b.once.Do(func() {
+		b.closeErr = errors.Join(b.idle.Close(), b.decoder.Close())
+	})
+	return b.closeErr
+}
 
 // IsIdleTimeout 判断错误链中是否包含读空闲超时。
 func IsIdleTimeout(err error) bool {
@@ -139,7 +188,7 @@ func findIdleBody(r io.Reader) *idleBody {
 	switch v := r.(type) {
 	case *idleBody:
 		return v
-	case *readCloser:
+	case *decodedBody:
 		return v.idle
 	}
 	return nil
@@ -244,10 +293,24 @@ func parseSSEObject(data []byte) map[string]any {
 	return obj
 }
 
-// ReadAll 读取并关闭响应体。
+// MaxResponseBytes limits buffered upstream responses after decompression.
+const MaxResponseBytes = 64 << 20
+
+var ErrResponseTooLarge = errors.New("upstream response exceeds size limit")
+
+// ReadAll reads and closes a response body using the default byte limit.
 func ReadAll(resp *http.Response) ([]byte, error) {
+	return ReadAllLimit(resp, MaxResponseBytes)
+}
+
+// ReadAllLimit reads and closes a response body, rejecting oversized responses.
+func ReadAllLimit(resp *http.Response, maxBytes int64) ([]byte, error) {
 	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if int64(len(body)) > maxBytes {
+		return nil, ErrResponseTooLarge
+	}
+	return body, err
 }
 
 // NewJSONRequest 构造带 JSON 体的 POST 请求。

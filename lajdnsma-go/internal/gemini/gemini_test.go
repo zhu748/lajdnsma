@@ -726,73 +726,65 @@ func TestStreamChatEchoFilter(t *testing.T) {
 
 // ---- (5) 模型列表 ----
 
-func TestListAvailableModels(t *testing.T) {
-	var gotPath, gotKey, gotMethod string
+func TestRefreshModelsPaginatesAndPublishesAtomically(t *testing.T) {
+	const nextPage = "page +/=2"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotKey, gotMethod = r.URL.RequestURI(), r.Header.Get("x-goog-api-key"), r.Method
+		if r.Method != http.MethodGet || r.URL.Path != "/v1beta/models" {
+			t.Errorf("unexpected model request: %s %s", r.Method, r.URL.Path)
+		}
+		key := r.Header.Get("X-Goog-Api-Key")
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.5-flash"},{"name":"models/gemini-3-pro-preview"},{"name":"models/gemini-embedding-001"},{"name":"models/text-embedding-004"}],"nextPageToken":"tok"}`))
+		switch r.URL.Query().Get("pageToken") {
+		case "":
+			_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.5-flash"}],"nextPageToken":"page +/=2"}`))
+		case nextPage:
+			switch key {
+			case "bad":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":{"code":403,"message":"invalid key","status":"PERMISSION_DENIED"}}`))
+			case "loop":
+				_, _ = w.Write([]byte(`{"models":[],"nextPageToken":"page +/=2"}`))
+			default:
+				_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.5-flash"},{"name":"models/gemini-3-pro"},{"name":"models/gemini-embedding-001"}]}`))
+			}
+		default:
+			t.Errorf("unexpected page token %q", r.URL.RawQuery)
+			http.Error(w, "unexpected page", http.StatusBadRequest)
+		}
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	withBaseURL(t, srv)
 	oldExtra := ExtraModels
+	oldCatalog := availableModels.Load()
 	ExtraModels = []string{"custom-model-x", "models/legacy-y"}
-	t.Cleanup(func() { ExtraModels = oldExtra })
-
-	withSettings(t, func(s *config.Settings) { s.Search.SearchMode = true })
-	models, err := NewClient().ListAvailableModels(context.Background(), "mk")
-	if err != nil {
-		t.Fatalf("ListAvailableModels: %v", err)
-	}
-	if gotMethod != http.MethodGet || gotPath != "/v1beta/models" || gotKey != "mk" {
-		t.Errorf("method=%s path=%q key=%q", gotMethod, gotPath, gotKey)
-	}
-	want := []string{
-		"gemini-2.5-flash", "gemini-2.5-flash-search",
-		"gemini-3-pro-preview", "gemini-3-pro-preview-search",
-		"gemini-embedding-001", "text-embedding-004",
-		"custom-model-x", "legacy-y",
-	}
-	if strings.Join(models, ",") != strings.Join(want, ",") {
-		t.Errorf("models = %v, want %v", models, want)
-	}
-
-	// 联网搜索关闭 → 不生成 -search 别名
+	t.Cleanup(func() {
+		ExtraModels = oldExtra
+		availableModels.Store(oldCatalog)
+	})
 	withSettings(t, func(s *config.Settings) { s.Search.SearchMode = false })
-	models, err = NewClient().ListAvailableModels(context.Background(), "mk")
-	if err != nil {
-		t.Fatalf("ListAvailableModels: %v", err)
+
+	client := NewClient()
+	if err := client.RefreshModels(t.Context(), "mk"); err != nil {
+		t.Fatal(err)
 	}
-	for _, m := range models {
-		if strings.HasSuffix(m, "-search") {
-			t.Errorf("unexpected -search alias without search mode: %s", m)
+	want := "gemini-2.5-flash,gemini-3-pro,gemini-embedding-001,custom-model-x,legacy-y"
+	if got := strings.Join(GetAvailableModels(), ","); got != want {
+		t.Fatalf("complete catalog = %s, want %s", got, want)
+	}
+
+	for _, key := range []string{"bad", "loop"} {
+		if err := client.RefreshModels(t.Context(), key); err == nil {
+			t.Fatalf("expected refresh failure for %s", key)
+		}
+		if got := strings.Join(GetAvailableModels(), ","); got != want {
+			t.Fatalf("refresh failure replaced catalog: %s", got)
 		}
 	}
 
-	// 原生列表返回上游原始 JSON
-	native, err := NewClient().ListNativeModels(context.Background(), "mk")
-	if err != nil || len(core.GetSlice(native, "models")) != 4 || core.GetString(native, "nextPageToken") != "tok" {
-		t.Errorf("ListNativeModels = %v, %v", native, err)
-	}
-
-	// 非 2xx → UpstreamError
-	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(403)
-		_, _ = w.Write([]byte(`{"error":{"code":403,"message":"API key not valid","status":"PERMISSION_DENIED"}}`))
-	})
-	_, err = NewClient().ListAvailableModels(context.Background(), "mk")
-	var ue *upstreamerr.UpstreamError
-	if !errors.As(err, &ue) || ue.StatusCode != 403 {
-		t.Fatalf("expected 403 UpstreamError, got %v", err)
-	}
-
-	SetAvailableModels(want)
-	if got := GetAvailableModels(); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("GetAvailableModels = %v", got)
-	}
-	want[0] = "mutated"
-	if GetAvailableModels()[0] != "gemini-2.5-flash" {
-		t.Errorf("SetAvailableModels must store a copy")
+	config.Update(func(s *config.Settings) { s.Search.SearchMode = true })
+	want = "gemini-2.5-flash,gemini-2.5-flash-search,gemini-3-pro,gemini-3-pro-search,gemini-embedding-001,custom-model-x,legacy-y"
+	if got := strings.Join(GetAvailableModels(), ","); got != want {
+		t.Fatalf("live search catalog = %s, want %s", got, want)
 	}
 }
 

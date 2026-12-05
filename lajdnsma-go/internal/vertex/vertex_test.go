@@ -13,9 +13,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -684,3 +688,98 @@ func TestExpressChatUsesPooledTransportAndLiveStreamingSettings(t *testing.T) {
 type vertexTestTransport func(*http.Request) (*http.Response, error)
 
 func (f vertexTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestModelCatalogKeepsServingDuringRefresh(t *testing.T) {
+	refreshStarted := make(chan struct{})
+	unblock := make(chan struct{})
+	var requests atomic.Int64
+	var done sync.Once
+	release := func() { done.Do(func() { close(unblock) }) }
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		model := "gemini-2.5-flash"
+		if requests.Add(1) > 1 {
+			close(refreshStarted)
+			select {
+			case <-unblock:
+			case <-r.Context().Done():
+				return
+			}
+			model = "gemini-3-pro"
+		}
+		_, _ = fmt.Fprintf(w, `{"vertex_models":[%q],"vertex_express_models":[]}`, model)
+	}))
+	t.Cleanup(upstream.Close)
+	defer release()
+	t.Setenv("VERTEX_MODELS_CONFIG_URL", upstream.URL)
+	manager := NewManager()
+
+	if got := manager.loadModelsConfig(t.Context(), false); got == nil || got.VertexModels[0] != "gemini-2.5-flash" {
+		t.Fatalf("initial catalog = %+v", got)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	finished := make(chan bool, 1)
+	go func() { finished <- manager.RefreshModelsConfigCache(ctx) }()
+	select {
+	case <-refreshStarted:
+	case <-ctx.Done():
+		t.Fatal("refresh did not start")
+	}
+
+	cached := make(chan *modelsConfig, 1)
+	go func() { cached <- manager.loadModelsConfig(ctx, false) }()
+	select {
+	case got := <-cached:
+		if got == nil || got.VertexModels[0] != "gemini-2.5-flash" {
+			t.Fatalf("catalog during refresh = %+v", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("catalog read was blocked by the refresh")
+	}
+	release()
+	if !<-finished {
+		t.Fatal("refresh failed")
+	}
+	if got := manager.loadModelsConfig(t.Context(), false); got == nil || got.VertexModels[0] != "gemini-3-pro" {
+		t.Fatalf("refreshed catalog = %+v", got)
+	}
+}
+
+func TestVertexUnauthorizedRefreshesRejectedToken(t *testing.T) {
+	_, privateKey := generateTestKey(t)
+	var tokenRequests atomic.Int64
+	var modelRequests atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			count := tokenRequests.Add(1)
+			_, _ = fmt.Fprintf(w, `{"access_token":"synthetic-%d","expires_in":3600}`, count)
+			return
+		}
+		count := modelRequests.Add(1)
+		if count == 1 || r.Header.Get("Authorization") != "Bearer synthetic-2" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`)
+	}))
+	t.Cleanup(upstream.Close)
+	cred := &Credential{
+		ProjectID:     "mock-project",
+		ClientEmail:   "test@example.invalid",
+		PrivateKeyPEM: privateKey,
+		TokenURI:      upstream.URL + "/token",
+	}
+	client := &vertexClient{
+		httpClient: upstream.Client(),
+		baseURL:    upstream.URL,
+		projectID:  cred.ProjectID,
+		location:   "global",
+		credential: cred,
+	}
+	if _, err := client.generateContent(t.Context(), "gemini-3-pro", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if tokenRequests.Load() != 2 || modelRequests.Load() != 2 {
+		t.Fatalf("token exchanges = %d, model calls = %d", tokenRequests.Load(), modelRequests.Load())
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"lajdnsma-go/internal/core"
@@ -18,24 +19,27 @@ func ListModels(ctx context.Context, m *Manager) (map[string]any, error) {
 	hasSACreds := credentialManager.GetTotalCredentials() > 0
 	hasExpressKey := len(m.Config().ExpressAPIKeys) > 0
 
-	rawVertexModels := m.getVertexModels(ctx)
-	rawExpressModels := m.getVertexExpressModels(ctx)
+	if !hasSACreds && !hasExpressKey {
+		return map[string]any{"object": "list", "data": []any{}}, nil
+	}
+	catalog := m.loadModelsConfig(ctx, false)
+	if catalog == nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return map[string]any{"object": "list", "data": []any{}}, nil
+	}
+	rawVertexModels := catalog.VertexModels
+	rawExpressModels := catalog.VertexExpressModels
 
 	allModelIDs := map[string]struct{}{}
-	switch {
-	case hasExpressKey && hasSACreds:
+	if hasSACreds {
 		for _, id := range rawVertexModels {
 			allModelIDs[id] = struct{}{}
 		}
+	}
+	if hasExpressKey {
 		for _, id := range rawExpressModels {
-			allModelIDs[id] = struct{}{}
-		}
-	case hasExpressKey:
-		for _, id := range rawExpressModels {
-			allModelIDs[id] = struct{}{}
-		}
-	case hasSACreds:
-		for _, id := range rawVertexModels {
 			allModelIDs[id] = struct{}{}
 		}
 	}
@@ -84,14 +88,14 @@ func ListModels(ctx context.Context, m *Manager) (map[string]any, error) {
 
 	for _, originalModelID := range sortedModelIDs {
 		currentDisplayPrefix := ""
-		isExpressModel := len(originalModelID) >= len(expressPrefix) && originalModelID[:len(expressPrefix)] == expressPrefix
+		isExpressModel := strings.HasPrefix(originalModelID, expressPrefix)
 		baseModelWithoutPrefix := originalModelID
 		if isExpressModel {
 			baseModelWithoutPrefix = originalModelID[len(expressPrefix):]
 		}
 
 		if !isExpressModel && hasSACreds {
-			if index := indexOfSubstring(originalModelID, experimentalMarker); index < 0 {
+			if !strings.Contains(originalModelID, experimentalMarker) {
 				currentDisplayPrefix = payPrefix
 			}
 		}
@@ -102,7 +106,7 @@ func ListModels(ctx context.Context, m *Manager) (map[string]any, error) {
 		}
 		appendModel(baseDisplayID, baseModelWithoutPrefix)
 
-		if len(baseModelWithoutPrefix) < 10 || baseModelWithoutPrefix[:10] != "gemini-2.0" {
+		if !strings.HasPrefix(baseModelWithoutPrefix, "gemini-2.0") {
 			addSuffixVariants(
 				[]string{"-search", "-encrypt", "-encrypt-full", "-auto"},
 				baseModelWithoutPrefix,
@@ -125,7 +129,7 @@ func ListModels(ctx context.Context, m *Manager) (map[string]any, error) {
 	if hasSACreds {
 		for _, baseModelIDForOpenAI := range rawVertexModels {
 			var displayModelID string
-			if indexOfSubstring(baseModelIDForOpenAI, experimentalMarker) >= 0 {
+			if strings.Contains(baseModelIDForOpenAI, experimentalMarker) {
 				displayModelID = baseModelIDForOpenAI + openAIDirectSuffix
 			} else {
 				displayModelID = payPrefix + baseModelIDForOpenAI + openAIDirectSuffix
@@ -144,17 +148,4 @@ func ListModels(ctx context.Context, m *Manager) (map[string]any, error) {
 		data = append(data, model)
 	}
 	return map[string]any{"object": "list", "data": data}, nil
-}
-
-// indexOfSubstring 返回子串位置（不存在返回 -1）。
-func indexOfSubstring(text, sub string) int {
-	if sub == "" {
-		return 0
-	}
-	for index := 0; index+len(sub) <= len(text); index++ {
-		if text[index:index+len(sub)] == sub {
-			return index
-		}
-	}
-	return -1
 }

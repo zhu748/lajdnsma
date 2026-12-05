@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | `app/api/route_runtime.py` | `runtime.go` | `init_router` 的全局变量改为 `Runtime` 字段；`verify_user_agent`、`get_cache`、`init_router` |
 | `app/api/chat_orchestrator.py` | `chat.go` + `runtime.go` | `handle_aistudio_chat_completion`；进行中任务注册 / 合流 / 等待在 `runtime.go` |
-| `app/api/orchestration_helpers.py` | `chat.go` | 路由入口的公共前置（格式校验、限流、缓存键、模型校验、缓存读取、合流判定、任务创建） |
+| `app/api/orchestration_helpers.py` | `chat.go` | 路由入口的公共前置（格式校验、缓存键、模型校验、缓存读取、合流判定、任务创建） |
 | `app/api/request_helpers.py` | `chat.go` + `runtime.go` | `ensure_model_available`、`wait_for_existing_task`（240s）、`build_request_cache_key` |
 | `app/utils/cache.py::generate_cache_key` | `cachekey.go` | 逐字段哈希（协议 / 模型 / 生成参数 / tools / 系统指令 / 消息窗口） |
 | `app/api/nonstream_handlers.py` | `nonstream.go` | 非流式请求循环、保活流生成器 |

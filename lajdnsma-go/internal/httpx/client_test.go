@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -126,13 +128,22 @@ func TestNewJSONRequestUnsupportedBody(t *testing.T) {
 
 func TestDoDecodesGzipAndDeflate(t *testing.T) {
 	const payload = "hello 压缩 world"
+	var wrapped bytes.Buffer
+	zw := zlib.NewWriter(&wrapped)
+	if _, err := zw.Write([]byte(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name     string
 		encoding string
 		body     []byte
 	}{
 		{"gzip", "gzip", gzipBytes(t, payload)},
-		{"deflate", "deflate", deflateBytes(t, payload)},
+		{"raw deflate", "deflate", deflateBytes(t, payload)},
+		{"zlib deflate", "deflate", wrapped.Bytes()},
 		{"gzip uppercase header", "GZIP", gzipBytes(t, payload)},
 		{"plain", "", []byte(payload)},
 	}
@@ -395,5 +406,63 @@ func TestSSEReaderRecoversAfterMalformedEvent(t *testing.T) {
 	}
 	if _, err := reader.Next(); err != io.EOF {
 		t.Fatalf("end of stream: %v", err)
+	}
+}
+
+func TestNewClientFollowsOnlySameOriginRedirects(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("cross-origin target should not receive the request")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(target.Close)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, "/same-origin", http.StatusFound)
+		case "/same-origin":
+			if got := r.Header.Get("X-Goog-Api-Key"); got != "local-test-key" {
+				t.Errorf("same-origin credential = %q", got)
+			}
+			http.Redirect(w, r, target.URL, http.StatusFound)
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+		}
+	}))
+	t.Cleanup(origin.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin.URL+"/start", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Goog-Api-Key", "local-test-key")
+	resp, err := DoWithClient(t.Context(), NewClient(), req, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Request.URL.Path != "/same-origin" {
+		t.Fatalf("redirect was not stopped at origin: %d %s", resp.StatusCode, resp.Request.URL)
+	}
+}
+
+func TestReadAllLimitCountsDecodedBytes(t *testing.T) {
+	const payload = "more than eight bytes"
+	compressed := gzipBytes(t, payload)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(compressed)
+	}))
+	t.Cleanup(server.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := Do(t.Context(), req, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, err := ReadAllLimit(resp, 8); body != nil || !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("body = %q, err = %v", body, err)
 	}
 }

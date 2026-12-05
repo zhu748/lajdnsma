@@ -97,3 +97,31 @@ func TestApplicationPersistsKeyBlocksAcrossRestart(t *testing.T) {
 		t.Fatal("禁用登记不应存储密钥明文")
 	}
 }
+
+func TestProbeKeysFindsCatalogWhenFirstKeyFails(t *testing.T) {
+	badKey := "AIzaSy" + strings.Repeat("X", 33)
+	goodKey := "AIzaSy" + strings.Repeat("Y", 33)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Goog-Api-Key") != goodKey {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-3-pro"}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	baseURL := gemini.BaseURL
+	gemini.BaseURL = upstream.URL
+	t.Cleanup(func() { gemini.BaseURL = baseURL })
+	gemini.SetAvailableModels(nil)
+	t.Setenv("ENABLE_STORAGE", "false")
+	t.Setenv("SKIP_CHECK_API_KEY", "true")
+	t.Setenv("GEMINI_API_KEYS", badKey+","+goodKey)
+	t.Setenv("DISABLED_API_KEYS", "")
+
+	app := New()
+	key, pending := app.ProbeKeys(t.Context())
+	models := gemini.GetAvailableModels()
+	if key != goodKey || len(pending) != 0 || !strings.Contains(strings.Join(models, ","), "gemini-3-pro") {
+		t.Fatalf("startup fallback failed: selected valid key=%t, models=%v", key == goodKey, models)
+	}
+}

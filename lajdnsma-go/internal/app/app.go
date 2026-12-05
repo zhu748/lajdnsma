@@ -102,19 +102,26 @@ func DailyReset() {
 	logging.Infof(context.Background(), "API调用统计数据已成功重置")
 }
 
-// ProbeKeys 复刻启动时的密钥探测：
-//   - SKIP_CHECK_API_KEY=true：跳过探测，直接用第一个密钥并重置密钥栈；
-//   - 否则顺序探测（间隔 0.3~0.8s），找到第一个有效密钥后停止，
-//     剩余密钥交给 CheckRemainingKeys 在后台探测。
-//
-// 返回首个有效密钥与待后台探测的密钥列表。
-// loadModelsFor 用启动阶段找到的密钥加载可用模型列表；失败只记录警告（与 main.py 一致）。
-func (a *App) loadModelsFor(ctx context.Context, key string) {
-	if err := a.LoadModels(ctx, key); err != nil {
-		logging.Warnf(ctx, fmt.Sprintf("使用密钥 %s 加载可用模型失败｜错误详情：%v", redact.KeyHexID(key), err))
+func (a *App) loadModelsFor(ctx context.Context, keys ...string) string {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	for _, key := range keys {
+		if ctx.Err() != nil {
+			break
+		}
+		if a.Keys.IsBlocked(key) {
+			continue
+		}
+		if err := a.LoadModels(ctx, key); err != nil {
+			logging.Warnf(ctx, fmt.Sprintf("使用密钥 %s 加载可用模型失败｜错误详情：%v", redact.KeyHexID(key), err))
+			continue
+		}
+		return key
 	}
+	return ""
 }
 
+// ProbeKeys 返回首个可用密钥，以及等待后台探测的密钥列表。
 func (a *App) ProbeKeys(ctx context.Context) (string, []string) {
 	initialKeys := a.Keys.Keys()
 	if len(initialKeys) == 0 {
@@ -125,7 +132,9 @@ func (a *App) ProbeKeys(ctx context.Context) (string, []string) {
 	if a.SkipKeyCheck {
 		logging.Infof(ctx, "跳过 API 密钥启动检查")
 		a.Keys.ResetStack()
-		a.loadModelsFor(ctx, initialKeys[0])
+		if key := a.loadModelsFor(ctx, initialKeys...); key != "" {
+			return key, nil
+		}
 		return initialKeys[0], nil
 	}
 
@@ -165,11 +174,9 @@ func (a *App) ProbeKeys(ctx context.Context) (string, []string) {
 
 // LoadModels 用给定密钥拉取可用模型列表并写入 gemini.AvailableModels（去掉 "models/" 前缀）。
 func (a *App) LoadModels(ctx context.Context, key string) error {
-	models, err := gemini.NewClientForKey(key).ListAvailableModels(ctx, key)
-	if err != nil {
+	if err := gemini.NewClientForKey(key).RefreshModels(ctx, key); err != nil {
 		return err
 	}
-	gemini.SetAvailableModels(models)
 	logging.Infof(ctx, fmt.Sprintf("使用密钥 %s 加载可用模型成功", redact.KeyHexID(key)))
 	return nil
 }
@@ -187,6 +194,9 @@ func (a *App) CheckRemainingKeys(ctx context.Context, keys []string) {
 		}
 		if keypool.TestAPIKey(ctx, key) {
 			a.Keys.AddKeys(key)
+			if len(gemini.GetAvailableModels()) == 0 {
+				a.loadModelsFor(ctx, key)
+			}
 		} else if ctx.Err() == nil {
 			invalid = append(invalid, key)
 			logging.Warnf(ctx, fmt.Sprintf("API Key %s 无效", redact.KeyHexID(key)))

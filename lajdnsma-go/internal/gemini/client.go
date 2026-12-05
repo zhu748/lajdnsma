@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -28,8 +29,7 @@ import (
 // BaseURL 是 Gemini 上游根地址（Python 写死为 https://generativelanguage.googleapis.com），测试可覆盖。
 var BaseURL = "https://generativelanguage.googleapis.com"
 
-// searchSupportedPrefixes 对应 _SEARCH_SUPPORTED_PREFIXES（Python 作用在带 "models/" 前缀的名字上）。
-var searchSupportedPrefixes = []string{"models/gemini-2", "models/gemini-3", "models/gemini-4"}
+var searchSupportedPrefixes = []string{"gemini-2", "gemini-3", "gemini-4"}
 
 // ExtraModels 对应 GeminiClient.EXTRA_MODELS：EXTRA_MODELS 环境变量（逗号分隔），进程启动时读取一次。
 var ExtraModels = ParseExtraModels(os.Getenv("EXTRA_MODELS"))
@@ -45,18 +45,58 @@ func ParseExtraModels(raw string) []string {
 	return out
 }
 
-// AvailableModels 对应 GeminiClient.AVAILABLE_MODELS：进程级可用模型列表（名字不带 "models/" 前缀）。
-var AvailableModels atomic.Value // 存放 []string
-
-// GetAvailableModels 返回当前可用模型列表（可能为 nil）。
-func GetAvailableModels() []string {
-	models, _ := AvailableModels.Load().([]string)
-	return models
+type modelCatalog struct {
+	base   []string
+	search []string
 }
 
-// SetAvailableModels 替换可用模型列表（保存一份副本）。
+var availableModels atomic.Pointer[modelCatalog]
+
+// GetAvailableModels 返回只读的模型目录快照。联网搜索开关立即影响别名。
+func GetAvailableModels() []string {
+	catalog := availableModels.Load()
+	if catalog == nil {
+		return nil
+	}
+	if config.Get().Search.SearchMode {
+		return catalog.search
+	}
+	return catalog.base
+}
+
+// SetAvailableModels 发布完整目录，并预先生成两个模式下的视图。
 func SetAvailableModels(models []string) {
-	AvailableModels.Store(append([]string(nil), models...))
+	if models == nil {
+		availableModels.Store(nil)
+		return
+	}
+	catalog := &modelCatalog{
+		base:   modelNamesWithAliases(models, false),
+		search: modelNamesWithAliases(models, true),
+	}
+	availableModels.Store(catalog)
+}
+
+func modelNamesWithAliases(models []string, search bool) []string {
+	names := make([]string, 0, len(models)+len(ExtraModels))
+	seen := make(map[string]bool, cap(names))
+	add := func(name string) {
+		name = strings.TrimPrefix(name, "models/")
+		if name != "" && !seen[name] {
+			names = append(names, name)
+			seen[name] = true
+		}
+	}
+	for _, name := range models {
+		add(name)
+		if search && hasAnyPrefix(name, searchSupportedPrefixes) && !strings.HasSuffix(name, "-search") {
+			add(name + "-search")
+		}
+	}
+	for _, name := range ExtraModels {
+		add(name)
+	}
+	return names
 }
 
 // Client 对应 GeminiClient(api_key)。各方法的 apiKey 参数优先于字段；两者都为空时请求不带密钥。
@@ -474,77 +514,93 @@ func (c *Client) ConvertMessages(messages []map[string]any, useSystemPrompt bool
 // 模型目录
 // ---------------------------------------------------------------------------
 
-// fetchModelsRaw 对应 _fetch_models_raw：GET /v1beta/models（超时 60s），返回上游原始 JSON。
-func (c *Client) fetchModelsRaw(ctx context.Context, apiKey string) (map[string]any, []byte, error) {
-	target := BaseURL + "/v1beta/models"
-	key := c.key(apiKey)
-	headers := stealth.KeyProbeHeaders()
-	headers["x-goog-api-key"] = key
+// ListNativeModels returns one upstream page. Only the pagination parameters
+// are forwarded. The gateway's access password stays at the HTTP entry point.
+func (c *Client) ListNativeModels(ctx context.Context, apiKey, pageSize, pageToken string) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return nil, nil, upstreamerr.Wrap(err)
+	target := strings.TrimRight(BaseURL, "/") + "/v1beta/models"
+	query := url.Values{}
+	if pageSize != "" {
+		query.Set("pageSize", pageSize)
 	}
-	for k, v := range headers {
-		httpReq.Header.Set(k, v)
+	if pageToken != "" {
+		query.Set("pageToken", pageToken)
 	}
-	resp, err := httpx.Do(ctx, httpReq, 60*time.Second)
-	if err != nil {
-		return nil, nil, upstreamerr.Wrap(err)
+	if len(query) > 0 {
+		target += "?" + query.Encode()
 	}
-	body, err := httpx.ReadAll(resp)
+	headers := stealth.KeyProbeHeaders()
+	headers["x-goog-api-key"] = c.key(apiKey)
+	req, err := httpx.NewJSONRequest(ctx, http.MethodGet, target, nil, headers)
 	if err != nil {
-		return nil, nil, wrapReadErr(resp, err)
+		return nil, upstreamerr.Wrap(err)
+	}
+	resp, err := httpx.Do(ctx, req, 60*time.Second)
+	if err != nil {
+		return nil, upstreamerr.Wrap(err)
+	}
+	body, err := httpx.ReadAllLimit(resp, 4<<20)
+	if err != nil {
+		return nil, wrapReadErr(resp, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, body, upstreamerr.New(resp.StatusCode, body)
+		return nil, upstreamerr.New(resp.StatusCode, body)
 	}
 	decoded, err := core.Unmarshal(body)
 	if err != nil {
-		return nil, body, fmt.Errorf("gemini: 上游 models 响应不是合法 JSON: %w", err)
+		return nil, fmt.Errorf("gemini: 上游 models 响应不是合法 JSON: %w", err)
 	}
 	data := core.AsMap(decoded)
 	if data == nil {
-		return nil, body, errors.New("gemini: 上游 models 响应不是 JSON 对象")
+		return nil, errors.New("gemini: 上游 models 响应不是 JSON 对象")
 	}
-	return data, body, nil
+	return data, nil
 }
 
-// ListNativeModels 对应 list_native_models：返回 GET /v1beta/models 的上游原始 JSON。
-func (c *Client) ListNativeModels(ctx context.Context, apiKey string) (map[string]any, error) {
-	data, _, err := c.fetchModelsRaw(ctx, apiKey)
-	return data, err
-}
+// RefreshModels fetches the complete catalog and only publishes it once the
+// last page arrives. A failed refresh leaves the previous catalog available.
+func (c *Client) RefreshModels(ctx context.Context, apiKey string) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
 
-// ListAvailableModels 对应 list_available_models：遍历上游模型名；联网搜索开启时，为
-// gemini-2* / gemini-3* / gemini-4* 前缀的模型追加 "{name}-search" 别名；末尾追加 EXTRA_MODELS。
-// 与 Python 的差别：Python 返回带 "models/" 前缀的名字、由 main.py 统一去掉前缀；这里直接返回去掉前缀后的结果。
-func (c *Client) ListAvailableModels(ctx context.Context, apiKey string) ([]string, error) {
-	data, _, err := c.fetchModelsRaw(ctx, apiKey)
-	if err != nil {
-		return nil, err
-	}
-	searchOn := config.Get().Search.SearchMode
+	pageToken := ""
+	seenTokens := make(map[string]bool)
 	models := []string{}
-	for _, item := range core.GetSlice(data, "models") {
-		model, ok := item.(map[string]any)
-		if !ok {
-			continue
+	for range 100 {
+		data, err := c.ListNativeModels(ctx, apiKey, "", pageToken)
+		if err != nil {
+			return err
 		}
-		name := core.GetString(model, "name")
-		if name == "" {
-			continue
+		rawModels := data["models"]
+		items, ok := rawModels.([]any)
+		if rawModels != nil && !ok {
+			return errors.New("gemini: 上游 models 字段不是列表")
 		}
-		models = append(models, strings.ReplaceAll(name, "models/", ""))
-		if searchOn && hasAnyPrefix(name, searchSupportedPrefixes) {
-			models = append(models, strings.ReplaceAll(name, "models/", "")+"-search")
+		for _, item := range items {
+			if name := core.GetString(core.AsMap(item), "name"); name != "" {
+				models = append(models, strings.TrimPrefix(name, "models/"))
+			}
 		}
+		token := data["nextPageToken"]
+		pageToken, ok = token.(string)
+		if token != nil && !ok {
+			return errors.New("gemini: 上游模型分页令牌不是字符串")
+		}
+		if pageToken == "" {
+			if len(models) == 0 && len(ExtraModels) == 0 {
+				return errors.New("gemini: 上游未返回可用模型")
+			}
+			SetAvailableModels(models)
+			return nil
+		}
+		if seenTokens[pageToken] {
+			return errors.New("gemini: 模型分页令牌重复")
+		}
+		seenTokens[pageToken] = true
 	}
-	extra := ExtraModels
-	for _, m := range extra {
-		models = append(models, strings.ReplaceAll(m, "models/", ""))
-	}
-	return models, nil
+	return errors.New("gemini: 模型目录超过分页上限")
 }
 
 func hasAnyPrefix(s string, prefixes []string) bool {
