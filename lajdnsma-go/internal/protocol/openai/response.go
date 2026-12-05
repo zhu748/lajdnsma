@@ -6,6 +6,7 @@ package openai
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"time"
 
@@ -361,10 +362,17 @@ func EnsureGeminiTimingFields(payload map[string]any) map[string]any {
 	if payload == nil {
 		return nil
 	}
-	if !pyTruthy(payload["responseId"]) {
+	hasID := pyTruthy(payload["responseId"])
+	hasTime := pyTruthy(payload["createTime"])
+	if !hasID || !hasTime {
+		// The same upstream response can still be in the cache while the first
+		// caller is formatting it. Keep the shared payload immutable.
+		payload = maps.Clone(payload)
+	}
+	if !hasID {
 		payload["responseId"] = stealth.GenGeminiResponseID()
 	}
-	if !pyTruthy(payload["createTime"]) {
+	if !hasTime {
 		payload["createTime"] = pythonUTCISO(timeNow())
 	}
 	return payload

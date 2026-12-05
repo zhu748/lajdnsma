@@ -6,17 +6,13 @@ import (
 
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/gemini"
-	"lajdnsma-go/internal/keypool"
 	"lajdnsma-go/internal/messages"
 	"lajdnsma-go/internal/observability"
 	"lajdnsma-go/internal/orchestrator"
 	"lajdnsma-go/internal/protocol/openai"
 	"lajdnsma-go/internal/protocol/responses"
-	"lajdnsma-go/internal/vertex"
+	"lajdnsma-go/internal/requestparams"
 )
-
-// appPool 是进程级密钥池引用，供 Vertex 直连等无请求上下文的钩子取密钥。
-var appPool *keypool.Pool
 
 // wireHooks 把各包之间的“钩子变量”接上，对应 Python 侧的模块级导入关系。
 //
@@ -32,6 +28,21 @@ func wireHooks() {
 			msgs,
 			messages.SettingsConvertOptions(context.Background(), useSystemPrompt, model, skipRandomString),
 		)
+	}
+
+	gemini.NewPrefillEchoFilter = func(echo string) gemini.PrefillEchoFilter {
+		return prefillEchoFilter{messages.NewEchoStreamFilter(echo)}
+	}
+	gemini.ObserveUpstream = geminiAttemptObserver{}
+	gemini.RecordUpstreamRequest = observability.RecordUpstreamRequest
+	gemini.RecordUpstreamResponseBody = observability.RecordUpstreamResponseBody
+	gemini.RecordHTTPResponseMeta = observability.RecordHTTPResponseMeta
+	gemini.RecordHTTPResponseError = observability.RecordHTTPResponseError
+	gemini.RecordRequestParams = observability.RecordRequestParams
+	gemini.ExtractGeminiUpstreamParams = func(data map[string]any, model, apiVersion, thinkingSource string, prefillFixed bool) map[string]any {
+		return requestparams.ExtractGeminiUpstreamParams(data, requestparams.UpstreamOptions{
+			Model: model, APIVersion: apiVersion, ThinkingSource: thinkingSource, PrefillFixed: prefillFixed,
+		})
 	}
 
 	// 用量上报：响应里的 usageMetadata 计入请求日志与统计。
@@ -65,13 +76,7 @@ func handleVertexChat(ctx context.Context, httpReq *http.Request, req *core.Requ
 	if req == nil {
 		return nil, nil
 	}
-	apiKey := ""
-	if appPool != nil {
-		if key, ok := appPool.GetAvailableKey(); ok {
-			apiKey = key
-		}
-	}
-	result, err := vertexManager.ChatCompletions(ctx, httpReq, req, apiKey)
+	result, err := vertexManager.ChatCompletions(ctx, httpReq, req, "")
 	if err != nil {
 		return nil, err
 	}
@@ -86,4 +91,29 @@ func handleVertexChat(ctx context.Context, httpReq *http.Request, req *core.Requ
 	}, nil
 }
 
-var _ = vertex.ListModels
+type geminiAttemptObserver struct{}
+
+func (geminiAttemptObserver) Begin(ctx context.Context, backend, model, key string, streaming bool) (context.Context, any) {
+	return observability.BeginUpstream(ctx, backend, model, key, streaming)
+}
+
+func (geminiAttemptObserver) Observe(ctx context.Context, attempt any, payload map[string]any) {
+	attempt.(*observability.Attempt).Observe(ctx, payload)
+}
+
+func (geminiAttemptObserver) End(ctx context.Context, attempt any, err error) {
+	attempt.(*observability.Attempt).Finish(ctx, err)
+}
+
+type prefillEchoFilter struct {
+	*messages.EchoStreamFilter
+}
+
+func (f prefillEchoFilter) FinalizeGemini() []gemini.PrefillTail {
+	tails := f.EchoStreamFilter.FinalizeGemini()
+	output := make([]gemini.PrefillTail, len(tails))
+	for i, tail := range tails {
+		output[i] = gemini.PrefillTail(tail)
+	}
+	return output
+}

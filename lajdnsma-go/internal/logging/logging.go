@@ -167,10 +167,11 @@ func (m *Manager) Log(ctx context.Context, level Level, msg string, kv ...any) E
 		setDefault(fields, "request_id", rid)
 		setDefault(fields, "path", path)
 		setDefault(fields, "model", model)
-		if _, hasAttempt := fields["attempt_id"]; !hasAttempt && aid != "" {
-			if _, hasUpstream := fields["upstream_attempt_id"]; hasUpstream {
-				fields["attempt_id"] = aid
-			}
+		if _, hasUpstream := fields["upstream_attempt_id"]; hasUpstream {
+			setDefault(fields, "attempt_id", aid)
+		}
+		if observer, ok := src.(interface{ UpdateEvent(map[string]any) }); ok {
+			observer.UpdateEvent(fields)
 		}
 	}
 	return m.LogFields(level, msg, fields)

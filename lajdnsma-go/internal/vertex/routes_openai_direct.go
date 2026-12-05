@@ -221,24 +221,26 @@ func openaiChatCompletionsURL(baseURL string) string {
 }
 
 // callOpenAIChatCompletion 执行一次非流式 OpenAI 兼容调用。
-func (m *Manager) callOpenAIChatCompletion(ctx context.Context, httpClient *http.Client, url string, headers map[string]string, body map[string]any) (map[string]any, error) {
-	attemptCtx := observability.ObserveUpstream(ctx, "openai-direct")
-	observability.RecordUpstreamRequest(attemptCtx, "POST", url, headers, body)
+func (m *Manager) callOpenAIChatCompletion(ctx context.Context, httpClient *http.Client, url string, headers map[string]string, body map[string]any) (_ map[string]any, err error) {
+	ctx, attempt := observability.BeginUpstream(ctx, "Vertex AI", core.GetString(body, "model"), "", false)
+	defer func() { attempt.Finish(ctx, err) }()
+	observability.RecordUpstreamRequest(ctx, "POST", url, headers, body)
 
 	request, err := httpx.NewJSONRequest(ctx, "POST", url, body, headers)
 	if err != nil {
 		return nil, err
 	}
-	response, err := httpx.Do(ctx, request, 0)
+	response, err := httpx.DoWithClient(ctx, httpClient, request, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
-	raw, err := io.ReadAll(response.Body)
+	observability.RecordHTTPResponseMeta(ctx, response)
+	raw, err := httpx.ReadAllLimit(response, maxUpstreamBodyBytes)
 	if err != nil {
 		return nil, err
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		observability.RecordHTTPResponseError(ctx, response, raw)
 		return nil, &upstreamHTTPError{StatusCode: response.StatusCode, Body: string(raw)}
 	}
 	parsed := map[string]any{}
@@ -247,7 +249,8 @@ func (m *Manager) callOpenAIChatCompletion(ctx context.Context, httpClient *http
 			return nil, err
 		}
 	}
-	observability.RecordUpstreamResponseBody(attemptCtx, parsed, false)
+	observability.RecordUpstreamResponseBody(ctx, parsed, false)
+	attempt.Observe(ctx, parsed)
 	return parsed, nil
 }
 
@@ -332,24 +335,30 @@ func (m *Manager) openaiTrueStreamGenerator(ctx context.Context, writer io.Write
 	requestHeaders["Accept"] = "text/event-stream"
 
 	body := mergeOpenAIBody(paramsForTrueStream, extraBody)
-	attemptCtx := observability.ObserveUpstream(ctx, "openai-direct-stream")
-	observability.RecordUpstreamRequest(attemptCtx, "POST", url, requestHeaders, body)
+	ctx, attempt := observability.BeginUpstream(ctx, "Vertex AI", modelName, "", true)
+	defer func() { attempt.Finish(ctx, ctx.Err()) }()
+	observability.RecordUpstreamRequest(ctx, "POST", url, requestHeaders, body)
 
 	request, err := httpx.NewJSONRequest(ctx, "POST", url, body, requestHeaders)
 	if err != nil {
+		attempt.Finish(ctx, err)
 		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(err.Error(), 1024)))
 		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
 		return nil
 	}
-	response, err := httpx.Do(ctx, request, 0)
+	response, err := httpx.DoWithClient(ctx, httpClient, request, 0)
 	if err != nil {
+		attempt.Finish(ctx, err)
 		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(err.Error(), 1024)))
 		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
 		return nil
 	}
 	defer response.Body.Close()
+	observability.RecordHTTPResponseMeta(ctx, response)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		raw, _ := io.ReadAll(response.Body)
+		raw, _ := httpx.ReadAllLimit(response, 1<<20)
+		observability.RecordHTTPResponseError(ctx, response, raw)
+		attempt.Finish(ctx, &upstreamHTTPError{StatusCode: response.StatusCode, Body: truncateText(string(raw), 1024)})
 		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(string(raw), 1024)))
 		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
 		return nil
@@ -363,6 +372,7 @@ func (m *Manager) openaiTrueStreamGenerator(ctx context.Context, writer io.Write
 			break
 		}
 		if readErr != nil {
+			attempt.Finish(ctx, readErr)
 			errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(readErr.Error(), 1024)))
 			writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
 			return nil
@@ -370,8 +380,11 @@ func (m *Manager) openaiTrueStreamGenerator(ctx context.Context, writer io.Write
 		if payload == nil {
 			continue
 		}
+		observability.RecordUpstreamResponseBody(ctx, payload, true)
+		attempt.Observe(ctx, payload)
 		// 对应 Python 的逐 chunk try/except：处理失败只终止本流并回错误帧。
 		if chunkErr := handleTrueStreamChunk(writer, payload, finished); chunkErr != nil {
+			attempt.Finish(ctx, chunkErr)
 			errorLog(ctx, fmt.Sprintf("处理模型 %s 的流式响应失败：%s", modelName, truncateText(chunkErr.Error(), 1024)))
 			writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
 			return nil
@@ -385,7 +398,9 @@ func (m *Manager) openaiTrueStreamGenerator(ctx context.Context, writer io.Write
 		}
 	}
 	if len(finished) < expected {
-		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, "Upstream stream ended without all finish reasons"))
+		err := errors.New("Upstream stream ended without all finish reasons")
+		attempt.Finish(ctx, err)
+		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, err))
 		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
 		return nil
 	}

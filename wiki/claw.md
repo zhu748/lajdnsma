@@ -94,7 +94,7 @@
 ![环境变量](./img/claw/vertex1.png)
 
 ---
-2.根据图片添加文件映射/app/credentials/google-key.json 并填入你的Vertex JSON
+2.根据图片添加文件映射/data/settings/credentials/google-key.json 并填入你的Vertex JSON
 
 ![映射1](./img/claw/vertex2.png)
 

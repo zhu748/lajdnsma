@@ -1,74 +1,30 @@
 # 🚀 HAJIMI Gemini API Proxy
 
-这是一个基于 FastAPI 构建的 Gemini API 代理，旨在提供一个简单、安全且可配置的方式来访问 Google 的 Gemini 模型。适用于在 Hugging Face Spaces 上部署，并支持openai api格式的工具集成。
-
-## 📁 代码结构
-
-```text
-app/
-├── main.py                 # 应用入口：lifespan 装配、中间件、异常处理
-├── api/                    # HTTP 路由层（路由只做接线，业务在 handlers）
-│   ├── routes.py           #   业务路由聚合器 + init_router 依赖注入
-│   ├── dashboard/          #   管理面板 API（runtime / auth / stats /
-│   │                       #   config_updates 注册表 / model_mapping / api_keys）
-│   ├── chat_routes / protocol_routes / model_routes / embedding_routes
-│   ├── *_handlers.py       #   各协议业务实现（chat / 流式 / 非流式 / 协议适配）
-│   └── route_runtime.py    #   运行时依赖容器（密钥池 / 缓存 / 活跃请求）
-├── services/               # 上游客户端层
-│   ├── gemini.py           #   GeminiClient：请求转换 + 流式/非流式调用
-│   └── gemini_payload.py   #   纯函数 payload 清洗（零 app 依赖）
-├── vertex/                 # Vertex AI 模式（SA 凭证 / Express / OpenAI Direct）
-│   ├── routes/chat_api.py  #   端点编排 + openai_direct.py 全链路
-│   ├── api_helpers.py      #   流式引擎与 execute_gemini_call
-│   ├── message_processing.py / model_names.py / credentials_manager.py ...
-├── utils/                  # 工具层（密钥选择 / 错误处理 / 协议转换 / 统计 / 缓存）
-└── config/                 # 配置层（settings / 持久化 / safety 模式）
-tests/                      # 回归测试（含真实依赖契约和历史源码文本契约，重构前必读
-                            #   tests/test_round4/round5 的注释说明）
-lajdnsma-go/                # Go 语言实现（与 app/ 行为对齐，零第三方依赖，见其 README）
-```
-
-分层约定：`api` 层不直接发起上游请求，`services`/`vertex` 层不感知 HTTP，
-`utils` 层为纯函数或独立状态机；面板与业务共用 `route_runtime`/`dashboard.runtime`
-注入的运行时对象。
+HAJIMI 是用 Go 编写的 Gemini API 代理，支持 Google AI Studio 和 Vertex AI。可通过 OpenAI Chat Completions、Responses、Anthropic Messages 或 Gemini 原生协议接入，管理面板随二进制一起发布。
 
 ## 开发与验证
 
+- `lajdnsma-go/cmd/hajimi` 是服务入口，`lajdnsma-go/internal` 包含协议转换、上游客户端、运行时和管理面板 API。
+- `hajimiUI` 是 Vue 控制台源码。生产资源由 Vite 构建并写入 `lajdnsma-go/internal/web/templates`，Go 通过 `go:embed` 将其编入二进制。
+
 ```bash
-uv sync --frozen
-uv run pytest -q
 cd hajimiUI
 npm ci
 npm test
 npm run build
+cd ../lajdnsma-go
+go vet ./...
+go test -race ./...
+make build
 ```
 
-前端构建在临时目录成功后更新模板，资源名由 Vite 内容哈希管理。旧资源保留供已打开的页面使用，部署流程可按保留周期清理。
+修改前端后请同时提交重新构建的资源。浏览器回归脚本使用模拟 API 数据覆盖桌面、手机、深色、Vertex、空数据和断线恢复。安装 Playwright 和 Chromium 并执行 `make -C lajdnsma-go build` 后，从仓库根目录运行 `UI_REVIEW_PRODUCTION=1 node scripts/qa_dashboard.cjs`。可通过 `BROWSER_EXECUTABLE` 指定 Chromium 路径。
 
-浏览器回归脚本为 `scripts/qa_dashboard.cjs`，使用模拟 API 数据检查桌面、手机、深色模式、登录、Vertex、空数据及断线恢复。安装 Playwright 与 Chromium 后，在仓库根目录运行 `UI_REVIEW_PRODUCTION=1 node scripts/qa_dashboard.cjs` 可验证已构建的模板；浏览器在自定义路径时设置 `BROWSER_EXECUTABLE`。脚本不使用真实密钥，截图默认写入 `/tmp/lajdnsma-ui-review`。
+Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。工具续聊需发送完整历史，提供有效调用 ID 和 JSON 对象参数。Responses 暂不支持异步函数工具、服务端会话存储和后台任务，`previous_response_id`、`store=true`、`background=true` 会返回 400。AI Studio 转换、原生 Vertex 和 Vertex 伪流式支持 `n=1`。Vertex 加密和 auto 变体暂不支持工具请求。
 
-[2026-10-26 审查、修复与兼容边界](docs/AUDIT_2026-10-26.md) 包含协议支持限制、验证结果与后续工作。原生 Vertex 已补齐函数工具、调用结果与签名往返，以及非流式/真流式/伪流式转换；加密和 auto 变体暂不支持工具请求。AI Studio 转换、原生 Vertex 和 Vertex 伪流式目前仅支持 `n=1`。Responses 不提供服务端会话存储或后台任务，`previous_response_id`、`store=true`、`background=true` 会返回 400，请传完整会话历史。
+管理面板保存配置时会校验输入。Google 凭证更新失败时保留原凭证，同项目可以配置多个服务账号。通过面板修改的凭证在当前进程生效，重启时从环境变量或挂载文件重新加载。
 
-Chat / Responses / Messages 兼容转换入口和独立 Vertex 入口会在调用前校验消息与工具关联。工具续聊需要完整历史、有效调用 ID 和 JSON 对象参数；不支持的内容块和无关联工具结果会明确报错。Responses 的异步函数工具尚不支持。Chat 转换当前支持文本与图片；Gemini 原生入口按其原生协议与上游能力处理。
-
-管理面板会在保存前校验完整草稿；服务端拒绝非法数值与不完整的凭证批次。Google 凭证更新失败时保留原凭证，同项目不同账号可同时配置。凭证变更仅在当前进程生效，重启仍需通过环境变量或挂载文件提供。
-
-本地性能复测可运行 `uv run python scripts/benchmark_protocol_streams.py` 和 `uv run python scripts/benchmark_response_cache.py`。结果分别衡量协议流转换和同键缓存消费，不代表真实模型或网络吞吐。
-
-[请求头专项审查](docs/REQUEST_HEADERS_REVIEW_2026-10-26.md) 记录各上游认证、SDK 版本标识、真假流式 Accept 和 CORS 的实际验证。Google REST 请求使用与已安装 SDK 一致的版本头，不再随机模拟 Chrome/curl；这不代表浏览器 TLS 指纹模拟。可运行 `uv run pytest -q tests/test_upstream_headers.py` 检查真实 SDK 合并后的最终 HTTP 请求头，无需生产密钥。
-
-## 🐹 Go 语言实现（`lajdnsma-go/`）
-
-仓库内附带一套与 Python 版行为对齐的 Go 实现：读取同一套环境变量、写出逐字节相同的 `settings.json`，接口、管理面板、中文日志与错误文案保持一致。零第三方依赖，编译为单个二进制，控制台静态资源通过 `go:embed` 打包进二进制。
-
-```bash
-cd lajdnsma-go
-make build        # 等价于 go build ./cmd/hajimi
-make test         # go test ./...
-./bin/hajimi      # 默认监听 7860 端口，配置方式与 Python 版相同
-```
-
-架构说明、与 Python 版的逐项对照和已知差异见 [`lajdnsma-go/docs/`](lajdnsma-go/docs/)，建议先读 [ARCHITECTURE.md](lajdnsma-go/docs/ARCHITECTURE.md) 与 [PARITY.md](lajdnsma-go/docs/PARITY.md)。Python 实现保持不变，仍是默认实现与回归基准；Go 版本的改动由 `.github/workflows/go.yml` 单独做格式、构建与测试检查。
+后端架构及迁移验证见 [Go 后端文档](lajdnsma-go/README.md) 和 [兼容性报告](lajdnsma-go/docs/PARITY.md)。
 
 ## 项目采用动态更新，随时会有一些小更新同步到主仓库且会自动构建镜像，如果反馈的bug开发者说修了但是版本号没变是正常现象，~~记得勤更新镜像哦~~
 
@@ -122,7 +78,7 @@ make test         # go test ./...
 ### 🔒 密码保护（可选）：
 
 *   通过 `PASSWORD` 环境变量设置密码。
-*   提供默认密码 `"123"`。
+*   通过 `PASSWORD` 设置访问密码。`WEB_PASSWORD` 留空时复用该密码。
 
 ### 🧩 服务兼容
 
@@ -131,7 +87,7 @@ make test         # go test ./...
 ### ⚙️ 功能配置
 
 * 方式 1 : 通过网页前端进行配置
-* 方式 2 : 根据 [配置文档](./app/config/settings.py) 中的注释说明，修改对应的变量
+* 方式 2 : 根据 [配置文档](./.env.example) 中的注释说明，修改对应的变量
 
 ## ⚠️ 注意事项：
 
@@ -149,7 +105,7 @@ make test         # go test ./...
 
 ### 🎭 假流式传输
 
-*   **作用：** 解决部分网络环境下客户端通过非流式请求 Gemini 时可能遇到的断连问题。**默认开启**。
+*   **作用：** 解决部分网络环境下客户端通过非流式请求 Gemini 时可能遇到的断连问题。**默认关闭**。
 
 *   **原理简述：** 当客户端请求流式响应时，本代理会每隔一段时间向客户端发出一个空信息以维持连接，同时在后台向 Gemini 发起一个完整的、非流式的请求。等 Gemini 返回完整响应后，再一次性将响应发回给客户端。
 
@@ -229,13 +185,12 @@ make test         # go test ./...
 
 ### 并发与缓存配置
 
-- `CONCURRENT_REQUESTS` - 并发请求数，默认为1
+- `CONCURRENT_REQUESTS` - 首批请求的并发数，默认 1，受 `MAX_CONCURRENT_REQUESTS` 限制。`fill` 模式优先使用当前密钥，其余并发位置使用其他可用密钥。
 - `INCREASE_CONCURRENT_ON_FAILURE` - 失败时增加的并发数，默认为0
 - `MAX_CONCURRENT_REQUESTS` - 最大并发请求数，默认为3
 - `CACHE_EXPIRY_TIME` - 缓存过期时间（秒），默认为21600（6小时）
 - `MAX_CACHE_ENTRIES` - 最大缓存条目数，默认为500
-- `CALCULATE_CACHE_ENTRIES` - 计算缓存键时使用的消息数量，默认为6
-- `PRECISE_CACHE` - 是否使用精确缓存，默认为false
+- 缓存和在途请求合并按完整请求内容匹配。旧配置中的 `CALCULATE_CACHE_ENTRIES` 和 `PRECISE_CACHE` 仍可读取，匹配时统一使用完整会话。
 
 ### Vertex AI 配置
 
@@ -274,13 +229,14 @@ make test         # go test ./...
 
 - `RANDOM_STRING` - 是否启用随机字符串伪装，默认为true
 - `RANDOM_STRING_LENGTH` - 随机字符串长度，默认为5
-- `MAX_EMPTY_RESPONSES` - 最大空响应重试次数，默认为5
+- `MAX_EMPTY_RESPONSES` - 收到空响应后停止轮换的阈值，默认 5。设为 0 时仍会正常发出首批请求，收到空响应后停止重试。
 
 ### 速率限制配置
 
 - `MAX_RETRY_NUM` - 请求时的最大总轮询key数，默认为15
-- `MAX_REQUESTS_PER_MINUTE` - 每分钟最大请求数，默认为30
-- `MAX_REQUESTS_PER_DAY_PER_IP` - 每天每个IP最大请求数，默认为600
+- `MAX_REQUESTS_PER_MINUTE` 为每个 IP、每类生成或向量接口的分钟额度，默认 30。同类接口的别名共用额度。
+- `MAX_REQUESTS_PER_DAY_PER_IP` 为每个 IP 的日额度，默认 600。生成、向量、AI Studio 和 Vertex 共用计数。
+- `TRUSTED_PROXIES` 接受用英文逗号分隔的反向代理 IP 或 CIDR。仅当连接来自受信任代理时才根据 `X-Forwarded-For` 识别客户端。默认按直接连接的 IP 计数。
 - `API_KEY_DAILY_LIMIT` - 每个API密钥每天使用限制，默认为100
 
 ### 模型过滤配置
@@ -324,10 +280,20 @@ make test         # go test ./...
 
 ### 本地部署
 
-1. 克隆项目代码
-2. 安装依赖：`pip install -r requirements.txt`
-3. 配置环境变量
-4. 运行应用：`uvicorn app.main:app --host 0.0.0.0 --port 7860`
+安装 Go 1.24 或更新版本，从仓库根目录构建并启动：
+
+```bash
+make -C lajdnsma-go build
+export PASSWORD='换成你的访问密码'
+export GEMINI_API_KEYS='换成你的 Google AI Studio 密钥'
+HOST=127.0.0.1 ./lajdnsma-go/bin/hajimi
+```
+
+默认端口为 `7860`，可通过 `PORT` 或 `-port` 指定。使用 Windows 请见 [Windows 部署指南](wiki/windows.md)。Docker 用户可以在仓库根目录执行 `docker build -t hajimi .`，或继续使用原 GHCR 镜像名。
+
+### 从旧版升级
+
+保留现有环境变量和存储挂载，升级后的服务继续读取 `STORAGE_DIR/settings.json`（默认 `/data/settings/settings.json`）。Vertex 文件凭证默认读取 `STORAGE_DIR/credentials`，自定义目录请设置 `CREDENTIALS_DIR`。容器内服务以 UID `1000` 运行，使用宿主机目录挂载时请保留对应的写权限。为面板路径设置了 `DASHBOARD_URL` 的部署继续使用该路径。旧版 PVP 如果使用 `key#…` 哈希标识，请在 Go 面板重新选择一次密钥。
 
 ## 运行日志与请求结果
 
@@ -339,7 +305,7 @@ token 用量取自响应中的 usage；未提供的明细显示“未提供”�
 
 ## 📚 更多文档
 
-- [配置文档](./app/config/settings.py) - 详细的配置选项说明
+- [配置文档](./.env.example) - 详细的配置选项说明
 - [错误自查](./wiki/error.md) - 常见问题和解决方案
 - [Hugging Face部署指南](./wiki/huggingface2.md) - 详细的Hugging Face部署教程
 - [Claw Cloud部署指南](./wiki/claw.md) - 详细的Claw Cloud部署教程

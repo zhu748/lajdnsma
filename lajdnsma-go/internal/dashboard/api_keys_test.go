@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
 	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/redact"
 )
 
@@ -103,6 +105,10 @@ func TestAPIKeyEnable(t *testing.T) {
 	h.keys().SetKeys([]string{key})
 	h.keys().RecordBlock(key, http.StatusUnauthorized, "上游返回 401")
 
+	other := "another-key-for-enabling-test"
+	h.keys().RecordFailureKind(key, "dead")
+	h.keys().RecordFailureKind(other, "quota")
+
 	if !h.keys().IsBlocked(key) {
 		t.Fatal("前置条件：密钥应处于禁用状态")
 	}
@@ -120,6 +126,10 @@ func TestAPIKeyEnable(t *testing.T) {
 	}
 	if h.keys().IsBlocked(key) {
 		t.Fatal("启用后密钥不应再被禁用")
+	}
+
+	if h.keys().FailureKind(key) != "transient" || h.keys().FailureKind(other) != "quota" {
+		t.Fatal("only the chosen key's failure state should be reset")
 	}
 
 	// 再次启用：was_disabled 为 false。
@@ -221,6 +231,65 @@ func TestTestAPIKeysStartsWithEmptyPool(t *testing.T) {
 
 	// 等待后台任务收尾，避免测试间互相影响。
 	waitForProgressIdle(t, h)
+}
+
+func TestKeyDetectionPreservesUnverifiedState(t *testing.T) {
+	const limited, denied, retrying, recovered, blocked = "limited-key", "denied-key", "retrying-key", "recovered-key", "blocked-key"
+	const invalidKey, badRequest = "invalid-key", "bad-request-key"
+	testSettings(t, func(s *config.Settings) {
+		s.InvalidAPIKeys = retrying + "," + recovered
+		s.DisabledAPIKeys = ""
+	})
+	withModels(t, "gemini-2.5-flash")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Goog-Api-Key") {
+		case limited:
+			w.WriteHeader(http.StatusTooManyRequests)
+		case retrying:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case denied:
+			w.WriteHeader(http.StatusUnauthorized)
+		case invalidKey:
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID"}]}}`)
+		case badRequest:
+			w.WriteHeader(http.StatusBadRequest)
+		case recovered, blocked:
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Error("unexpected key probe")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	baseURL, jitter := gemini.BaseURL, probeJitter
+	gemini.BaseURL = upstream.URL
+	probeJitter = func() time.Duration { return 0 }
+	t.Cleanup(func() { gemini.BaseURL, probeJitter = baseURL, jitter })
+
+	h := newTestHandler()
+	h.keys().SetKeys([]string{limited, denied, blocked, invalidKey, badRequest})
+	h.keys().MarkFailure(limited, http.StatusTooManyRequests, nil, "")
+	h.keys().RecordBlock(blocked, http.StatusForbidden, "generation denied")
+	rec := callBody(t, h.handleTestAPIKeys, h, map[string]any{})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start probe returned HTTP %d", rec.Code)
+	}
+	waitForProgressIdle(t, h)
+
+	if keys := h.keys().Keys(); !slices.Equal(keys, []string{limited, blocked, badRequest, recovered}) {
+		t.Fatal("detection removed an unverified key or failed to apply a definitive result")
+	}
+	if invalid := config.Get().InvalidAPIKeys; invalid != retrying+","+denied+","+invalidKey {
+		t.Fatal("detection lost an unverified invalid key or failed to update invalid keys")
+	}
+	if !h.keys().IsCooledDown(limited) || !h.keys().IsBlocked(blocked) {
+		t.Fatal("detection cleared existing upstream quota or permission state")
+	}
+	progress := h.progress.snapshot()
+	if !progress.IsCompleted || progress.Completed != 7 || progress.Valid != 2 || progress.Invalid != 2 || progress.Unverified != 3 {
+		t.Fatalf("unexpected progress: %+v", progress)
+	}
 }
 
 // waitForProgressIdle 等待检测结束（空池时几乎立刻完成）。

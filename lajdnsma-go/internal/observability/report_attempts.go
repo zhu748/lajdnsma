@@ -298,11 +298,6 @@ func errorTypeName(err error) string {
 	if err == nil {
 		return ""
 	}
-	if HookErrorTypeName != nil {
-		if name := HookErrorTypeName(err); name != "" {
-			return name
-		}
-	}
 	switch {
 	case errors.Is(err, context.Canceled):
 		return "CancelledError"

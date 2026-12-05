@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/netip"
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
@@ -30,25 +31,19 @@ type Runtime interface {
 	HandleClaudeMessagesRequest(ctx context.Context, payload map[string]any, httpReq *http.Request) (*Result, error)
 }
 
-// VertexRuntime 由 vertex 包实现（Vertex AI 直连）。
-type VertexRuntime interface {
-	Enabled() bool
-	ChatCompletions(ctx context.Context, httpReq *http.Request, req *core.Request, apiKey string) (*Result, error)
-	ListModels(ctx context.Context) (map[string]any, error)
-}
-
 // Deps 是处理器依赖。
 type Deps struct {
-	Config  func() *config.Settings
-	Keys    *keypool.Pool
-	Runtime Runtime
-	Vertex  VertexRuntime
-	Limiter *ratelimit.Limiter
+	Config           func() *config.Settings
+	Keys             *keypool.Pool
+	Runtime          Runtime
+	ListVertexModels func(context.Context) (map[string]any, error)
+	Limiter          *ratelimit.Limiter
 }
 
 // Handler 聚合全部 HTTP 处理器。
 type Handler struct {
-	deps Deps
+	deps           Deps
+	trustedProxies []netip.Prefix
 }
 
 // New 构造处理器集合。
@@ -56,7 +51,13 @@ func New(deps Deps) *Handler {
 	if deps.Limiter == nil {
 		deps.Limiter = ratelimit.New()
 	}
-	return &Handler{deps: deps}
+	h := &Handler{deps: deps}
+	trusted, invalid := ratelimit.ParseTrustedProxies(h.settings().TrustedProxies)
+	h.trustedProxies = trusted
+	if len(invalid) > 0 {
+		logging.Warnf(context.Background(), "TRUSTED_PROXIES 含有无效的 IP 地址或 CIDR，已忽略这些条目")
+	}
+	return h
 }
 
 func (h *Handler) settings() *config.Settings {

@@ -1,5 +1,4 @@
 *.ps1 binary
-*.py text eol=lf
 *.md text eol=lf
 *.toml text eol=lf
 *.txt text eol=lf

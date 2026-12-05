@@ -6,15 +6,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/redact"
@@ -88,6 +92,7 @@ type Pool struct {
 	mu         sync.Mutex
 	keys       []string
 	stack      []string
+	pollNext   int
 	cooldowns  map[string]float64
 	blocks     map[string]Block
 	blocksLoad bool
@@ -167,6 +172,18 @@ func (p *Pool) SetKeys(keys []string) {
 	p.resetStackLocked()
 }
 
+// AddKeys 将新密钥合并进当前池，保留并发加入的密钥。
+func (p *Pool) AddKeys(keys ...string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	before := len(p.keys)
+	p.keys = dedupe(append(p.keys, keys...))
+	if len(p.keys) != before {
+		p.resetStackLocked()
+	}
+	return len(p.keys) - before
+}
+
 // Len 返回密钥数量。
 func (p *Pool) Len() int {
 	p.mu.Lock()
@@ -183,6 +200,7 @@ func (p *Pool) resetStackLocked() {
 	stack := append([]string(nil), p.keys...)
 	rand.Shuffle(len(stack), func(i, j int) { stack[i], stack[j] = stack[j], stack[i] })
 	p.stack = stack
+	p.pollNext = len(stack) - 1
 }
 
 // ResetStack 重新打乱密钥栈（对应 Python 的 key_manager._reset_key_stack()）：
@@ -398,7 +416,6 @@ func (p *Pool) RecordBlock(key string, status int, reason string) Block {
 func (p *Pool) GetBlock(key string) (Block, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.blocksLoad = true
 	p.loadBlocksLocked()
 	if b, ok := p.blocks[blockStorageKey(key)]; ok {
 		return b, true
@@ -419,20 +436,35 @@ func (p *Pool) IsBlocked(key string) bool {
 	return ok
 }
 
-// ClearBlock 解除单枚禁用登记。
-func (p *Pool) ClearBlock(key string) bool {
+// EnableKey clears the disable record and failure state for one key.
+func (p *Pool) EnableKey(key string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.loadBlocksLocked()
-	_, a := p.blocks[blockStorageKey(key)]
-	_, b := p.blocks[key]
-	if !a && !b {
-		return false
+	delete(p.cooldowns, key)
+	delete(p.failKinds, key)
+	hashed := blockStorageKey(key)
+	if _, blocked := p.blocks[hashed]; blocked {
+		delete(p.blocks, hashed)
+		p.persistBlocksLocked()
+		return true
 	}
-	delete(p.blocks, blockStorageKey(key))
-	delete(p.blocks, key)
-	p.persistBlocksLocked()
-	return true
+	return false
+}
+
+// ApplyProbeResults updates only keys for which the probe reached a verdict.
+func (p *Pool) ApplyProbeResults(valid, rejected []string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	active := slices.DeleteFunc(slices.Clone(p.keys), func(key string) bool {
+		return slices.Contains(rejected, key)
+	})
+	active = dedupe(append(active, valid...))
+	if !slices.Equal(active, p.keys) {
+		p.keys = active
+		p.resetStackLocked()
+	}
+	return slices.Clone(p.keys)
 }
 
 // ClearAllBlocks 清空全部禁用登记，返回条数。
@@ -482,13 +514,6 @@ func (p *Pool) FailureKind(key string) string {
 // ShouldRetrySameKey 最近失败是否为暂时性（允许同 key 重试）。
 func (p *Pool) ShouldRetrySameKey(key string) bool { return p.FailureKind(key) == "transient" }
 
-// ClearFailureKinds 清空失败类别记录。
-func (p *Pool) ClearFailureKinds() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.failKinds = map[string]string{}
-}
-
 // HandleUpstreamError 组合 upstreamerr.Handle 与本池。
 func (p *Pool) HandleUpstreamError(ctx context.Context, err error, key string) string {
 	return upstreamerr.Handle(ctx, err, key, p)
@@ -498,98 +523,60 @@ var _ upstreamerr.FailureSink = (*Pool)(nil)
 
 // ---- 取密钥 ----
 
-// GetAvailableKey 对应 APIKeyManager.get_available_key。
+// GetAvailableKey returns a key for model listing or embedding requests.
 func (p *Pool) GetAvailableKey() (string, bool) {
-	if IsPVPEnabled() {
-		if pinned, ok := p.ResolvePVPKey(false); ok {
+	if pinned, ok := p.ResolvePVPKey(false); ok {
+		if p.PinnedKeyAvailable(pinned) {
 			return pinned, true
 		}
+		return "", false
 	}
-	if p.Strategy() == "polling" {
-		return p.getAvailablePolling()
-	}
-	return p.getAvailableFill()
-}
-
-// AdvanceStickyKey 弹出当前粘滞密钥（polling 模式 no-op）。
-func (p *Pool) AdvanceStickyKey() {
-	if p.Strategy() == "polling" {
-		return
-	}
+	s := config.Get()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if n := len(p.stack); n > 0 {
-		p.stack = p.stack[:n-1]
-	}
-}
-
-func (p *Pool) getAvailablePolling() (string, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.stack) == 0 {
-		p.resetStackLocked()
-	}
-	tried := map[string]bool{}
-	for len(p.stack) > 0 {
-		n := len(p.stack)
-		candidate := p.stack[n-1]
-		p.stack = p.stack[:n-1]
-		if tried[candidate] {
-			p.stack = append(p.stack, candidate)
-			break
+	polling := strings.EqualFold(strings.TrimSpace(s.KeyRotationStrategy), "polling")
+	keys := p.selectKeysLocked(1, polling, func(key string) bool {
+		if p.isCooledDownLocked(key) {
+			return false
 		}
-		tried[candidate] = true
-		if p.isCooledDownLocked(candidate) {
-			continue
-		}
-		return candidate, true
+		return polling || p.stats == nil || p.stats.Usage(key, "") < int64(s.APIKeyDailyLimit)
+	})
+	if len(keys) == 0 {
+		p.logNoKeys("没有可用的API密钥（冷却中或达日额度上限）！")
+		return "", false
 	}
-	p.logNoKeys("没有可用的API密钥（或全部冷却中）！")
-	return "", false
+	return keys[0], true
 }
 
-func (p *Pool) getAvailableFill() (string, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	known := map[string]bool{}
-	for _, k := range p.keys {
-		known[k] = true
-	}
-	if len(p.stack) > 0 {
-		for _, k := range p.stack {
-			if !known[k] {
-				p.resetStackLocked()
-				break
+// selectKeysLocked visits each candidate once. In fill mode the first eligible
+// key stays sticky, even when additional keys are selected for the same batch.
+func (p *Pool) selectKeysLocked(limit int, polling bool, eligible func(string) bool) []string {
+	selected := make([]string, 0, min(limit, len(p.stack)))
+	sticky := -1
+	for offset := 0; offset < len(p.stack) && len(selected) < limit; offset++ {
+		idx := len(p.stack) - 1 - offset
+		if polling {
+			if p.pollNext < 0 {
+				p.pollNext = len(p.stack) - 1
 			}
+			idx = p.pollNext
+			p.pollNext--
 		}
-	} else if len(p.keys) > 0 {
-		p.resetStackLocked()
-	}
-	tried := map[string]bool{}
-	for len(p.stack) > 0 {
-		candidate := p.stack[len(p.stack)-1]
-		if tried[candidate] {
-			break
-		}
-		tried[candidate] = true
-		if p.isCooledDownLocked(candidate) {
-			p.stack = p.stack[:len(p.stack)-1]
+		key := p.stack[idx]
+		if !eligible(key) {
 			continue
 		}
-		limit := config.Get().APIKeyDailyLimit
-		usage := int64(0)
-		if p.stats != nil {
-			usage = p.stats.Usage(candidate, "")
+		if len(selected) == 0 {
+			sticky = idx
 		}
-		if usage >= int64(limit) {
-			logging.Infof(context.Background(), fmt.Sprintf("%s reached daily limit (%d/%d), advancing to next key (fill mode)", redact.KeyHexID(candidate), usage, limit), "key", redact.KeyID(candidate))
-			p.stack = p.stack[:len(p.stack)-1]
-			continue
-		}
-		return candidate, true
+		selected = append(selected, key)
 	}
-	p.logNoKeys("没有可用的API密钥（全部冷却中或达日额度上限）！")
-	return "", false
+	if !polling && sticky >= 0 {
+		key := p.stack[sticky]
+		copy(p.stack[sticky:], p.stack[sticky+1:])
+		p.stack[len(p.stack)-1] = key
+	}
+	return selected
 }
 
 func (p *Pool) logNoKeys(msg string) {
@@ -630,34 +617,68 @@ func (p *Pool) ShowAllKeys() {
 	}
 }
 
-// TestAPIKey 对应 test_api_key：GET /v1beta/models，15 秒超时。
-func TestAPIKey(ctx context.Context, key string) bool {
+type ProbeResult uint8
+
+const (
+	ProbeUnverified ProbeResult = iota
+	ProbeValid
+	ProbeRejected
+)
+
+// ProbeAPIKey tests access to the models endpoint with a bounded timeout.
+func ProbeAPIKey(ctx context.Context, key string) ProbeResult {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	headers := stealth.KeyProbeHeaders()
 	headers["x-goog-api-key"] = key
-	req, err := httpx.NewJSONRequest(ctx, "GET", "https://generativelanguage.googleapis.com/v1beta/models", nil, headers)
+	req, err := httpx.NewJSONRequest(ctx, "GET", strings.TrimRight(gemini.BaseURL, "/")+"/v1beta/models", nil, headers)
 	if err != nil {
 		logging.Warnf(ctx, redact.KeyHexID(key)+" 探测失败（网络异常）: "+errName(err), "key", redact.KeyID(key))
-		return false
+		return ProbeUnverified
 	}
 	resp, err := httpx.Do(ctx, req, 15*time.Second)
 	if err != nil {
 		logging.Warnf(ctx, redact.KeyHexID(key)+" 探测失败（网络异常）: "+errName(err), "key", redact.KeyID(key))
-		return false
+		return ProbeUnverified
 	}
-	defer resp.Body.Close()
-	_, _ = httpx.ReadAll(resp)
+	var invalidKey bool
+	if resp.StatusCode == http.StatusBadRequest {
+		body, err := httpx.ReadAllLimit(resp, 64<<10)
+		invalidKey = err == nil && hasInvalidKeyReason(body)
+	} else {
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	}
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		return true
-	case resp.StatusCode == 401 || resp.StatusCode == 403:
+		return ProbeValid
+	case invalidKey, resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
 		logging.Infof(ctx, fmt.Sprintf("%s 探测失败: HTTP %d（密钥无效或无权限）", redact.KeyHexID(key), resp.StatusCode), "key", redact.KeyID(key), "status_code", resp.StatusCode)
-		return false
+		return ProbeRejected
 	default:
-		logging.Warnf(ctx, fmt.Sprintf("%s 探测失败: HTTP %d", redact.KeyHexID(key), resp.StatusCode), "key", redact.KeyID(key), "status_code", resp.StatusCode)
+		logging.Warnf(ctx, fmt.Sprintf("%s 探测暂未确认: HTTP %d", redact.KeyHexID(key), resp.StatusCode), "key", redact.KeyID(key), "status_code", resp.StatusCode)
+		return ProbeUnverified
+	}
+}
+
+func hasInvalidKeyReason(body []byte) bool {
+	var response struct {
+		Error struct {
+			Details []struct {
+				Type   string `json:"@type"`
+				Reason string `json:"reason"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &response) != nil {
 		return false
 	}
+	for _, detail := range response.Error.Details {
+		if detail.Type == "type.googleapis.com/google.rpc.ErrorInfo" && detail.Reason == "API_KEY_INVALID" {
+			return true
+		}
+	}
+	return false
 }
 
 func errName(err error) string {
@@ -684,122 +705,62 @@ func OutboundRPMThreshold() int {
 	return t
 }
 
-// EffectiveMaxRetries 对应 effective_max_retries。
-func EffectiveMaxRetries() int {
-	s := config.Get()
-	if IsPVPEnabled() {
-		return s.PvpMaxRetries
-	}
-	return s.MaxRetryNum
-}
-
-// SelectValidKeys 对应 select_valid_api_keys：亲和重试优先，不足时按策略补齐。
-func (p *Pool) SelectValidKeys(batchNum int, requestType, model string, preferred []string) []string {
-	ctx := context.Background()
-	if IsPVPEnabled() {
-		pinned, ok := p.ResolvePVPKey(false)
-		if !ok {
-			return nil
-		}
-		if p.IsPVPKeyDead(pinned) {
-			LogDeadKeyAbort(pinned)
-			return nil
-		}
-		return []string{pinned}
-	}
-	if batchNum <= 0 {
+// SelectValidKeys selects a normal rotation batch, giving affinity retries
+// priority. A retry loop owns its pinned-key decision separately.
+func (p *Pool) SelectValidKeys(ctx context.Context, batchNum int, requestType, model string, preferred []string) []string {
+	if batchNum <= 0 || ctx.Err() != nil {
 		return nil
 	}
-	rpmThreshold := OutboundRPMThreshold()
 	s := config.Get()
-	selected := make([]string, 0, batchNum)
-	seen := map[string]bool{}
-	// 阶段 1：亲和重试（preferred 中仍可用的密钥）。
-	if len(preferred) > 0 && len(preferred) > batchNum {
-		preferred = preferred[:batchNum]
-	}
+	rpmThreshold := OutboundRPMThreshold()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var selected []string
 	for _, key := range preferred {
-		if seen[key] {
+		if slices.Contains(selected, key) || !slices.Contains(p.keys, key) {
 			continue
 		}
-		seen[key] = true
-		if p.isKeyEligible(ctx, key, true, requestType, model, rpmThreshold) {
-			logging.Infof(ctx, fmt.Sprintf("密钥亲和重试：继续使用 %s（暂时性错误，配额尚未耗尽）", joinHex(preferred)), "event", "key_decision", "decision", "reuse", "reason", "暂时性故障或空响应，继续使用原密钥", "request_type", requestType, "model", model)
+		if p.isKeyEligibleLocked(ctx, key, requestType, model, rpmThreshold, s.APIKeyDailyLimit) {
+			logging.Infof(ctx, "密钥亲和重试", "event", "key_decision", "decision", "reuse",
+				"reason", "暂时性故障或空响应，继续使用原密钥", "request_type", requestType, "model", model, "key", redact.KeyID(key))
 			selected = append(selected, key)
+			if len(selected) == batchNum {
+				return selected
+			}
 		}
 	}
-	if len(selected) > 0 {
-		return selected
-	}
-	// 阶段 2：按策略补齐。
-	rotationTried := map[string]bool{}
-	for len(selected) < batchNum {
-		key, ok := p.GetAvailableKey()
-		if !ok {
-			break
+
+	polling := strings.EqualFold(strings.TrimSpace(s.KeyRotationStrategy), "polling")
+	additional := p.selectKeysLocked(batchNum-len(selected), polling, func(key string) bool {
+		if slices.Contains(selected, key) || !p.isKeyEligibleLocked(ctx, key, requestType, model, rpmThreshold, s.APIKeyDailyLimit) {
+			return false
 		}
-		if rotationTried[key] {
-			break
-		}
-		rotationTried[key] = true
-		if p.isKeyEligible(ctx, key, false, requestType, model, rpmThreshold) {
-			logging.Infof(ctx, "", "event", "key_decision", "decision", "select", "reason", "按当前轮换策略选取可用密钥", "request_type", requestType, "model", model, "key", redact.KeyID(key))
-			selected = append(selected, key)
-		}
-	}
+		logging.Infof(ctx, "", "event", "key_decision", "decision", "select", "reason", "按当前轮换策略选取可用密钥",
+			"request_type", requestType, "model", model, "key", redact.KeyID(key))
+		return true
+	})
+	selected = append(selected, additional...)
 	if len(selected) == 0 {
 		logging.Warnf(ctx, "无可用密钥：均处于冷却中，或已达每分钟/每日限额", "request_type", requestType, "model", model)
 	}
-	_ = s
 	return selected
 }
 
-func joinHex(keys []string) string {
-	parts := make([]string, len(keys))
-	for i, k := range keys {
-		parts[i] = redact.KeyHexID(k)
+func (p *Pool) isKeyEligibleLocked(ctx context.Context, key, requestType, model string, rpmThreshold, dailyLimit int) bool {
+	var reason string
+	switch {
+	case p.isCooledDownLocked(key):
+		reason = "密钥处于冷却或已禁用"
+	case p.stats != nil && p.stats.CallsLastMinuteForKey(key) >= rpmThreshold:
+		reason = "达到 RPM 阈值"
+	case p.stats != nil && p.stats.Usage(key, "") >= int64(dailyLimit):
+		reason = "达到每日限额"
+	default:
+		return true
 	}
-	return strings.Join(parts, ", ")
-}
-
-// isKeyEligible 对应 _is_key_eligible 三重检查。
-func (p *Pool) isKeyEligible(ctx context.Context, key string, preferred bool, requestType, model string, rpmThreshold int) bool {
-	if p.IsCooledDown(key) {
-		reason := "密钥处于冷却，跳过并重新选择"
-		if preferred {
-			reason = "上一批密钥已进入冷却，重新选择可用密钥"
-		}
-		logging.Infof(ctx, "", "event", "key_decision", "decision", "skip", "reason", reason, "request_type", requestType, "model", model, "key", redact.KeyID(key))
-		return false
-	}
-	calls := 0
-	if p.stats != nil {
-		calls = p.stats.CallsLastMinuteForKey(key)
-	}
-	if calls >= rpmThreshold {
-		if preferred {
-			logging.Infof(ctx, fmt.Sprintf("密钥 %s 最近 60 秒已请求 %d/%d 次，亲和重试让位于限流保护", redact.KeyHexID(key), calls, stats.MaxOutboundRPM()), "event", "key_decision", "decision", "skip", "reason", "达到 RPM 阈值", "request_type", requestType, "model", model, "key", redact.KeyID(key))
-		} else {
-			logging.Infof(ctx, fmt.Sprintf("密钥 %s 最近 60 秒已请求 %d/%d 次，暂时跳过", redact.KeyHexID(key), calls, stats.MaxOutboundRPM()), "event", "key_decision", "decision", "skip", "reason", "达到 RPM 阈值", "request_type", requestType, "model", model, "key", redact.KeyID(key))
-			p.AdvanceStickyKey()
-		}
-		return false
-	}
-	limit := int64(config.Get().APIKeyDailyLimit)
-	usage := int64(0)
-	if p.stats != nil {
-		usage = p.stats.Usage(key, "")
-	}
-	if usage >= limit {
-		if preferred {
-			logging.Infof(ctx, fmt.Sprintf("密钥 %s 已达每日限额（%d/%d）", redact.KeyHexID(key), usage, limit), "event", "key_decision", "decision", "skip", "reason", "达到每日限额", "request_type", requestType, "model", model, "key", redact.KeyID(key))
-			return false
-		}
-		logging.Warnf(ctx, fmt.Sprintf("密钥 %s 已达每日限额（%d/%d）", redact.KeyHexID(key), usage, limit), "event", "key_decision", "decision", "skip", "reason", "达到每日限额", "request_type", requestType, "model", model, "key", redact.KeyID(key))
-		p.AdvanceStickyKey()
-		return false
-	}
-	return true
+	logging.Infof(ctx, "", "event", "key_decision", "decision", "skip", "reason", reason,
+		"request_type", requestType, "model", model, "key", redact.KeyID(key))
+	return false
 }
 
 // ---- PVP（pvp.py） ----
@@ -863,26 +824,21 @@ func (p *Pool) ResolvePVPKey(force bool) (string, bool) {
 		}
 	case strings.Contains(selector, "#"):
 		parts := strings.SplitN(selector, "#", 2)
-		if isDigits(parts[1]) {
-			want, _ := strconv.Atoi(parts[1])
-			for _, k := range pool {
-				if int(redact.KeyHash(k)&0xFFFFFF) == want {
-					key = k
-					break
-				}
+		hexValue, hexErr := strconv.ParseUint(parts[1], 16, 24)
+		decimalValue, decimalErr := strconv.ParseUint(parts[1], 10, 24)
+		preferHex := len(parts[1]) == 6 || !isDigits(parts[1])
+		for _, k := range pool {
+			hash := uint64(redact.KeyHash(k) & 0xFFFFFF)
+			// 面板使用 6 位十六进制，也兼容旧的十进制日志标识。
+			if preferHex && hexErr == nil && hash == hexValue {
+				key = k
+				break
 			}
-		} else {
-			want, err := strconv.ParseUint(parts[1], 16, 32)
-			if err == nil {
-				for _, k := range pool {
-					if uint64(redact.KeyHash(k)&0xFFFFFF) == want {
-						key = k
-						break
-					}
-				}
+			if key == "" && decimalErr == nil && hash == decimalValue {
+				key = k
 			}
 		}
-		reason = "哈希标识在当前进程密钥池中不存在（进程重启后哈希会变化）"
+		reason = "哈希标识在当前密钥池中不存在"
 	case len(selector) >= MinFragmentLen:
 		var matches []string
 		for _, k := range pool {
@@ -948,37 +904,14 @@ func isDigits(s string) bool {
 	return true
 }
 
-// IsPVPKeyDead 钉住的密钥是否已失效（401/403 或被禁用）。
-func (p *Pool) IsPVPKeyDead(key string) bool {
-	return p.FailureKind(key) == "dead" || p.IsBlocked(key)
-}
-
-// LogDeadKeyAbort 记录钉住密钥失效日志。
-func LogDeadKeyAbort(key string) {
-	logging.Warnf(context.Background(), fmt.Sprintf("PVP 模式：钉住的 %s 已失效（401/403），继续重试不可能成功，提前终止。若密钥已被修复，请在面板重新运行密钥检测或重启进程以复位", redact.KeyHexID(key)), "request_type", "pvp")
-}
-
-// ElevateBackoff 对应 elevate_backoff：把退避抬到钉住密钥的冷却剩余时长内（封顶 8 秒）。
-func (p *Pool) ElevateBackoff(base float64) float64 {
-	if base <= 0 || !IsPVPEnabled() {
-		return base
-	}
-	pvpLastMu.Lock()
-	key := pvpLastKey
-	pvpLastMu.Unlock()
-	remaining := p.PeekCooldownRemaining(key)
-	remaining = mathMin(remaining, PVPBackoffCapS)
-	if remaining > base {
-		return remaining
-	}
-	return base
-}
-
-func mathMin(a, b float64) float64 {
-	if a < b {
-		return a
-	}
-	return b
+// PinnedKeyAvailable checks membership and permanent denial without applying
+// the normal rotation cooldown or quota to an explicitly pinned key.
+func (p *Pool) PinnedKeyAvailable(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.loadBlocksLocked()
+	_, blocked := p.blocks[blockStorageKey(key)]
+	return slices.Contains(p.keys, key) && !blocked && p.failKinds[key] != "dead"
 }
 
 // ResetPVPState 清除钉住/告警状态（密钥池更新后调用）。

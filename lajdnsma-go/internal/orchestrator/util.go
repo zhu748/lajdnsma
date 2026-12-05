@@ -131,18 +131,6 @@ func fnmatchTranslate(pattern string) string {
 
 // ---- 小工具 ----
 
-// anySlice 把 []map[string]any 转成 []any（供 JSON / 哈希使用）。
-func anySlice(items []map[string]any) []any {
-	if items == nil {
-		return nil
-	}
-	out := make([]any, 0, len(items))
-	for _, item := range items {
-		out = append(out, item)
-	}
-	return out
-}
-
 // floatPtr / intPtr 便于构造指针字面量。
 func floatPtr(v float64) *float64 { return &v }
 

@@ -5,6 +5,7 @@ import (
 
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/redact"
+	"lajdnsma-go/internal/requestparams"
 )
 
 // 本文件是 Go 侧的便捷概要（Python 中由 request_params 的 extract_* 与 inspect_payload 分别承担）：
@@ -122,11 +123,9 @@ func InspectRequest(payload map[string]any) RequestParamsSummary {
 		summary.ToolsCount = len(core.GetSlice(payload, "tools"))
 	}
 	if len(summary.Thinking) > 0 {
-		summary.ThinkingLabel = obFormatThinkingLabel(summary.Thinking)
+		summary.ThinkingLabel = requestparams.FormatThinkingLabel(summary.Thinking)
 	}
-	if HookExtractClientRequestParams != nil {
-		summary.Params = extractClientRequestParams(payload, protocolPath(summary.Protocol))
-	}
+	summary.Params = extractClientRequestParams(payload, protocolPath(summary.Protocol))
 	return summary
 }
 

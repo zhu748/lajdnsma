@@ -15,7 +15,7 @@ import (
 )
 
 // VertexRequestBuilder 对应 vertex_request_adapter.build_vertex_openai_request。
-// Go 侧没有 internal/vertex（Python 的 app/vertex 是 google-genai SDK 子系统），因此由 main 注入。
+// 由 app 装配层接入 Vertex 后端。
 var VertexRequestBuilder func(req *core.ChatCompletionRequest) *core.Request
 
 // VertexHandler 是 Vertex 聊天后端；未注入时 HandleVertexChat 返回 500。
@@ -23,7 +23,7 @@ var VertexHandler func(ctx context.Context, httpReq *http.Request, req *core.Req
 
 // HandleAistudioChat 对应 chat_routes.aistudio_chat_completions：
 // 先做入参归一化（normalize_chat_messages / n=1），再走 chat_orchestrator。
-func (rt *Runtime) HandleAistudioChat(ctx context.Context, req *core.Request, httpReq *http.Request) (*ChatResult, error) {
+func (rt *Runtime) HandleAistudioChat(ctx context.Context, req *core.Request, _ *http.Request) (*ChatResult, error) {
 	if req == nil {
 		return detailResult(http.StatusBadRequest, "Request body is required"), nil
 	}
@@ -31,11 +31,13 @@ func (rt *Runtime) HandleAistudioChat(ctx context.Context, req *core.Request, ht
 	if invalid := normalizeChatInput(req); invalid != nil {
 		return invalid, nil
 	}
-	result, err := rt.aistudioChat(ctx, req, httpReq)
+	result, err := rt.aistudioChat(ctx, req)
 	result, err = finalizeChatResult(result, err)
 	// 对应 `if isinstance(response, dict) and response.get("error"): JSONResponse(response, 503)`
 	if err == nil && result != nil && result.Stream == nil && bodyHasError(result.Body) {
-		result.StatusCode = http.StatusServiceUnavailable
+		normalized := *result
+		normalized.StatusCode = http.StatusServiceUnavailable
+		result = &normalized
 	}
 	return result, err
 }
@@ -46,9 +48,6 @@ func (rt *Runtime) HandleVertexChat(ctx context.Context, req *core.Request, http
 		return detailResult(http.StatusBadRequest, "Request body is required"), nil
 	}
 	observability.RouteRequest(ctx, "Vertex AI", req)
-	if invalid := normalizeChatInput(req); invalid != nil {
-		return invalid, nil
-	}
 	vertexReq := req
 	if VertexRequestBuilder != nil && req.OpenAI != nil {
 		vertexReq = VertexRequestBuilder(req.OpenAI)
@@ -75,13 +74,10 @@ func normalizeChatInput(req *core.Request) *ChatResult {
 }
 
 // aistudioChat 对应 chat_orchestrator.handle_aistudio_chat_completion。
-func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request, httpReq *http.Request) (*ChatResult, error) {
+func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request) (*ChatResult, error) {
 	isGemini := req.IsGemini()
 	if isGemini && req.Payload == nil {
 		return detailResult(http.StatusBadRequest, "Gemini-format request requires a `payload` field"), nil
-	}
-	if limited := rt.protectFromAbuse(httpReq); limited != nil {
-		return limited, nil
 	}
 	cacheKey := buildRequestCacheKey(req, isGemini)
 	observability.RecordRequestParams(ctx, map[string]any{"cache_key_prefix": cacheKeyPrefix(cacheKey)})
@@ -97,22 +93,28 @@ func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request, httpReq 
 		return cached, nil
 	}
 	settings := config.Get()
-	canCoalesce := !(settings.PublicMode || req.Stream || settings.NonstreamKeepaliveEnabled)
-	poolKey := ""
-	if canCoalesce {
-		poolKey = cacheKey
+	keepalive := settings.NonstreamKeepaliveEnabled
+	if settings.PublicMode || req.Stream || keepalive || cacheKey == "" {
+		return rt.processRequest(ctx, req, cacheKey, isGemini, keepalive)
 	}
-	if poolKey != "" {
-		if rt.Active == nil {
-			return nil, errors.New("route_runtime not initialized: init_router() 未被调用")
-		}
-		if reused, ok := rt.reuseOrWaitActive(ctx, poolKey, req); ok {
-			return reused, nil
-		}
+	if rt.Active == nil {
+		return nil, errors.New("active requests manager is not configured")
 	}
-	task := rt.createProcessingTask(ctx, req, isGemini, cacheKey)
-	rt.registerActive(poolKey, task)
-	return rt.awaitTask(ctx, task, poolKey, cacheKey, req, isGemini)
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	task, owner := rt.startOrJoinTask(ctx, req, cacheKey, isGemini)
+	if owner {
+		defer rt.releaseTask(cacheKey, task)
+		return awaitTask(ctx, task)
+	}
+	reused, ok := waitForExistingTask(ctx, cacheKey, req.Model, task)
+	rt.releaseTask(cacheKey, task)
+	if ok {
+		return reused, nil
+	}
+	return rt.processRequest(ctx, req, cacheKey, isGemini, false)
 }
 
 // dispatchChat 按 ENABLE_VERTEX 选择后端（协议入口复用同一条 chat 链路）。

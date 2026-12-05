@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"lajdnsma-go/internal/embedding"
+	"lajdnsma-go/internal/ratelimit"
 	"lajdnsma-go/internal/web"
 )
 
@@ -15,6 +16,9 @@ func (h *Handler) Responses(w http.ResponseWriter, r *http.Request) {
 	}
 	payload, ok := ReadJSONObject(w, r, BodyDict)
 	if !ok {
+		return
+	}
+	if !h.allowGeneration(w, r, "responses") {
 		return
 	}
 	res, err := h.deps.Runtime.HandleResponsesRequest(r.Context(), payload, r)
@@ -28,6 +32,9 @@ func (h *Handler) ClaudeMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	payload, ok := ReadJSONObject(w, r, BodyDict)
 	if !ok {
+		return
+	}
+	if !h.allowGeneration(w, r, "messages") {
 		return
 	}
 	res, err := h.deps.Runtime.HandleClaudeMessagesRequest(r.Context(), payload, r)
@@ -75,8 +82,7 @@ func (h *Handler) embeddingGuarded(w http.ResponseWriter, r *http.Request, bodyF
 		return
 	}
 	rateLimit := func() bool {
-		s := h.settings()
-		if err := h.deps.Limiter.Check(clientHost(r), r.URL.Path, s.MaxRequestsPerMinute, s.MaxRequestsPerDayPerIP); err != nil {
+		if err := h.checkRateLimit(r, "embeddings"); err != nil {
 			WriteDetail(w, http.StatusTooManyRequests, err.Error())
 			return false
 		}
@@ -127,20 +133,16 @@ func readVectorBody(w http.ResponseWriter, r *http.Request) (map[string]any, boo
 	return payload, true
 }
 
-// clientHost 对应 Python request.client.host，缺省为 "unknown"。
-func clientHost(r *http.Request) string {
-	if r == nil {
-		return "unknown"
+func (h *Handler) checkRateLimit(r *http.Request, group string) error {
+	s := h.settings()
+	return h.deps.Limiter.Check(ratelimit.ClientIP(r, h.trustedProxies), group, s.MaxRequestsPerMinute, s.MaxRequestsPerDayPerIP)
+}
+
+func (h *Handler) allowGeneration(w http.ResponseWriter, r *http.Request, group string) bool {
+	if err := h.checkRateLimit(r, group); err != nil {
+		body, _ := jsonMarshal(map[string]any{"detail": map[string]string{"message": err.Error()}})
+		WriteJSON(w, http.StatusTooManyRequests, "application/json", body)
+		return false
 	}
-	host := r.RemoteAddr
-	for i := len(host) - 1; i >= 0; i-- {
-		if host[i] == ':' {
-			host = host[:i]
-			break
-		}
-	}
-	if host == "" {
-		return "unknown"
-	}
-	return host
+	return true
 }

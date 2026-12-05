@@ -40,7 +40,7 @@
 GEMINI_API_KEYS=key1,key2,key3  # <= 替换为你的真实密钥
 
 # 设置应用的登录密码
-PASSWORD=123   # <= 设置一个安全的密码，默认密码123，请务必修改！
+PASSWORD=your-password   # 替换为自己的访问密码
 
 # --- 可选项 (Vertex AI) ---
 # 是否启用 Google Vertex AI (默认关闭)

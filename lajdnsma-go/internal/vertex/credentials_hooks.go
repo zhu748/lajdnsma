@@ -28,19 +28,21 @@ func (m *Manager) ReplaceCredentials(prepared []map[string]any) error {
 		}
 		entries = append(entries, entry)
 	}
-	if m.credentials == nil {
+	manager := m.CredentialManager()
+	if manager == nil {
 		return errors.New("凭证管理器尚未初始化")
 	}
-	m.credentials.replaceJSONStringCredentials(entries)
+	manager.replaceJSONStringCredentials(entries)
 	return nil
 }
 
 // CredentialCount 返回当前凭证数量。
 func (m *Manager) CredentialCount() int {
-	if m.credentials == nil {
+	manager := m.CredentialManager()
+	if manager == nil {
 		return 0
 	}
-	return m.credentials.GetTotalCredentials()
+	return manager.GetTotalCredentials()
 }
 
 // toInfo 把凭证对象还原成服务账号 JSON 形态（供面板回显）。

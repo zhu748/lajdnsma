@@ -192,7 +192,7 @@ type Client struct {
 func NewClient(apiKey string) *Client { return &Client{APIKey: apiKey} }
 
 // CreateEmbeddings 对应 EmbeddingClient.create_embeddings（batchEmbedContents）。
-func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest) (*EmbeddingResponse, error) {
+func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest) (_ *EmbeddingResponse, err error) {
 	modelName := strings.TrimPrefix(request.Model, "models/")
 
 	url := fmt.Sprintf("%s/v1beta/models/%s:batchEmbedContents", BaseURL, modelName)
@@ -212,7 +212,8 @@ func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest
 	}
 	data := map[string]any{"requests": requests}
 
-	ctx = observability.ObserveUpstream(ctx, "")
+	ctx, attempt := observability.BeginUpstream(ctx, "AI Studio", modelName, c.APIKey, false)
+	defer func() { attempt.Finish(ctx, err) }()
 	logging.Default.Log(ctx, logging.Info, "向量生成请求开始", "key", redact.KeyID(c.APIKey), "model", modelName)
 	observability.RecordRequestParams(ctx, map[string]any{
 		"protocol":        "Embedding",
@@ -229,13 +230,13 @@ func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest
 	if err != nil {
 		return nil, err
 	}
+	observability.RecordHTTPResponseMeta(ctx, resp)
 	body, err := httpx.ReadAll(resp)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		status := resp.StatusCode
-		observability.RecordUpstreamError(ctx, &status, headerMap(resp.Header), "HTTPStatusError", resp.Status, string(body))
+		observability.RecordHTTPResponseError(ctx, resp, body)
 		return nil, &UpstreamStatusError{StatusCode: resp.StatusCode, Body: body}
 	}
 
@@ -276,17 +277,6 @@ func (c *Client) CreateEmbeddings(ctx context.Context, request *EmbeddingRequest
 	}, nil
 }
 
-// headerMap 把 http.Header 转成 map[string]string（记录用）。
-func headerMap(h http.Header) map[string]string {
-	out := make(map[string]string, len(h))
-	for k, v := range h {
-		if len(v) > 0 {
-			out[k] = v[0]
-		}
-	}
-	return out
-}
-
 // UpstreamStatusError 表示上游返回非 200。
 type UpstreamStatusError struct {
 	StatusCode int
@@ -296,6 +286,8 @@ type UpstreamStatusError struct {
 func (e *UpstreamStatusError) Error() string {
 	return fmt.Sprintf("upstream status %d", e.StatusCode)
 }
+
+func (e *UpstreamStatusError) Code() int { return e.StatusCode }
 
 // encodeBase64Float32 对应 base64.b64encode(struct.pack(f"<{n}f", *values))。
 func encodeBase64Float32(values []any) string {

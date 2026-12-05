@@ -1,5 +1,7 @@
 # lajdnsma-go — Go 重构设计
 
+> 迁移历史文档。文中的 Python 路径和命令对应[迁移前的基线提交](https://github.com/zhu748/lajdnsma/tree/bfe2ebbeb9efe7b3b694e6e05248acd839ea7ecf)。当前构建和验证方式见仓库 README。
+
 本目录是 `lajdnsma/`（HAJIMI：FastAPI + Vue 的 Gemini/AI Studio 代理）的 Go 语言重写。
 目标：**行为对齐**（路由、错误语义、中文日志文案、配置键名、持久化文件格式与 Python 版一致），
 运行模型从 asyncio 单进程换成 goroutine，HTTP 层只依赖 Go 标准库（零第三方依赖）。

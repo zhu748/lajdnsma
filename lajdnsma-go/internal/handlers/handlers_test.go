@@ -211,3 +211,31 @@ func TestEmbeddingsRequiresKey(t *testing.T) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
+
+func TestModelDiscoveryMatchesVertexGenerationBackend(t *testing.T) {
+	h := New(Deps{
+		Config:  func() *config.Settings { return &config.Settings{Password: "secret", EnableVertex: true} },
+		Runtime: &fakeRuntime{allowUA: true},
+		ListVertexModels: func(context.Context) (map[string]any, error) {
+			return map[string]any{"object": "list", "data": []any{
+				map[string]any{"id": "[PAY]gemini-3-pro", "object": "model"},
+			}}, nil
+		},
+	})
+	for _, tc := range []struct {
+		path, protocol, modelType string
+	}{
+		{"/v1/models", "", `"object":"model"`},
+		{"/vertex/models", "", `"object":"model"`},
+		{"/v1/models", "2023-06-01", `"type":"model"`},
+		{"/claude/v1/models", "", `"type":"model"`},
+		{"/anthropic/v1/models", "", `"type":"model"`},
+	} {
+		headers := map[string]string{"Authorization": "Bearer secret", "anthropic-version": tc.protocol}
+		rec := doRequest(h.Models, http.MethodGet, tc.path, "", headers)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "[PAY]gemini-3-pro") ||
+			!strings.Contains(rec.Body.String(), tc.modelType) {
+			t.Errorf("%s = %d %s", tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}

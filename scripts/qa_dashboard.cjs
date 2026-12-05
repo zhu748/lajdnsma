@@ -61,10 +61,23 @@ fixture.monitor.requests.push({
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] });
   const errors = [];
   const production = process.env.UI_REVIEW_PRODUCTION;
-  const server = process.env.UI_REVIEW_URL ? null : spawn(production ? (process.env.PYTHON || 'python') : process.execPath,
-    production ? ['-m', 'http.server', '5199', '--bind', '127.0.0.1', '--directory', path.join(__dirname, '../app/templates')]
-      : [path.join(__dirname, '../hajimiUI/node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', '5199', '--strictPort'],
-    { cwd: path.join(__dirname, '../hajimiUI'), stdio: 'pipe' });
+  const root = path.join(__dirname, '..');
+  const binary = process.env.HAJIMI_BIN || path.join(root, 'lajdnsma-go/bin/hajimi');
+  const server = process.env.UI_REVIEW_URL ? null : production
+    ? spawn(binary, ['-port', '5199'], {
+      cwd: root,
+      stdio: 'pipe',
+      env: {
+        HOST: '127.0.0.1',
+      },
+    })
+    : spawn(process.execPath, [
+      path.join(root, 'hajimiUI/node_modules/vite/bin/vite.js'),
+      '--host', '127.0.0.1', '--port', '5199', '--strictPort',
+    ], { cwd: path.join(root, 'hajimiUI'), stdio: 'pipe' });
+  server?.once('error', error => errors.push(error.message));
+  server?.stdout.resume();
+  server?.stderr.resume();
   try {
     for (let attempt = 0; attempt < 50; attempt++) {
       try { const ready = await fetch(url); if (ready.ok) break; } catch {}
@@ -162,14 +175,15 @@ fixture.monitor.requests.push({
         await page.getByRole('button', { name: '协议接入', exact: true }).click();
         assert.deepEqual(await page.locator('.protocol-backend').allTextContents(), ['Vertex AI', 'Vertex AI', 'Vertex AI', 'AI Studio']);
         await page.getByRole('button', { name: '服务配置', exact: true }).click();
-        assert.equal(await page.getByLabel('Vertex Express API 密钥', { exact: true }).inputValue(), '');
-        assert.equal(await page.getByLabel('Google 凭证 JSON', { exact: true }).inputValue(), '');
-        await page.getByRole('switch', { name: '伪流式', exact: true }).click();
-        await page.getByLabel('管理密码', { exact: true }).fill('local-preview');
-        await page.getByRole('button', { name: '保存', exact: true }).click();
-        await page.getByRole('status').filter({ hasText: '本次提交已保存' }).waitFor();
+        const vertexConfig = page.locator('.card').filter({ has: page.getByText('Vertex AI 配置', { exact: true }) });
+        assert.equal(await vertexConfig.getByLabel('Vertex Express API 密钥', { exact: true }).inputValue(), '');
+        assert.equal(await vertexConfig.getByLabel('Google 凭证 JSON', { exact: true }).inputValue(), '');
+        await vertexConfig.getByRole('switch', { name: '伪流式', exact: true }).click();
+        await vertexConfig.getByLabel('管理密码', { exact: true }).fill('local-preview');
+        await vertexConfig.getByRole('button', { name: '保存', exact: true }).click();
+        await vertexConfig.getByRole('status').filter({ hasText: '本次提交已保存' }).waitFor();
         assert.deepEqual(savedKeys, ['fake_streaming'], 'blank stored credential fields must not be submitted');
-        assert.equal(await page.getByLabel('管理密码', { exact: true }).inputValue(), '');
+        assert.equal(await vertexConfig.getByLabel('管理密码', { exact: true }).inputValue(), '');
       }
       if (name === 'empty') {
         assert.equal(await page.locator('canvas').count(), 0, 'empty state should not load the chart');

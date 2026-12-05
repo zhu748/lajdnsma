@@ -39,6 +39,9 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 		WriteDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !h.allowGeneration(w, r, "chat") {
+		return
+	}
 	s := h.settings()
 	ctx := r.Context()
 	var res *Result
@@ -68,6 +71,9 @@ func (h *Handler) AIStudioChat(w http.ResponseWriter, r *http.Request) {
 		WriteDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !h.allowGeneration(w, r, "chat") {
+		return
+	}
 	res, err := h.deps.Runtime.HandleAistudioChat(r.Context(), req, r)
 	h.finish(w, res, err)
 }
@@ -88,6 +94,9 @@ func (h *Handler) VertexChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		WriteDetail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !h.allowGeneration(w, r, "chat") {
 		return
 	}
 	res, err := h.deps.Runtime.HandleVertexChat(r.Context(), req, r)
@@ -112,6 +121,9 @@ func (h *Handler) GeminiGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	payload, okBody := ReadJSONObject(w, r, BodyModel)
 	if !okBody {
+		return
+	}
+	if !h.allowGeneration(w, r, "gemini") {
 		return
 	}
 	req := core.NewGeminiRequest(payload, model, action == "streamGenerateContent", apiVersion)

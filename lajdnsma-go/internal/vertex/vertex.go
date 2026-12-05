@@ -30,6 +30,7 @@ type Manager struct {
 	cfg         Config
 	credentials *CredentialManager
 	clients     *clientPool
+	models      modelCatalog
 }
 
 // NewManager 对应模块导入期的初始化（构造配置视图、凭证管理器与客户端池）。
@@ -44,7 +45,16 @@ func NewManager() *Manager {
 func (m *Manager) Config() Config {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.cfg
+	cfg := m.cfg
+	settings := config.Get()
+	cfg.APIKey = settings.Password
+	cfg.GoogleCredentialsJSON = settings.GoogleCredentialsJSON
+	cfg.EnableVertex = settings.EnableVertex
+	cfg.EnableVertexExpress = settings.EnableVertexExpress
+	cfg.ExpressAPIKeys = parseExpressKeys(settings.VertexExpressAPIKey)
+	cfg.FakeStreaming = settings.FakeStreaming
+	cfg.FakeStreamingInterval = settings.FakeStreamingInterval
+	return cfg
 }
 
 // CredentialManager 返回凭证管理器（对应 get_credential_manager 的模块级单例）。
@@ -78,7 +88,7 @@ func (m *Manager) Enabled() bool {
 	if cfg.EnableVertex {
 		return true
 	}
-	return cfg.EnableVertexExpress && len(cfg.resolveExpressAPIKeys()) > 0
+	return cfg.EnableVertexExpress && len(cfg.ExpressAPIKeys) > 0
 }
 
 // UpdateConfig 对应 config.update_config：热更新单项配置。
@@ -88,12 +98,12 @@ func (m *Manager) UpdateConfig(ctx context.Context, name string, value any) erro
 	switch name {
 	case "VERTEX_API_KEY":
 		if text, ok := value.(string); ok {
-			m.cfg.APIKey = text
+			config.Update(func(s *config.Settings) { s.Password = text })
 		}
 		infoLog(ctx, "API 密钥已更新")
 	case "GOOGLE_CREDENTIALS_JSON":
 		if text, ok := value.(string); ok {
-			m.cfg.GoogleCredentialsJSON = text
+			config.Update(func(s *config.Settings) { s.GoogleCredentialsJSON = text })
 		}
 		infoLog(ctx, "Google JSON 凭证已更新")
 	case "VERTEX_PROJECT_ID":
@@ -113,15 +123,15 @@ func (m *Manager) UpdateConfig(ctx context.Context, name string, value any) erro
 		infoLog(ctx, "模型配置地址已更新")
 	case "VERTEX_EXPRESS_API_KEY":
 		text, _ := value.(string)
-		m.cfg.ExpressAPIKeys = parseExpressKeys(text)
-		infoLog(ctx, fmt.Sprintf("Vertex Express 密钥已更新，当前共 %d 个", len(m.cfg.ExpressAPIKeys)))
+		config.Update(func(s *config.Settings) { s.VertexExpressAPIKey = text })
+		infoLog(ctx, fmt.Sprintf("Vertex Express 密钥已更新，当前共 %d 个", len(parseExpressKeys(text))))
 	case "FAKE_STREAMING":
 		flag, _ := value.(bool)
-		m.cfg.FakeStreaming = flag
+		config.Update(func(s *config.Settings) { s.FakeStreaming = flag })
 		infoLog(ctx, fmt.Sprintf("伪流式开关已更新为：%s", pyBool(flag)))
 	case "FAKE_STREAMING_INTERVAL":
 		interval, _ := core.AsFloat(value)
-		m.cfg.FakeStreamingInterval = interval
+		config.Update(func(s *config.Settings) { s.FakeStreamingInterval = interval })
 		infoLog(ctx, fmt.Sprintf("伪流式保活间隔已更新为：%s 秒", pyFloat(interval)))
 	default:
 		warnLog(ctx, fmt.Sprintf("未知配置项：%s", name))
@@ -159,16 +169,12 @@ func (m *Manager) Init(ctx context.Context) (err error) {
 		infoLog(ctx, "GOOGLE_CREDENTIALS_JSON 未配置或为空")
 	}
 
-	infoLog(ctx, "启动时预热模型配置缓存")
-	if m.refreshModelsConfigCache(ctx) {
-		infoLog(ctx, "模型配置缓存预热成功")
-	} else {
-		warnLog(ctx, "启动预热模型配置失败，将在首次请求时延迟加载")
-	}
-
 	if !manager.refreshCredentialsList(ctx) {
-		errorLog(ctx, "处理完全部来源后仍无可用凭证")
-		return ErrNoCredentials
+		if cfg.EnableVertex && len(cfg.ExpressAPIKeys) == 0 {
+			errorLog(ctx, "处理完全部来源后仍无可用凭证")
+			return ErrNoCredentials
+		}
+		return nil
 	}
 
 	totalCreds := manager.GetTotalCredentials()
@@ -244,10 +250,12 @@ func (m *Manager) streamResult(ctx context.Context, produce func(context.Context
 		}
 		_ = writer.Close()
 	}()
-	var stream io.ReadCloser = reader
-	if release != nil {
-		stream = withRelease(stream, release)
-	}
+	stream := withRelease(reader, func() {
+		cancel()
+		if release != nil {
+			release()
+		}
+	})
 	return &Result{StatusCode: http.StatusOK, ContentType: "text/event-stream", Stream: stream}
 }
 
@@ -286,6 +294,3 @@ func (m *Manager) Shutdown() {
 func (m *Manager) Close() {
 	m.clients.shutdown("")
 }
-
-// 编译期断言：Manager 满足内部使用的配置读取接口。
-var _ = config.Get

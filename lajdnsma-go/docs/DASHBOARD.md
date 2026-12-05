@@ -118,7 +118,7 @@ func (h *Handler) RequireBodyPassword(next http.HandlerFunc) http.HandlerFunc
 4. **刷新模型配置**：`Deps.RefreshModels` 对应 `refresh_models_config_cache()`，
    用于 `vertex_express_api_key` 与 `search_mode` 分支。
 5. **配置持久化**：面板写配置后调用 `config.Save()`（已内含在 `/update-config` 的
-   通用分支里）；`config.Save` 在 `ENABLE_STORAGE=false` 时是空操作，与 Python 一致。
+   通用分支里）。Responses 和 Claude 模型映射通过 `config.UpdateAndSave` 在持久化成功后发布。`ENABLE_STORAGE=false` 时，配置只在内存中更新。
 6. **日志保留**：`/logs` 用 `config.Get().LogRetentionHours` 计算 `retention_hours`。
 
 ## 与 Python 的已知差异（均已在代码注释标注）
@@ -131,8 +131,7 @@ func (h *Handler) RequireBodyPassword(next http.HandlerFunc) http.HandlerFunc
 3. **整型解析范围**：Python 是大整数，Go 限定在 int32 范围内（超出按"应为整数"拒绝）。
 4. **Vertex 侧写**：`fake_streaming` / `fake_streaming_interval` 的 `app_config.update_config`
    在 Go 里即 `config.Update`，日志文案保持一致（"已同步更新Vertex中的…"）。
-5. **失败类别清理**：`keypool.ClearFailureKinds()` 只能清空整表，Python 的
-   `clear_key_failure_kind(key)` 是单键；`/api-key-enable` 因此会清空全部失败类别记录。
+5. **密钥检测**。`/test-api-keys/progress` 的 `unverified` 统计暂未确认的密钥。这些密钥保留原状态。模型列表探测与生成请求的冷却和禁用状态各自独立。`/api-key-enable` 只清除指定密钥的失败状态。
 6. **日志合并**：Python 面板合并 `log_manager` 与 `vertex_log_manager` 两路日志，
    Go 目前只有一路 `logging.Default`。
 7. **ZIP 打包**：`/debug/download-all` 交给 `debugcapture.Store.BuildZipArchive`，

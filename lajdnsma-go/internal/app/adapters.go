@@ -6,10 +6,11 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"time"
 
 	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/handlers"
+	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/orchestrator"
 	"lajdnsma-go/internal/vertex"
@@ -18,9 +19,7 @@ import (
 // NewRuntime 构造编排层 Runtime（对应 init_router 的装配结果），
 // 并包装成 handlers.Runtime，避免 handlers 直接依赖 orchestrator。
 func NewRuntime(application *App) handlers.Runtime {
-	rt := orchestrator.NewRuntime(application.Keys, application.Cache, application.Active, func() []string {
-		return orchestratorModels()
-	})
+	rt := orchestrator.NewRuntime(application.Keys, application.Cache, application.Active, gemini.GetAvailableModels)
 	return &chatRuntime{rt: rt}
 }
 
@@ -72,40 +71,6 @@ func adaptResult(result *orchestrator.ChatResult, err error) (*handlers.Result, 
 // vertexManager 是进程级 Vertex 管理器（对应 Python 模块级 app_config/credential_manager）。
 var vertexManager = vertex.NewManager()
 
-// NewVertexRuntime 返回 Vertex 直连适配器（实现 handlers.VertexRuntime）。
-func NewVertexRuntime() handlers.VertexRuntime {
-	return &vertexRuntime{mgr: vertexManager}
-}
-
-// VertexManager 暴露管理器（面板更新凭证时需要）。
-func VertexManager() *vertex.Manager { return vertexManager }
-
-type vertexRuntime struct {
-	mgr *vertex.Manager
-}
-
-func (v *vertexRuntime) Enabled() bool { return v.mgr.Enabled() }
-
-func (v *vertexRuntime) ChatCompletions(ctx context.Context, httpReq *http.Request, req *core.Request, apiKey string) (*handlers.Result, error) {
-	result, err := v.mgr.ChatCompletions(ctx, httpReq, req, apiKey)
-	if err != nil {
-		return nil, err
-	}
-	if result == nil {
-		return &handlers.Result{StatusCode: http.StatusOK, ContentType: "application/json"}, nil
-	}
-	return &handlers.Result{
-		StatusCode:  result.StatusCode,
-		ContentType: result.ContentType,
-		Body:        result.Body,
-		Stream:      result.Stream,
-	}, nil
-}
-
-func (v *vertexRuntime) ListModels(ctx context.Context) (map[string]any, error) {
-	return vertex.ListModels(ctx, v.mgr)
-}
-
 // InitVertex 对应 init_vertex_ai：加载 Vertex 配置与凭证（失败只记日志，不阻塞启动）。
 func InitVertex(ctx context.Context) {
 	if err := vertexManager.ReloadConfig(); err != nil {
@@ -118,6 +83,7 @@ func InitVertex(ctx context.Context) {
 
 // Shutdown 释放上游连接与后台资源（对应 Python 的 _shutdown）。
 func Shutdown(ctx context.Context) {
+	httpx.Default.CloseIdleConnections()
 	done := make(chan struct{})
 	go func() {
 		vertexManager.Close()
@@ -125,7 +91,7 @@ func Shutdown(ctx context.Context) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-ctx.Done():
 		logging.Warnf(ctx, "关闭 Vertex 客户端池超时")
 	}
 }
@@ -144,20 +110,6 @@ func setIfNotEmpty(key, value string) {
 		_ = os.Setenv(key, value)
 	}
 }
-
-// orchestratorModels 返回可用模型列表（供编排层判断模型是否有效）。
-func orchestratorModels() []string {
-	if provider := modelProvider; provider != nil {
-		return provider()
-	}
-	return nil
-}
-
-// modelProvider 由 main 注入，避免 app 包直接依赖 gemini（保持可测试性）。
-var modelProvider func() []string
-
-// SetModelProvider 注入可用模型读取函数。
-func SetModelProvider(fn func() []string) { modelProvider = fn }
 
 // CloseStream 关闭流式响应体（测试与适配层使用）。
 func CloseStream(stream io.ReadCloser) {

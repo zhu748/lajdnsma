@@ -6,15 +6,18 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,13 +39,27 @@ func NewClient() *http.Client {
 		MaxIdleConnsPerHost:   50,
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: ReadTimeout,
 		ForceAttemptHTTP2:     true,
 		ExpectContinueTimeout: 1 * time.Second,
 		WriteBufferSize:       64 << 10,
 		ReadBufferSize:        64 << 10,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 	}
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: tr, CheckRedirect: sameOriginRedirect}
+}
+
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 upstream redirects")
+	}
+	origin := via[0].URL
+	if req.URL.Scheme != origin.Scheme || !strings.EqualFold(req.URL.Host, origin.Host) {
+		// In particular, net/http's default redirect policy does not strip
+		// provider-specific API-key headers.
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 // ErrIdleTimeout 表示流式读取在 ReadTimeout 内没有收到任何数据。
@@ -53,13 +70,17 @@ type idleBody struct {
 	timer    *time.Timer
 	cancel   context.CancelFunc
 	timeout  time.Duration
-	timedOut bool
+	timedOut atomic.Bool
 	once     sync.Once
+	closeErr error
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
-	if err == nil {
+	if b.timedOut.Load() {
+		return n, ErrIdleTimeout
+	}
+	if n > 0 && err == nil {
 		b.timer.Reset(b.timeout)
 	}
 	return n, err
@@ -69,14 +90,20 @@ func (b *idleBody) Close() error {
 	b.once.Do(func() {
 		b.timer.Stop()
 		b.cancel()
+		b.closeErr = b.rc.Close()
 	})
-	return b.rc.Close()
+	return b.closeErr
 }
 
 // Do 发送请求并返回响应；响应体在 idleTimeout 内无数据时自动取消。
 func Do(ctx context.Context, req *http.Request, idleTimeout time.Duration) (*http.Response, error) {
+	return DoWithClient(ctx, Default, req, idleTimeout)
+}
+
+// DoWithClient 应用同样的读取超时及解压逻辑，并使用调用方的连接池。
+func DoWithClient(ctx context.Context, client *http.Client, req *http.Request, idleTimeout time.Duration) (*http.Response, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	resp, err := Default.Do(req.WithContext(ctx))
+	resp, err := client.Do(req.WithContext(ctx))
 	if err != nil {
 		cancel()
 		return nil, err
@@ -86,30 +113,62 @@ func Do(ctx context.Context, req *http.Request, idleTimeout time.Duration) (*htt
 	}
 	ib := &idleBody{rc: resp.Body, cancel: cancel, timeout: idleTimeout}
 	ib.timer = time.AfterFunc(idleTimeout, func() {
-		ib.timedOut = true
+		ib.timedOut.Store(true)
 		cancel()
 	})
 	resp.Body = ib
-	// 请求显式发送了 Accept-Encoding，Transport 不会自动解压。
+	// Requests that set Accept-Encoding explicitly need manual decompression.
+	var decoder io.ReadCloser
 	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
 	case "gzip":
-		zr, err := gzip.NewReader(ib)
-		if err == nil {
-			resp.Body = &readCloser{Reader: zr, closer: ib, idle: ib}
-		}
+		decoder, err = gzip.NewReader(ib)
 	case "deflate":
-		resp.Body = &readCloser{Reader: flate.NewReader(ib), closer: ib, idle: ib}
+		decoder, err = newDeflateReader(ib)
+	}
+	if err != nil {
+		ib.Close()
+		return nil, fmt.Errorf("decode upstream response: %w", err)
+	}
+	if decoder != nil {
+		resp.Body = &decodedBody{decoder: decoder, idle: ib}
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Del("Content-Length")
+		resp.ContentLength = -1
+		resp.Uncompressed = true
 	}
 	return resp, nil
 }
 
-type readCloser struct {
-	io.Reader
-	closer io.Closer
-	idle   *idleBody
+func newDeflateReader(r io.Reader) (io.ReadCloser, error) {
+	buffered := bufio.NewReader(r)
+	header, err := buffered.Peek(2)
+	if err != nil {
+		return nil, err
+	}
+	// HTTP deflate uses a zlib wrapper. Some servers send raw DEFLATE.
+	if header[0]&0x0f == 8 && header[0]>>4 <= 7 && (int(header[0])*256+int(header[1]))%31 == 0 {
+		return zlib.NewReader(buffered)
+	}
+	return flate.NewReader(buffered), nil
 }
 
-func (r *readCloser) Close() error { return r.closer.Close() }
+type decodedBody struct {
+	decoder  io.ReadCloser
+	idle     *idleBody
+	once     sync.Once
+	closeErr error
+}
+
+func (b *decodedBody) Read(buf []byte) (int, error) {
+	return b.decoder.Read(buf)
+}
+
+func (b *decodedBody) Close() error {
+	b.once.Do(func() {
+		b.closeErr = errors.Join(b.idle.Close(), b.decoder.Close())
+	})
+	return b.closeErr
+}
 
 // IsIdleTimeout 判断错误链中是否包含读空闲超时。
 func IsIdleTimeout(err error) bool {
@@ -122,14 +181,14 @@ func IdleTimedOut(resp *http.Response) bool {
 		return false
 	}
 	ib := findIdleBody(resp.Body)
-	return ib != nil && ib.timedOut
+	return ib != nil && ib.timedOut.Load()
 }
 
 func findIdleBody(r io.Reader) *idleBody {
 	switch v := r.(type) {
 	case *idleBody:
 		return v
-	case *readCloser:
+	case *decodedBody:
 		return v.idle
 	}
 	return nil
@@ -157,10 +216,13 @@ func (s *SSELine) Next() (string, error) {
 	return "", io.EOF
 }
 
-// SSEReader 对应 iter_sse_json：解析 data: 行中的 JSON 对象，"[DONE]" 结束。
+const maxSSEEventBytes = 32 << 20
+
+// SSEReader parses JSON SSE events. Each empty line ends an event, so an invalid
+// payload cannot carry over into the next frame.
 type SSEReader struct {
 	lines *SSELine
-	buf   []string
+	event bytes.Buffer
 	done  bool
 }
 
@@ -168,43 +230,87 @@ func NewSSEReader(r io.Reader) *SSEReader {
 	return &SSEReader{lines: NewSSELine(r)}
 }
 
-// Next 返回下一个 JSON 事件；io.EOF 表示流结束。
 func (s *SSEReader) Next() (map[string]any, error) {
 	if s.done {
-		// Python 的 iter_sse_json 在 [DONE] 处 break，生成器此后永久结束；
-		// 这里同样保持终止状态，避免调用方误读 [DONE] 之后的数据。
 		return nil, io.EOF
 	}
 	for {
 		line, err := s.lines.Next()
 		if err != nil {
+			s.done = true
+			if errors.Is(err, io.EOF) {
+				if obj := s.finishEvent(); obj != nil {
+					return obj, nil
+				}
+			}
 			return nil, err
 		}
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, ":") || strings.HasPrefix(line, "event:") {
+		if strings.TrimSpace(line) == "" {
+			if obj := s.finishEvent(); obj != nil {
+				return obj, nil
+			}
 			continue
 		}
-		if !strings.HasPrefix(line, "data:") {
+		data, ok := strings.CutPrefix(line, "data:")
+		if !ok {
 			continue
 		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "[DONE]" {
+		data = strings.TrimPrefix(data, " ")
+		if strings.TrimSpace(data) == "[DONE]" {
 			s.done = true
 			return nil, io.EOF
 		}
-		s.buf = append(s.buf, data)
-		var obj map[string]any
-		if err := json.Unmarshal([]byte(strings.Join(s.buf, "\n")), &obj); err == nil {
-			s.buf = s.buf[:0]
-			return obj, nil
+		if s.event.Len() == 0 {
+			// Some proxies omit the empty line between complete JSON objects.
+			if obj := parseSSEObject([]byte(data)); obj != nil {
+				return obj, nil
+			}
 		}
+		if s.event.Len()+len(data)+1 > maxSSEEventBytes {
+			s.done = true
+			s.event = bytes.Buffer{}
+			return nil, errors.New("upstream SSE event exceeds size limit")
+		}
+		s.event.WriteString(data)
+		s.event.WriteByte('\n')
 	}
 }
 
-// ReadAll 读取并关闭响应体。
+func (s *SSEReader) finishEvent() map[string]any {
+	if s.event.Len() == 0 {
+		return nil
+	}
+	obj := parseSSEObject(s.event.Bytes())
+	s.event.Reset()
+	return obj
+}
+
+func parseSSEObject(data []byte) map[string]any {
+	var obj map[string]any
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return nil
+	}
+	return obj
+}
+
+// MaxResponseBytes limits buffered upstream responses after decompression.
+const MaxResponseBytes = 64 << 20
+
+var ErrResponseTooLarge = errors.New("upstream response exceeds size limit")
+
+// ReadAll reads and closes a response body using the default byte limit.
 func ReadAll(resp *http.Response) ([]byte, error) {
+	return ReadAllLimit(resp, MaxResponseBytes)
+}
+
+// ReadAllLimit reads and closes a response body, rejecting oversized responses.
+func ReadAllLimit(resp *http.Response, maxBytes int64) ([]byte, error) {
 	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if int64(len(body)) > maxBytes {
+		return nil, ErrResponseTooLarge
+	}
+	return body, err
 }
 
 // NewJSONRequest 构造带 JSON 体的 POST 请求。

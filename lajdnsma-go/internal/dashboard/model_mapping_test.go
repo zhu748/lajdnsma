@@ -4,6 +4,8 @@ package dashboard
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"lajdnsma-go/internal/config"
@@ -212,5 +214,33 @@ func TestUpdateModelMappingRejects(t *testing.T) {
 	}
 	if got := detailOf(t, rec); got != "Responses default model is not in available models" {
 		t.Fatalf("detail = %q", got)
+	}
+}
+
+func TestModelMappingSaveFailureKeepsCurrentMapping(t *testing.T) {
+	const oldModel, newModel = "gemini-2.5-flash", "gemini-2.5-pro"
+	withModels(t, oldModel, newModel)
+	blockedPath := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blockedPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testSettings(t, func(s *config.Settings) {
+		s.EnableStorage = true
+		s.StorageDir = blockedPath
+		s.ResponsesDefaultModel = oldModel
+		s.ResponsesModelAliases = map[string]any{"existing": oldModel}
+	})
+
+	h := newTestHandler()
+	rec := callBody(t, h.handleUpdateResponsesModelMapping, h, map[string]any{
+		"default_model": newModel,
+		"aliases":       map[string]any{"new": newModel},
+	})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("write failure returned HTTP %d, want 500", rec.Code)
+	}
+	settings := config.Get()
+	if settings.ResponsesDefaultModel != oldModel || settings.ResponsesModelAliases["existing"] != oldModel || len(settings.ResponsesModelAliases) != 1 {
+		t.Fatal("failed write changed the live model mapping")
 	}
 }

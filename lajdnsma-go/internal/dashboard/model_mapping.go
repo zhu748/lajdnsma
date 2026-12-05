@@ -137,11 +137,12 @@ func (h *Handler) updateModelMapping(
 	if err != nil {
 		return nil, err
 	}
-	config.Update(func(s *config.Settings) {
+	if err := config.UpdateAndSave(func(s *config.Settings) {
 		defaultSetter(s, cleanedDefault)
 		aliasesSetter(s, cleanedAliases)
-	})
-	_ = config.Save()
+	}); err != nil {
+		return nil, err
+	}
 
 	label := cleanedDefault
 	if label == "" {

@@ -5,8 +5,6 @@ package debugcapture
 
 import (
 	"archive/zip"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -96,9 +94,9 @@ func (s *Store) resolveDirLocked(create bool) (string, error) {
 		target = desired
 	}
 	if create {
-		if err := os.MkdirAll(target, 0o777); err != nil {
+		if err := os.MkdirAll(target, 0o700); err != nil {
 			fallback := FallbackCaptureDir()
-			if err2 := os.MkdirAll(fallback, 0o777); err2 != nil {
+			if err2 := os.MkdirAll(fallback, 0o700); err2 != nil {
 				return "", err2
 			}
 			s.activeDir = fallback
@@ -159,20 +157,19 @@ func (s *Store) loadIndexLocked(directory string) {
 
 // writeJSONAtomic 对应 _write_json_atomic：先写唯一临时文件再原子替换，临时文件残留时清理。
 func writeJSONAtomic(target string, payload []byte) error {
-	ext := filepath.Ext(target)
-	var rnd [4]byte
-	if _, err := rand.Read(rnd[:]); err != nil {
+	file, err := os.CreateTemp(filepath.Dir(target), ".capture-*.tmp")
+	if err != nil {
 		return err
 	}
-	tmpPath := strings.TrimSuffix(target, ext) + fmt.Sprintf("%s.%d.%s.tmp", ext, os.Getpid(), hex.EncodeToString(rnd[:]))
-	if err := os.WriteFile(tmpPath, payload, 0o644); err != nil {
+	defer os.Remove(file.Name())
+	if _, err := file.Write(payload); err != nil {
+		file.Close()
 		return err
 	}
-	if err := os.Rename(tmpPath, target); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := file.Close(); err != nil {
 		return err
 	}
-	return nil
+	return os.Rename(file.Name(), target)
 }
 
 // persistIndexLocked 对应 _persist_index_locked：把元数据索引写回 index.json（失败忽略）。
@@ -227,6 +224,9 @@ func (s *Store) Save(requestID string, document, meta any) bool {
 	// request_id 以调用参数为准：索引/驱逐都依赖它，meta 缺失时不能留空。
 	cleanMeta.Set("request_id", requestID)
 	cleanMeta.Set("size_bytes", int64(len(payloadBytes)))
+	if int64(len(payloadBytes)) > MaxTotalBytes() {
+		return false
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

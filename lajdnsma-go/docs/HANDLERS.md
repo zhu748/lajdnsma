@@ -50,6 +50,10 @@ Gemini 原生路径（`GeminiGenerate`）的判定顺序与 Python 一致：
    否则 `400 {"detail":"无效的请求路径"}`；
 3. 去掉 `models/` 前缀，`stream` 由 action 决定，`key` / `alt` 查询参数忽略。
 
+## 接口限流
+
+生成和向量端点在 HTTP 入口共用限流器。每个 IP 使用一个日计数和各接口类型的分钟计数。同一协议的路径别名共用分钟计数。通过反向代理部署时，可用 `TRUSTED_PROXIES` 指定受信任代理的 IP 或 CIDR。
+
 ## 模型列表
 
 `filterModels` 复刻 `model_handlers.filter_model_names`：
@@ -62,8 +66,7 @@ Gemini 原生路径（`GeminiGenerate`）的判定顺序与 Python 一致：
 `buildClaudeModelList` 优先返回别名（不含 `*` 且目标可用），否则退回默认模型或完整列表，
 响应形状为 `{"data":[{type,id,display_name,created_at}],"has_more":false,"first_id":...,"last_id":...}`。
 
-模型列表嗅探（`/v1/models` 与 `/models`）顺序：Gemini 原生（`x-goog-api-key` 头 / `?key` / 路径前缀）
-→ Claude（`anthropic-version` 或 `x-api-key` 头 / 路径前缀）→ 默认（Vertex 开启时用 Vertex 列表，否则 AI Studio）。
+通用模型列表依次识别 Gemini 原生、Claude 和 OpenAI 兼容请求。Claude 与 OpenAI 目录根据 `ENABLE_VERTEX` 选择生成后端。Gemini 原生目录透传 `pageSize` 和 `pageToken`。启动时另行遍历全部 AI Studio 模型页，完整读取后发布目录。
 
 ## 错误映射
 

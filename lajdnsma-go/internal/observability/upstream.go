@@ -75,7 +75,9 @@ func (a *Attempt) Observe(ctx context.Context, value any) {
 	func() {
 		defer func() {
 			if recover() != nil {
+				a.report.mu.Lock()
 				a.record.ObservationIncomplete = true
+				a.report.mu.Unlock()
 			}
 		}()
 		a.report.ObserveAttempt(ctx, a.record, value)
@@ -178,9 +180,7 @@ func TrackedSDKCall(ctx context.Context, opts SDKCallOptions, call func(ctx cont
 			RecordRequestParams(ctx, extractVertexUpstreamParams(opts.Config, opts.Model, "", false))
 		}()
 	}
-	if HookRecordUpstreamRequest != nil {
-		HookRecordUpstreamRequest(ctx, "SDK", backend+":"+methodLabel, nil, opts.Body)
-	}
+	RecordUpstreamRequest(ctx, "SDK", backend+":"+methodLabel, nil, opts.Body)
 	finished := false
 	defer func() {
 		if !finished {
@@ -199,9 +199,7 @@ func TrackedSDKCall(ctx context.Context, opts SDKCallOptions, call func(ctx cont
 		return nil, err
 	}
 	if !streaming {
-		if HookRecordUpstreamResponseBody != nil {
-			HookRecordUpstreamResponseBody(ctx, result, false)
-		}
+		RecordUpstreamResponseBody(ctx, result, false)
 		attempt.Observe(ctx, result)
 		finished = true
 		attempt.Finish(ctx, nil)
@@ -246,18 +244,13 @@ func (s *TrackedStream) Next() (any, error) {
 		s.attempt.Finish(s.ctx, failure)
 		return nil, err
 	}
-	if HookRecordUpstreamResponseBody != nil {
-		HookRecordUpstreamResponseBody(s.ctx, chunk, true)
-	}
+	RecordUpstreamResponseBody(s.ctx, chunk, true)
 	s.attempt.Observe(s.ctx, chunk)
 	return chunk, nil
 }
 
 // recordSDKError 对应 _record_sdk_error(fn, exc)。
 func recordSDKError(ctx context.Context, exc error) {
-	if HookRecordUpstreamError == nil {
-		return
-	}
 	var statusCode *int
 	if status, ok := errorStatusCode(exc); ok {
 		statusCode = &status
@@ -267,7 +260,7 @@ func recordSDKError(ctx context.Context, exc error) {
 	if rawBody == "" {
 		rawBody = exc.Error()
 	}
-	HookRecordUpstreamError(ctx, statusCode, headers, errorTypeName(exc), exc.Error(), rawBody)
+	RecordUpstreamError(ctx, statusCode, headers, errorTypeName(exc), exc.Error(), rawBody)
 }
 
 // httpErrorDetail 允许错误类型自带响应细节（对应 exc.response 的 status_code / headers / text）。

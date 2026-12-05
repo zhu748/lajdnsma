@@ -1,5 +1,7 @@
 # 原项目调研：HAJIMI（lajdnsma）架构剖析
 
+> 迁移历史文档。文中的 Python 路径和命令对应[迁移前的基线提交](https://github.com/zhu748/lajdnsma/tree/bfe2ebbeb9efe7b3b694e6e05248acd839ea7ecf)。当前构建和验证方式见仓库 README。
+
 调研对象：仓库根目录的 Python 版本（FastAPI + Vue 3，Python 3.12，约 20.6k 行应用代码 + 16k 行测试）。
 本文记录重构前对原实现的拆解结论，是 Go 版本设计（`docs/DESIGN.md`）与验证（`docs/PARITY.md`）的依据。
 
@@ -65,8 +67,8 @@ finalize_gemini_response：空响应计数、写缓存、更新统计、写日�
 
 | 子系统 | 关键设计 | 值得注意的细节 |
 | --- | --- | --- |
-| 密钥选择 | `select_valid_api_keys`：优先复用上批「暂时性失败」的 key（亲和重试），否则按轮换策略取新 key | 三重资格检查：冷却 → 每分钟请求数（`MAX_OUTBOUND_RPM × 0.8`）→ 每日限额（`API_KEY_DAILY_LIMIT`） |
-| PVP 模式 | 用「选择器」把某个 key 钉住持续重试（调试用） | 选择器支持完整 key / `#序号` / `key#哈希` / ≥4 位片段；401/403 时提前终止 |
+| 密钥选择 | `SelectValidKeys` 优先复用上批暂时性失败的密钥，剩余位置按轮换策略选择，每批使用不同密钥 | 依次检查冷却、每分钟请求数（`MAX_OUTBOUND_RPM × 0.8`）和每日限额（`API_KEY_DAILY_LIMIT`） |
+| PVP 模式 | 用「选择器」把某个 key 钉住持续重试（调试用） | 选择器支持完整 key / `#序号` / `key#哈希` / ≥4 位片段；匹配不到时使用普通轮换和重试次数，钉住的密钥被禁用时提前终止 |
 | 失败分类 | 429 → quota（冷却，读上游 `retryDelay`）、401/403 → dead（永久禁用）、其余 → transient（同 key 重试） | `DISABLED_API_KEYS` 落盘，重启后仍然禁用 |
 | 重试/并发 | `MAX_RETRY_NUM=15`、`MAX_EMPTY_RESPONSES=5`；失败批次按 `INCREASE_CONCURRENT_ON_FAILURE` 增减并发 | 退避 full-jitter，PVP 时被冷却剩余时间抬高（上限 8s） |
 | 思考预算 | `ENABLE_THINKING`/`MAX_THINKING`/`MAX_THINKING_MODEL_LEVELS`、`reasoning_effort` → `thinkingBudget` | 上限 24576；`include_thoughts` 与 `expose_reasoning` 联动 |

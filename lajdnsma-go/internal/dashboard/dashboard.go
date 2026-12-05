@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"lajdnsma-go/internal/active"
@@ -51,6 +52,8 @@ type Deps struct {
 	// RefreshModels 刷新模型配置（Python: refresh_models_config_cache）；
 	// 为 nil 时按失败处理（只写日志，不改变配置）。
 	RefreshModels func(ctx context.Context, keys []string) error
+	// RefreshVertexModels 刷新独立的 Vertex 模型目录。
+	RefreshVertexModels func(context.Context) bool
 	// PrepareCredentials 校验并规范化 Google 凭证 JSON
 	// （Python: prepare_json_credentials）；为 nil 时 /update-config 的
 	// google_credentials_json 返回 503（凭证管理器尚未初始化）。
@@ -67,9 +70,11 @@ type Deps struct {
 
 // Handler 是面板 API 的处理器集合。
 type Handler struct {
-	deps     Deps
-	progress *testProgress
-	deploy   *deployInfo
+	keyUpdateMu        sync.Mutex
+	credentialUpdateMu sync.Mutex
+	deps               Deps
+	progress           *testProgress
+	deploy             *deployInfo
 }
 
 // New 创建面板 Handler。Keys 为 nil 时创建一个空池，避免端点 panic。

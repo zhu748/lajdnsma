@@ -226,6 +226,9 @@ func (r *Record) RecordAttemptError(attemptID string, err error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.saved {
+		return
+	}
 	entry := r.getOrCreateAttemptLocked(attemptID)
 	entry.Set("error", fmt.Sprintf("%s: %s", errorTypeName(err), err.Error()))
 }

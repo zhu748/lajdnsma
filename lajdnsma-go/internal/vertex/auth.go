@@ -17,7 +17,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"hash/fnv"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -84,6 +83,7 @@ type credentialIdentity struct {
 	ProjectID    string
 	Email        string
 	KeyID        string
+	TokenURI     string
 	Scopes       string
 	Subject      string
 	QuotaProject string
@@ -128,6 +128,7 @@ func (c *Credential) identity() credentialIdentity {
 		ProjectID:    c.ProjectID,
 		Email:        c.ClientEmail,
 		KeyID:        c.PrivateKeyID,
+		TokenURI:     c.TokenURI,
 		Scopes:       strings.Join(c.Scopes, "\x00"),
 		QuotaProject: c.QuotaProjectID,
 	}
@@ -202,6 +203,8 @@ type tokenResponse struct {
 
 // exchangeAssertion 用 JWT 断言换取 access_token（grant_type=jwt-bearer）。
 func (c *Credential) exchangeAssertion(ctx context.Context, assertion string) (*tokenResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, tokenHTTPTimeout)
+	defer cancel()
 	form := url.Values{}
 	form.Set("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
 	form.Set("assertion", assertion)
@@ -215,8 +218,7 @@ func (c *Credential) exchangeAssertion(ctx context.Context, assertion string) (*
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := httpx.ReadAllLimit(resp, 1<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -271,11 +273,11 @@ var (
 )
 
 // identityHash 把 identity 映射到带状锁下标。
-func identityHash(id credentialIdentity) int {
+func identityHash(id credentialIdentity) uint32 {
 	h := fnv.New32a()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
-		id.ProjectID, id.Email, id.KeyID, id.Scopes, id.Subject, id.QuotaProject, id.Pointer)
-	return int(h.Sum32())
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
+		id.ProjectID, id.Email, id.KeyID, id.TokenURI, id.Scopes, id.Subject, id.QuotaProject, id.Pointer)
+	return h.Sum32()
 }
 
 // clearTokenCache 对应 credentials_manager.clear_token_cache。
@@ -321,15 +323,21 @@ func tokenCachePut(id credentialIdentity, entry *tokenCacheEntry) {
 // refreshAuth 对应 credentials_manager._refresh_auth：只复用同一 principal 的令牌，
 // 并在同一并发组内只刷新一次。
 func refreshAuth(ctx context.Context, credential *Credential) (string, error) {
+	return refreshAuthAfter(ctx, credential, "")
+}
+
+// refreshAuthAfter reuses a token refreshed by another request, but never
+// returns the token that the upstream just rejected.
+func refreshAuthAfter(ctx context.Context, credential *Credential, rejectedToken string) (string, error) {
 	if credential == nil {
 		return "", nil
 	}
 	id := credential.identity()
-	lock := &tokenRefreshLocks[identityHash(id)%len(tokenRefreshLocks)]
+	lock := &tokenRefreshLocks[identityHash(id)%uint32(len(tokenRefreshLocks))]
 	lock.Lock()
 	defer lock.Unlock()
 
-	if cached, ok := tokenCacheGet(id); ok && time.Now().Before(cached.validUntil) {
+	if cached, ok := tokenCacheGet(id); ok && cached.token != rejectedToken && time.Now().Before(cached.validUntil) {
 		credential.mu.Lock()
 		credential.token = cached.token
 		if cached.hasExpiry {

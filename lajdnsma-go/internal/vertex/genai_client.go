@@ -15,6 +15,7 @@ import (
 
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/httpx"
+	"lajdnsma-go/internal/observability"
 	"lajdnsma-go/internal/stealth"
 )
 
@@ -43,6 +44,8 @@ type upstreamHTTPError struct {
 func (e *upstreamHTTPError) Error() string {
 	return fmt.Sprintf("upstream status %d: %s", e.StatusCode, e.Body)
 }
+
+func (e *upstreamHTTPError) Code() int { return e.StatusCode }
 
 // vertexClient 对应 genai.Client(vertexai=True, credentials/api_key, project, location)。
 type vertexClient struct {
@@ -141,11 +144,11 @@ func (c *vertexClient) requestHeaders(stream bool) map[string]string {
 }
 
 // refreshToken 刷新服务账号令牌（对应 google-auth 在 401 时的自动重取）。
-func (c *vertexClient) refreshToken(ctx context.Context) error {
+func (c *vertexClient) refreshToken(ctx context.Context, rejected string) error {
 	if c.credential == nil {
 		return fmt.Errorf("no credential to refresh")
 	}
-	token, err := refreshAuth(ctx, c.credential)
+	token, err := refreshAuthAfter(ctx, c.credential, rejected)
 	if err != nil {
 		return err
 	}
@@ -160,24 +163,27 @@ func (c *vertexClient) refreshToken(ctx context.Context) error {
 
 // doRequest 发送一次上游请求；服务账号模式遇到 401 时刷新令牌重试一次。
 func (c *vertexClient) doRequest(ctx context.Context, target string, body map[string]any, stream bool) (*http.Response, error) {
+	var sentToken string
 	send := func() (*http.Response, error) {
 		// 对应 google-auth 在发请求前自动获取令牌：池内新客户端可能还没有令牌。
 		c.mu.Lock()
 		needToken := !c.express && c.token == "" && c.credential != nil
 		c.mu.Unlock()
 		if needToken {
-			if err := c.refreshToken(ctx); err != nil {
+			if err := c.refreshToken(ctx, ""); err != nil {
 				return nil, err
 			}
 		}
 		c.mu.Lock()
 		headers := c.requestHeaders(stream)
+		sentToken = c.token
 		c.mu.Unlock()
+		observability.RecordUpstreamRequest(ctx, http.MethodPost, target, headers, body)
 		req, err := httpx.NewJSONRequest(ctx, http.MethodPost, target, body, headers)
 		if err != nil {
 			return nil, err
 		}
-		return httpx.Do(ctx, req, 0)
+		return httpx.DoWithClient(ctx, c.httpClient, req, 0)
 	}
 
 	resp, err := send()
@@ -187,7 +193,7 @@ func (c *vertexClient) doRequest(ctx context.Context, target string, body map[st
 	if resp.StatusCode == http.StatusUnauthorized && !c.express && c.credential != nil {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		resp.Body.Close()
-		if refreshErr := c.refreshToken(ctx); refreshErr != nil {
+		if refreshErr := c.refreshToken(ctx, sentToken); refreshErr != nil {
 			return nil, refreshErr
 		}
 		return send()
@@ -196,17 +202,20 @@ func (c *vertexClient) doRequest(ctx context.Context, target string, body map[st
 }
 
 // generateContent 对应 client.aio.models.generate_content。
-func (c *vertexClient) generateContent(ctx context.Context, model string, body map[string]any) (map[string]any, error) {
+func (c *vertexClient) generateContent(ctx context.Context, model string, body map[string]any) (_ map[string]any, err error) {
+	ctx, attempt := observability.BeginUpstream(ctx, "Vertex AI", model, c.apiKey, false)
+	defer func() { attempt.Finish(ctx, err) }()
 	resp, err := c.doRequest(ctx, c.generateContentURL(model, false), body, false)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamBodyBytes))
+	observability.RecordHTTPResponseMeta(ctx, resp)
+	payload, err := httpx.ReadAllLimit(resp, maxUpstreamBodyBytes)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		observability.RecordHTTPResponseError(ctx, resp, payload)
 		return nil, &upstreamHTTPError{StatusCode: resp.StatusCode, Body: truncateText(string(payload), 1024)}
 	}
 	parsed, err := core.Unmarshal(payload)
@@ -217,40 +226,56 @@ func (c *vertexClient) generateContent(ctx context.Context, model string, body m
 	if object == nil {
 		return nil, fmt.Errorf("upstream response is not a JSON object")
 	}
+	observability.RecordUpstreamResponseBody(ctx, object, false)
+	attempt.Observe(ctx, object)
 	return object, nil
 }
 
 // vertexStream 对应 generate_content_stream 的返回迭代器。
 type vertexStream struct {
-	body   io.ReadCloser
-	reader *httpx.SSEReader
+	body    io.ReadCloser
+	reader  *httpx.SSEReader
+	ctx     context.Context
+	attempt *observability.Attempt
 }
 
 // Next 返回下一个分块，流结束时返回 io.EOF。
 func (s *vertexStream) Next() (map[string]any, error) {
-	return s.reader.Next()
+	payload, err := s.reader.Next()
+	if err == nil {
+		observability.RecordUpstreamResponseBody(s.ctx, payload, true)
+		s.attempt.Observe(s.ctx, payload)
+	} else if err != io.EOF {
+		s.attempt.Finish(s.ctx, err)
+	}
+	return payload, err
 }
 
 // Close 关闭上游连接。
 func (s *vertexStream) Close() error {
-	if s.body == nil {
-		return nil
-	}
+	s.attempt.Finish(s.ctx, s.ctx.Err())
 	return s.body.Close()
 }
 
 // generateContentStream 对应 client.aio.models.generate_content_stream。
-func (c *vertexClient) generateContentStream(ctx context.Context, model string, body map[string]any) (*vertexStream, error) {
+func (c *vertexClient) generateContentStream(ctx context.Context, model string, body map[string]any) (_ *vertexStream, err error) {
+	ctx, attempt := observability.BeginUpstream(ctx, "Vertex AI", model, c.apiKey, true)
+	defer func() {
+		if err != nil {
+			attempt.Finish(ctx, err)
+		}
+	}()
 	resp, err := c.doRequest(ctx, c.generateContentURL(model, true), body, true)
 	if err != nil {
 		return nil, err
 	}
+	observability.RecordHTTPResponseMeta(ctx, resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		resp.Body.Close()
+		payload, _ := httpx.ReadAllLimit(resp, 1<<20)
+		observability.RecordHTTPResponseError(ctx, resp, payload)
 		return nil, &upstreamHTTPError{StatusCode: resp.StatusCode, Body: truncateText(string(payload), 1024)}
 	}
-	return &vertexStream{body: resp.Body, reader: httpx.NewSSEReader(resp.Body)}, nil
+	return &vertexStream{body: resp.Body, reader: httpx.NewSSEReader(resp.Body), ctx: ctx, attempt: attempt}, nil
 }
 
 // buildGenerateContentRequest 把 genai SDK 的 snake_case config 转成 REST 请求体。

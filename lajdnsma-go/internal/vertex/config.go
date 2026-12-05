@@ -148,12 +148,3 @@ func (c Config) logReloaded(ctx context.Context) {
 		len(c.ExpressAPIKeys), pyBool(c.FakeStreaming), pyFloat(c.FakeStreamingInterval),
 	))
 }
-
-// resolveExpressAPIKeys 对应 resolve_express_api_keys：settings 优先，其次模块镜像。
-func (c Config) resolveExpressAPIKeys() []string {
-	keys := parseExpressKeys(config.Get().VertexExpressAPIKey)
-	if len(keys) > 0 {
-		return keys
-	}
-	return append([]string(nil), c.ExpressAPIKeys...)
-}

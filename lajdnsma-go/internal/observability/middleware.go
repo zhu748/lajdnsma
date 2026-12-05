@@ -34,11 +34,9 @@ func TrackHTTP(next http.Handler) http.Handler {
 		rw := &trackingResponseWriter{ResponseWriter: w, report: report, ctx: ctx}
 		finish := func() {
 			report.Capture(nil, true)
-			if rw.writeErr != nil {
-				report.SetDisconnected()
-			}
-			report.SetComplete(rw.writeErr == nil)
-			if req.Context().Err() != nil {
+			disconnected := rw.writeErr != nil || req.Context().Err() != nil
+			report.SetComplete(!disconnected)
+			if disconnected {
 				report.SetDisconnected()
 			}
 			report.Emit(ctx)
@@ -184,7 +182,7 @@ func (w *trackingResponseWriter) Flush() {
 func (w *trackingResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // DebugCaptureInstance 返回当前请求的调试抓取器（未启用时为 nil）。
-func (r *RequestReport) DebugCaptureInstance() DebugCapture {
+func (r *RequestReport) DebugCaptureInstance() *requestCapture {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.debugCapture

@@ -1,5 +1,7 @@
 # lajdnsma-go 移植约定（给所有贡献者 / 子代理）
 
+> 迁移历史文档。文中的 Python 路径和命令对应[迁移前的基线提交](https://github.com/zhu748/lajdnsma/tree/bfe2ebbeb9efe7b3b694e6e05248acd839ea7ecf)。当前构建和验证方式见仓库 README。
+
 本目录是 Python 项目（仓库根目录）（HAJIMI Gemini API Proxy，FastAPI）的 Go 重写。
 目标：**行为级 1:1 移植**——相同的路由、相同的配置键、相同的中文日志与错误文案、相同的响应 JSON 结构。
 

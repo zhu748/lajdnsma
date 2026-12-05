@@ -114,6 +114,9 @@ func (rt *Runtime) runSingleNonstreamCall(ctx context.Context, req *core.Request
 	client := gemini.NewClientForKey(apiKey)
 	response, err := client.CompleteChat(ctx, req, apiKey)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "cancelled", nil
+		}
 		rt.handleUpstreamError(ctx, err, apiKey)
 		return "error", nil
 	}
@@ -121,7 +124,7 @@ func (rt *Runtime) runSingleNonstreamCall(ctx context.Context, req *core.Request
 		logging.Infof(ctx, "伪流式上游响应已收到，正在保存缓存",
 			"key", keyPreview(apiKey), "request_type", requestType, "model", req.Model)
 	}
-	status, finalized := openai.FinalizeGeminiResponse(ctx, response, apiKey, requestType, req.Model, rt.cacheStore(), cacheKey, recordStats)
+	status, finalized := openai.FinalizeGeminiResponse(ctx, response, apiKey, requestType, req.Model, rt.cacheStore(cacheKey), cacheKey, recordStats)
 	return status, finalized
 }
 
@@ -251,6 +254,9 @@ func (rt *Runtime) processNonstreamRequest(ctx context.Context, req *core.Reques
 		}
 		batch := rt.launchNonstreamBatch(ctx, req, keys, cacheKey, "non-stream", false)
 		outcome := rt.runNonstreamBatchUntilSuccess(ctx, batch, batch.tasks, req, isGemini, loop.EmptyResponseCount, 0, false)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if outcome.success && outcome.result != nil {
 			return outcome.result, nil
 		}
@@ -258,6 +264,9 @@ func (rt *Runtime) processNonstreamRequest(ctx context.Context, req *core.Reques
 			status, contentType, body := loop.BuildEmptyLimitError(isGemini, false)
 			return emptyLimitResult(status, contentType, body), nil
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	logAllKeysFailed(ctx, "switch_key", req.Model, "ALL")
 	return allKeysFailedResult(isGemini, req.Model, false), nil
@@ -317,6 +326,9 @@ func (rt *Runtime) runKeepaliveGenerator(ctx context.Context, req *core.Request,
 			_ = writeBytes(w, body)
 			return
 		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	logAllKeysFailed(ctx, "switch_key", req.Model, "ALL")
 	_, _, body := retry.BuildAllKeysFailedResponse(isGemini, req.Model, false)

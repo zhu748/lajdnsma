@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process'
 function createBuildSandbox(source) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'gateway-build-test-'))
   const ui = path.join(temporary, 'hajimiUI')
-  const templates = path.join(temporary, 'app/templates')
+  const templates = path.join(temporary, 'lajdnsma-go/internal/web/templates')
   fs.mkdirSync(path.join(ui, 'src'), { recursive: true })
   fs.mkdirSync(path.join(ui, 'public'))
   fs.mkdirSync(path.join(templates, 'assets'), { recursive: true })
