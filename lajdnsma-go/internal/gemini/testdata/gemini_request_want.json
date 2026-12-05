@@ -1,0 +1,400 @@
+{
+  "openai_basic": {
+    "input": {
+      "format_type": "openai",
+      "payload": {
+        "model": "gemini-2.5-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是助手。"
+          },
+          {
+            "role": "user",
+            "content": "你好"
+          }
+        ],
+        "temperature": 0.7,
+        "max_tokens": 100
+      }
+    },
+    "want": {
+      "api_version": "v1beta",
+      "model": "gemini-2.5-flash",
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "你好"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 0.7,
+          "maxOutputTokens": 100,
+          "candidateCount": 1,
+          "thinkingConfig": {
+            "thinkingBudget": 24576
+          }
+        },
+        "system_instruction": {
+          "parts": [
+            {
+              "text": "你是助手。"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "openai_tools": {
+    "input": {
+      "format_type": "openai",
+      "payload": {
+        "model": "gemini-2.5-pro",
+        "messages": [
+          {
+            "role": "user",
+            "content": "北京天气"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "查询天气",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          }
+        ],
+        "tool_choice": "auto",
+        "stop": [
+          "END"
+        ],
+        "top_k": 5
+      }
+    },
+    "want": {
+      "api_version": "v1beta",
+      "model": "gemini-2.5-pro",
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "北京天气"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 0.7,
+          "topK": 5.0,
+          "stopSequences": [
+            "END"
+          ],
+          "candidateCount": 1,
+          "thinkingConfig": {
+            "thinkingBudget": 32768
+          }
+        },
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "get_weather",
+                "description": "查询天气",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "city"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "AUTO"
+          }
+        }
+      }
+    }
+  },
+  "openai_json_schema": {
+    "input": {
+      "format_type": "openai",
+      "payload": {
+        "model": "gemini-2.5-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "输出 JSON"
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "out",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "want": {
+      "api_version": "v1beta",
+      "model": "gemini-2.5-flash",
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "输出 JSON"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 0.7,
+          "candidateCount": 1,
+          "responseMimeType": "application/json",
+          "responseJsonSchema": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "thinkingConfig": {
+            "thinkingBudget": 24576
+          }
+        }
+      }
+    }
+  },
+  "openai_thinking": {
+    "input": {
+      "format_type": "openai",
+      "payload": {
+        "model": "gemini-2.5-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "思考一下"
+          }
+        ],
+        "reasoning_effort": "high",
+        "expose_reasoning": true,
+        "thinking_budget": 4096
+      }
+    },
+    "want": {
+      "api_version": "v1beta",
+      "model": "gemini-2.5-flash",
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "思考一下"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 0.7,
+          "candidateCount": 1,
+          "thinkingConfig": {
+            "thinkingBudget": 24576,
+            "includeThoughts": true
+          }
+        }
+      }
+    }
+  },
+  "openai_claude_protocol": {
+    "input": {
+      "format_type": "openai",
+      "payload": {
+        "model": "gemini-2.5-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "系统提示词"
+          },
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "role": "assistant",
+            "content": "hello"
+          },
+          {
+            "role": "user",
+            "content": "继续"
+          }
+        ],
+        "source_protocol": "claude"
+      }
+    },
+    "want": {
+      "api_version": "v1beta",
+      "model": "gemini-2.5-flash",
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "hi"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "继续"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 0.7,
+          "candidateCount": 1,
+          "thinkingConfig": {
+            "thinkingBudget": 24576
+          }
+        },
+        "system_instruction": {
+          "parts": [
+            {
+              "text": "系统提示词"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "gemini_native": {
+    "input": {
+      "format_type": "gemini",
+      "api_version": "v1beta",
+      "payload": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "你好"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "在的"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 0.2,
+          "maxOutputTokens": 64
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "系统提示"
+            }
+          ]
+        }
+      }
+    },
+    "want": {
+      "api_version": "v1beta",
+      "model": "gemini-2.5-flash",
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "你好"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "在的"
+              }
+            ]
+          }
+        ],
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "系统提示"
+            }
+          ]
+        },
+        "generationConfig": {
+          "temperature": 0.2,
+          "maxOutputTokens": 64,
+          "thinkingConfig": {
+            "thinkingBudget": 24576
+          }
+        }
+      }
+    }
+  }
+}

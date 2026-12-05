@@ -1,0 +1,169 @@
+// 命令入口：对应 Python 侧 app/main.py + uvicorn 启动。
+//
+// 单进程、单 worker（与 Python 版本一致，内存态缓存/统计/日志不可跨进程共享）。
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	_ "time/tzdata"
+
+	"lajdnsma-go/internal/app"
+	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/gemini"
+	"lajdnsma-go/internal/logging"
+)
+
+// 构建期注入（Dockerfile 通过 -ldflags -X 写入）。
+var (
+	buildBranch  = "unknown"
+	buildCommit  = "unknown"
+	buildRepo    = "unknown"
+	buildVersion = "1.0.20"
+)
+
+func main() {
+	var (
+		healthcheck = flag.Bool("healthcheck", false, "探测本地 /health 后退出（用于容器 HEALTHCHECK）")
+		addr        = flag.String("addr", "", "健康检查目标地址，例如 http://127.0.0.1:7860/health")
+		port        = flag.String("port", "", "监听端口（默认取 PORT，缺省 7860）")
+	)
+	flag.Parse()
+
+	if *healthcheck {
+		os.Exit(runHealthcheck(*addr))
+	}
+
+	app.ApplyBuildInfo(buildBranch, buildCommit, buildRepo, buildVersion)
+
+	application := app.New()
+	app.SetModelProvider(gemini.GetAvailableModels)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	application.StartBackground(ctx)
+	app.InitVertex(ctx)
+
+	firstValidKey, pending := application.ProbeKeys(ctx)
+	application.FirstValidKey = firstValidKey
+	if len(pending) > 0 {
+		go application.CheckRemainingKeys(ctx, pending)
+	}
+
+	handler := app.BuildHandler(application)
+
+	settings := config.Get()
+	listenAddr := resolveAddr(*port, settings)
+	server := &http.Server{
+		Addr:              listenAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 15 * time.Second,
+		// 不设置 ReadTimeout/WriteTimeout：流式响应（SSE）需要长连接。
+		IdleTimeout: 120 * time.Second,
+		ErrorLog:    nil,
+	}
+
+	logging.Infof(ctx, fmt.Sprintf("启动服务：监听 %s（go %s，密钥 %d 个）", listenAddr, runtime.Version(), application.Keys.Len()))
+	openBrowser(ctx, settings)
+
+	errCh := make(chan error, 1)
+	go func() {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			logging.Errorf(ctx, fmt.Sprintf("服务异常退出: %v", err))
+			os.Exit(1)
+		}
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		logging.Errorf(context.Background(), fmt.Sprintf("关闭 HTTP 服务失败: %v", err))
+	}
+	app.Shutdown(shutdownCtx)
+	logging.Infof(context.Background(), "服务已停止")
+}
+
+// resolveAddr 决定监听地址：显式 -port > PORT 环境变量 > 7860。
+func resolveAddr(portFlag string, settings *config.Settings) string {
+	port := strings.TrimSpace(portFlag)
+	if port == "" {
+		port = strings.TrimSpace(os.Getenv("PORT"))
+	}
+	if port == "" {
+		port = "7860"
+	}
+	if strings.HasPrefix(port, ":") || strings.Contains(port, ":") {
+		return port
+	}
+	host := strings.TrimSpace(os.Getenv("HOST"))
+	if host == "" {
+		host = "0.0.0.0"
+	}
+	return host + ":" + port
+}
+
+// runHealthcheck 实现容器 HEALTHCHECK：GET /health，2xx 即健康。
+func runHealthcheck(addr string) int {
+	if addr == "" {
+		addr = "http://127.0.0.1:7860/health"
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(addr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "healthcheck failed: %v\n", err)
+		return 1
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		fmt.Fprintf(os.Stderr, "healthcheck failed: status %d\n", resp.StatusCode)
+		return 1
+	}
+	return 0
+}
+
+// openBrowser 对应 Python main.py 的 open_browser：仅在带桌面环境的本地运行时打开面板。
+func openBrowser(ctx context.Context, settings *config.Settings) {
+	if runtime.GOOS == "linux" && strings.TrimSpace(os.Getenv("DISPLAY")) == "" {
+		logging.Infof(ctx, "检测到无 GUI 环境 (缺少 DISPLAY 环境变量)，跳过打开浏览器。")
+		return
+	}
+	path := "/"
+	if url := strings.TrimSpace(settings.DashboardURL); url != "" {
+		path = "/" + strings.TrimLeft(url, "/")
+	}
+	target := "http://127.0.0.1:7860" + path
+	candidates := [][]string{{"xdg-open", target}, {"open", target}}
+	for _, cmd := range candidates {
+		if _, err := exec.LookPath(cmd[0]); err != nil {
+			continue
+		}
+		logging.Infof(ctx, fmt.Sprintf("找到可用浏览器命令: %s。准备打开 URL...", cmd[0]))
+		if err := exec.Command(cmd[0], cmd[1]).Start(); err != nil {
+			logging.Errorf(ctx, fmt.Sprintf("尝试打开浏览器时发生未知错误: %v", err))
+			return
+		}
+		logging.Infof(ctx, fmt.Sprintf("已发送打开浏览器指令: %s", target))
+		return
+	}
+	logging.Warnf(ctx, "系统中未找到可用的浏览器，跳过自动打开。")
+}

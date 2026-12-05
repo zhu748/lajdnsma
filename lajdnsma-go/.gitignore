@@ -1,0 +1,13 @@
+# 编译产物
+/bin/
+/dist/
+
+# 本地配置与运行态数据（与 Python 版一致：settings.json 落在 STORAGE_DIR）
+settings.json
+/data/
+
+# 编辑器 / 系统文件
+.DS_Store
+*.swp
+.idea/
+.vscode/

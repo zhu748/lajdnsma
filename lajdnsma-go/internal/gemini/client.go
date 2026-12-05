@@ -1,0 +1,557 @@
+package gemini
+
+// 对应 app/services/gemini.py 的 GeminiClient：上游调用（stream_chat / complete_chat）、
+// 模型目录查询（list_available_models / list_native_models）、进程级 AVAILABLE_MODELS，
+// 以及与 internal/messages、observability、debug_capture 之间的钩子（本包只定义钩子，由 main 启动时接入）。
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/httpx"
+	"lajdnsma-go/internal/logging"
+	"lajdnsma-go/internal/redact"
+	"lajdnsma-go/internal/stealth"
+	"lajdnsma-go/internal/upstreamerr"
+)
+
+// BaseURL 是 Gemini 上游根地址（Python 写死为 https://generativelanguage.googleapis.com），测试可覆盖。
+var BaseURL = "https://generativelanguage.googleapis.com"
+
+// searchSupportedPrefixes 对应 _SEARCH_SUPPORTED_PREFIXES（Python 作用在带 "models/" 前缀的名字上）。
+var searchSupportedPrefixes = []string{"models/gemini-2", "models/gemini-3", "models/gemini-4"}
+
+// ExtraModels 对应 GeminiClient.EXTRA_MODELS：EXTRA_MODELS 环境变量（逗号分隔），进程启动时读取一次。
+var ExtraModels = ParseExtraModels(os.Getenv("EXTRA_MODELS"))
+
+// ParseExtraModels 对应 EXTRA_MODELS 的解析：逗号分隔、去空白、丢弃空项。
+func ParseExtraModels(raw string) []string {
+	var out []string
+	for _, item := range strings.Split(raw, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// AvailableModels 对应 GeminiClient.AVAILABLE_MODELS：进程级可用模型列表（名字不带 "models/" 前缀）。
+var AvailableModels atomic.Value // 存放 []string
+
+// GetAvailableModels 返回当前可用模型列表（可能为 nil）。
+func GetAvailableModels() []string {
+	models, _ := AvailableModels.Load().([]string)
+	return models
+}
+
+// SetAvailableModels 替换可用模型列表（保存一份副本）。
+func SetAvailableModels(models []string) {
+	AvailableModels.Store(append([]string(nil), models...))
+}
+
+// Client 对应 GeminiClient(api_key)。各方法的 apiKey 参数优先于字段；两者都为空时请求不带密钥。
+type Client struct {
+	APIKey string
+}
+
+// NewClient 返回不带密钥的客户端（密钥随后通过各方法的 apiKey 参数传入）。
+func NewClient() *Client { return &Client{} }
+
+// NewClientForKey 对应 GeminiClient(api_key)。
+func NewClientForKey(apiKey string) *Client { return &Client{APIKey: apiKey} }
+
+func (c *Client) key(apiKey string) string {
+	if apiKey != "" {
+		return apiKey
+	}
+	if c == nil {
+		return ""
+	}
+	return c.APIKey
+}
+
+// ---------------------------------------------------------------------------
+// 钩子：internal/messages（消息转换 / prefill 回显过滤）
+// ---------------------------------------------------------------------------
+
+var (
+	// PrepareRequestMessages 对应 utils/request_format.prepare_request_messages，由 internal/messages 实现：
+	// gemini 格式返回 (true, nil, nil, "", nil)；OpenAI 格式转换消息并带回 prefill 原文
+	// （Python 用 contextvar 传递 echo，Go 用返回值）。err 应为可转成 400 的参数错误。
+	PrepareRequestMessages func(ctx context.Context, req *core.Request) (isGemini bool, contents []map[string]any, systemInstruction map[string]any, prefillEcho string, err error)
+
+	// ConvertMessages 对应 convert_openai_messages 的精简形态（不带回 prefill 原文）。
+	ConvertMessages func(msgs []map[string]any, useSystemPrompt bool, model string, skipRandomString bool) (contents []map[string]any, systemInstruction map[string]any, err error)
+
+	// ConvertMessagesFull 对应 convert_openai_messages 的完整形态（第三个返回值为 prefill 原文）。
+	ConvertMessagesFull func(msgs []map[string]any, useSystemPrompt bool, model string, skipRandomString bool) (contents []map[string]any, systemInstruction map[string]any, prefillEcho string, err error)
+
+	// NewPrefillEchoFilter 对应 PrefillEchoStreamFilter(prefill) 的构造，由 internal/messages 实现。
+	NewPrefillEchoFilter func(prefill string) PrefillEchoFilter
+)
+
+// ---------------------------------------------------------------------------
+// 钩子：app/utils/debug_capture.py 与 observability（request_params / upstream_reporting）
+// 未接入（nil）时全部跳过；钩子内部的 panic 不会影响请求（对应 Python 侧的 try/except 保护）。
+// ---------------------------------------------------------------------------
+
+// UpstreamAttemptObserver 对应 app/utils/upstream_reporting.py 的 observe_upstream 装饰器。
+type UpstreamAttemptObserver interface {
+	// Begin 对应 Attempt(...) + report.begin_attempt。返回的 ctx 会贯穿本次上游调用的其余钩子
+	// （对应 Python 用 contextvar 标记当前 attempt），返回 nil 时沿用入参 ctx。
+	Begin(ctx context.Context, backend, model, key string, streaming bool) (attemptCtx context.Context, attempt any)
+	// Observe 对应 report.observe_attempt(record, payload)：流式为每个块，非流式为最终响应。
+	Observe(ctx context.Context, attempt any, payload map[string]any)
+	// End 对应 attempt.finish(error)。
+	End(ctx context.Context, attempt any, err error)
+}
+
+var (
+	RecordUpstreamRequest      func(ctx context.Context, method, url string, headers map[string]string, body any)
+	RecordHTTPResponseMeta     func(ctx context.Context, resp *http.Response)
+	RecordHTTPResponseError    func(ctx context.Context, resp *http.Response, body []byte)
+	RecordUpstreamResponseBody func(ctx context.Context, body any, isStream bool)
+
+	// ExtractGeminiUpstreamParams 对应 app/utils/request_params.extract_gemini_upstream_params。
+	ExtractGeminiUpstreamParams func(data map[string]any, model, apiVersion, thinkingSource string, prefillFixed bool) map[string]any
+	// RecordRequestParams 对应 app/utils/upstream_reporting.record_request_params。
+	RecordRequestParams func(ctx context.Context, params map[string]any)
+	// ObserveUpstream 对应 observe_upstream("AI Studio", streaming=...)。
+	ObserveUpstream UpstreamAttemptObserver
+)
+
+func safeCall(fn func()) {
+	defer func() { _ = recover() }()
+	fn()
+}
+
+// prefillEchoCtxKey 是 WithPrefillEcho 使用的 ctx 键。
+type prefillEchoCtxKey struct{}
+
+// WithPrefillEcho 对应 set_current_prefill_echo 的 Go 等价物：把本次请求的 prefill 原文放进 ctx。
+// 本包的构建结果已经直接携带 echo（BuiltRequest.PrefillEcho），这里主要供观测层与兼容层使用。
+func WithPrefillEcho(ctx context.Context, echo string) context.Context {
+	return context.WithValue(ctx, prefillEchoCtxKey{}, echo)
+}
+
+// PrefillEchoFromContext 对应 get_current_prefill_echo。
+func PrefillEchoFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	echo, _ := ctx.Value(prefillEchoCtxKey{}).(string)
+	return echo
+}
+
+// ---------------------------------------------------------------------------
+// prefill 回显过滤
+// ---------------------------------------------------------------------------
+
+// newEchoFilter 对应 PrefillEchoStreamFilter(echo)：echo 为空或未接入钩子时无需过滤（空 prefill 的过滤器是空操作）。
+func newEchoFilter(prefill string) PrefillEchoFilter {
+	if prefill == "" || NewPrefillEchoFilter == nil {
+		return nil
+	}
+	return NewPrefillEchoFilter(prefill)
+}
+
+// ---------------------------------------------------------------------------
+// 观测辅助
+// ---------------------------------------------------------------------------
+
+func beginAttempt(ctx context.Context, req *core.Request, key string, streaming bool) (context.Context, any) {
+	if ObserveUpstream == nil {
+		return ctx, nil
+	}
+	defer func() { _ = recover() }()
+	attemptCtx, attempt := ObserveUpstream.Begin(ctx, "AI Studio", req.Model, key, streaming)
+	if attemptCtx == nil {
+		attemptCtx = ctx
+	}
+	return attemptCtx, attempt
+}
+
+func endAttempt(ctx context.Context, attempt any, err error) {
+	if ObserveUpstream == nil || attempt == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	ObserveUpstream.End(ctx, attempt, err)
+}
+
+func observePayload(ctx context.Context, attempt any, payload map[string]any) {
+	if ObserveUpstream == nil || attempt == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	ObserveUpstream.Observe(ctx, attempt, payload)
+}
+
+// recordUpstreamRequest 对应 record_upstream_request(method="POST", url=url, headers=headers, body=data)。
+func recordUpstreamRequest(ctx context.Context, method, url string, headers map[string]string, body any) {
+	if RecordUpstreamRequest != nil {
+		safeCall(func() { RecordUpstreamRequest(ctx, method, url, headers, body) })
+	}
+}
+
+// logUpstreamErrorSummary 对应 _log_upstream_error_summary：非 200 响应时记录脱敏后的上游错误摘要。
+func logUpstreamErrorSummary(ctx context.Context, status int, body []byte, keyID, requestType, model string) {
+	defer func() { _ = recover() }()
+
+	parsed, _ := core.Unmarshal(body)
+	summary := upstreamerr.Summarize(status, core.AsMap(parsed))
+	if summary == "" {
+		return
+	}
+	logging.Default.Log(ctx, logging.Warning, fmt.Sprintf("上游错误 (%s, HTTP %d): %s", requestType, status, summary),
+		"key", keyID, "request_type", requestType, "model", model, "status_code", status)
+}
+
+// wrapReadErr 把响应体读取错误转成 UpstreamError，并保留 httpx.IdleTimedOut 语义（上游读空闲超时 → KindTimeout）。
+func wrapReadErr(resp *http.Response, err error) error {
+	if resp != nil && httpx.IdleTimedOut(resp) {
+		return &upstreamerr.UpstreamError{
+			Kind: upstreamerr.KindTimeout,
+			Err:  fmt.Errorf("%w: %w", httpx.ErrIdleTimeout, err),
+			Op:   "gemini.read",
+		}
+	}
+	return upstreamerr.Wrap(err)
+}
+
+// ---------------------------------------------------------------------------
+// stream_chat
+// ---------------------------------------------------------------------------
+
+// Stream 对应 stream_chat 的异步生成器：Next 逐个返回 SSE JSON 块（已过 debug 记录与 prefill 回显过滤），
+// 流结束时补发被扣留的 prefill 前缀尾块（若有）。Close 必须调用（对应生成器关闭时的 finally）。
+type Stream struct {
+	ctx      context.Context
+	resp     *http.Response
+	reader   *httpx.SSEReader
+	filter   PrefillEchoFilter
+	attempt  any
+	tail     map[string]any
+	done     bool
+	finished bool
+	err      error
+	once     sync.Once
+}
+
+// Response 返回上游 HTTP 响应（状态 200）。
+func (s *Stream) Response() *http.Response { return s.resp }
+
+// finish 对应生成器的 finally：关闭响应体、记录「流式请求结束」、结束观测 attempt。只执行一次。
+func (s *Stream) finish(err error) {
+	s.once.Do(func() {
+		s.finished = true
+		if s.resp != nil && s.resp.Body != nil {
+			_ = s.resp.Body.Close()
+		}
+		logging.Default.Log(s.ctx, logging.Info, "流式请求结束")
+		endAttempt(s.ctx, s.attempt, err)
+	})
+}
+
+// Next 返回下一个响应块；流结束返回 io.EOF；读取出错返回 *upstreamerr.UpstreamError（错误会粘滞）。
+// 跳过 SSE 的 event: / 注释行，只解析 data: 行的 JSON。
+func (s *Stream) Next() (*core.GeminiResponse, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.tail != nil {
+		tail := s.tail
+		s.tail = nil
+		observePayload(s.ctx, s.attempt, tail)
+		return core.WrapGemini(tail), nil
+	}
+	if s.done {
+		return nil, io.EOF
+	}
+
+	chunk, err := s.reader.Next()
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			s.done = true
+			var tails []PrefillTail
+			if s.filter != nil {
+				tails = s.filter.FinalizeGemini()
+			}
+			s.finish(nil)
+			if tail := BuildTailChunk(tails); tail != nil {
+				observePayload(s.ctx, s.attempt, tail)
+				return core.WrapGemini(tail), nil
+			}
+			return nil, io.EOF
+		}
+		s.err = wrapReadErr(s.resp, err)
+		s.finish(s.err)
+		return nil, s.err
+	}
+
+	if RecordUpstreamResponseBody != nil {
+		safeCall(func() { RecordUpstreamResponseBody(s.ctx, chunk, true) })
+	}
+	if s.filter != nil {
+		s.filter.FilterGeminiChunk(chunk)
+	}
+	observePayload(s.ctx, s.attempt, chunk)
+	return core.WrapGemini(chunk), nil
+}
+
+// Close 提前终止流（客户端断开等）：关闭响应体并执行 finally 逻辑；可重复调用。
+func (s *Stream) Close() error {
+	s.done = true
+	s.finish(nil)
+	return nil
+}
+
+// StreamChat 对应 stream_chat：POST {api_version}/models/{model}:streamGenerateContent?alt=sse。
+// 状态码不是 200 时在返回流之前就返回 *upstreamerr.UpstreamError（StatusCode + Body）；
+// 网络错误返回 upstreamerr.Wrap(err)。空闲读超时为 httpx.ReadTimeout（对应 Python READ_TIMEOUT=300）。
+func (c *Client) StreamChat(ctx context.Context, req *core.Request, apiKey string) (*Stream, error) {
+	if req == nil {
+		return nil, errors.New("gemini: req 为空")
+	}
+	key := c.key(apiKey)
+	logging.Default.Log(ctx, logging.Info, "流式请求开始", "key", redact.KeyID(key), "request_type", "stream", "model", req.Model)
+
+	attemptCtx, attempt := beginAttempt(ctx, req, key, true)
+	s := &Stream{ctx: attemptCtx, attempt: attempt}
+
+	built, err := c.build(attemptCtx, req, apiKey, true)
+	if err != nil {
+		endAttempt(attemptCtx, s.attempt, err)
+		return nil, err
+	}
+
+	// PrefillEchoStreamFilter(get_current_prefill_echo() if PREFILL_FIX_STRIP_ECHO else "")
+	echo := ""
+	if config.Get().PrefillFixStripEcho {
+		echo = built.PrefillEcho
+	}
+	s.filter = newEchoFilter(echo)
+
+	recordUpstreamRequest(attemptCtx, http.MethodPost, built.URL, built.Headers, built.Body)
+
+	httpReq, err := httpx.NewJSONRequest(attemptCtx, http.MethodPost, built.URL, built.Body, built.Headers)
+	if err != nil {
+		err = upstreamerr.Wrap(err)
+		endAttempt(attemptCtx, s.attempt, err)
+		return nil, err
+	}
+	resp, err := httpx.Do(attemptCtx, httpReq, httpx.ReadTimeout)
+	if err != nil {
+		err = upstreamerr.Wrap(err)
+		endAttempt(attemptCtx, s.attempt, err)
+		return nil, err
+	}
+	s.resp = resp
+
+	if RecordHTTPResponseMeta != nil {
+		safeCall(func() { RecordHTTPResponseMeta(attemptCtx, resp) })
+	}
+	if resp.StatusCode != 200 {
+		body, _ := httpx.ReadAll(resp)
+		if RecordHTTPResponseError != nil {
+			safeCall(func() { RecordHTTPResponseError(attemptCtx, resp, body) })
+		}
+		logUpstreamErrorSummary(attemptCtx, resp.StatusCode, body, redact.KeyID(key), "stream", req.Model)
+		uerr := upstreamerr.New(resp.StatusCode, body)
+		s.finish(uerr) // finally: 记录「流式请求结束」
+		return nil, uerr
+	}
+
+	s.reader = httpx.NewSSEReader(resp.Body)
+	return s, nil
+}
+
+// ---------------------------------------------------------------------------
+// complete_chat
+// ---------------------------------------------------------------------------
+
+// CompleteChat 对应 complete_chat：POST {api_version}/models/{model}:generateContent。
+// 非 2xx → *upstreamerr.UpstreamError（StatusCode + Body），并记录上游错误摘要；
+// 网络错误 → upstreamerr.Wrap(err)。
+func (c *Client) CompleteChat(ctx context.Context, req *core.Request, apiKey string) (*core.GeminiResponse, error) {
+	if req == nil {
+		return nil, errors.New("gemini: req 为空")
+	}
+	key := c.key(apiKey)
+	attemptCtx, attempt := beginAttempt(ctx, req, key, false)
+
+	result, err := c.completeChat(attemptCtx, req, key, attempt)
+	if err != nil {
+		endAttempt(attemptCtx, attempt, err)
+		return nil, err
+	}
+	observePayload(attemptCtx, attempt, result.Data)
+	endAttempt(attemptCtx, attempt, nil)
+	return result, nil
+}
+
+func (c *Client) completeChat(ctx context.Context, req *core.Request, key string, attempt any) (*core.GeminiResponse, error) {
+	built, err := c.build(ctx, req, key, false)
+	if err != nil {
+		return nil, err
+	}
+
+	recordUpstreamRequest(ctx, http.MethodPost, built.URL, built.Headers, built.Body)
+
+	httpReq, err := httpx.NewJSONRequest(ctx, http.MethodPost, built.URL, built.Body, built.Headers)
+	if err != nil {
+		return nil, upstreamerr.Wrap(err)
+	}
+	resp, err := httpx.Do(ctx, httpReq, httpx.ReadTimeout)
+	if err != nil {
+		return nil, upstreamerr.Wrap(err)
+	}
+	if RecordHTTPResponseMeta != nil {
+		safeCall(func() { RecordHTTPResponseMeta(ctx, resp) })
+	}
+	body, err := httpx.ReadAll(resp)
+	if err != nil {
+		return nil, wrapReadErr(resp, err)
+	}
+	if resp.StatusCode != 200 {
+		if RecordHTTPResponseError != nil {
+			safeCall(func() { RecordHTTPResponseError(ctx, resp, body) })
+		}
+		logUpstreamErrorSummary(ctx, resp.StatusCode, body, redact.KeyID(key), "non-stream", req.Model)
+	}
+	// response.raise_for_status()：所有非 2xx 都抛错
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, upstreamerr.New(resp.StatusCode, body)
+	}
+
+	decoded, err := core.Unmarshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("gemini: 上游 generateContent 响应不是合法 JSON: %w", err)
+	}
+	payload := core.AsMap(decoded)
+	if payload == nil {
+		return nil, errors.New("gemini: 上游 generateContent 响应不是 JSON 对象")
+	}
+	if RecordUpstreamResponseBody != nil {
+		safeCall(func() { RecordUpstreamResponseBody(ctx, payload, false) })
+	}
+	if config.Get().PrefillFixStripEcho {
+		if filter := newEchoFilter(built.PrefillEcho); filter != nil {
+			filter.FilterCompleteResponse(payload)
+		}
+	}
+	return core.WrapGemini(payload), nil
+}
+
+// ConvertMessages 对应 GeminiClient.convert_messages：OpenAI 消息 → (contents, system_instruction)。
+// 实际转换由 internal/messages 通过钩子提供；model 为空时传 req 的模型名由调用方决定。
+func (c *Client) ConvertMessages(messages []map[string]any, useSystemPrompt bool, model string, skipRandomString bool) (contents []map[string]any, systemInstruction map[string]any, err error) {
+	switch {
+	case ConvertMessagesFull != nil:
+		contents, systemInstruction, _, err = ConvertMessagesFull(messages, useSystemPrompt, model, skipRandomString)
+	case ConvertMessages != nil:
+		contents, systemInstruction, err = ConvertMessages(messages, useSystemPrompt, model, skipRandomString)
+	default:
+		return nil, nil, errors.New("gemini: 消息转换钩子未接入（gemini.ConvertMessages 为空）")
+	}
+	if err != nil {
+		return nil, nil, invalidMessagesError(err)
+	}
+	return contents, systemInstruction, nil
+}
+
+// ---------------------------------------------------------------------------
+// 模型目录
+// ---------------------------------------------------------------------------
+
+// fetchModelsRaw 对应 _fetch_models_raw：GET /v1beta/models（超时 60s），返回上游原始 JSON。
+func (c *Client) fetchModelsRaw(ctx context.Context, apiKey string) (map[string]any, []byte, error) {
+	target := BaseURL + "/v1beta/models"
+	key := c.key(apiKey)
+	headers := stealth.KeyProbeHeaders()
+	headers["x-goog-api-key"] = key
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, nil, upstreamerr.Wrap(err)
+	}
+	for k, v := range headers {
+		httpReq.Header.Set(k, v)
+	}
+	resp, err := httpx.Do(ctx, httpReq, 60*time.Second)
+	if err != nil {
+		return nil, nil, upstreamerr.Wrap(err)
+	}
+	body, err := httpx.ReadAll(resp)
+	if err != nil {
+		return nil, nil, wrapReadErr(resp, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, body, upstreamerr.New(resp.StatusCode, body)
+	}
+	decoded, err := core.Unmarshal(body)
+	if err != nil {
+		return nil, body, fmt.Errorf("gemini: 上游 models 响应不是合法 JSON: %w", err)
+	}
+	data := core.AsMap(decoded)
+	if data == nil {
+		return nil, body, errors.New("gemini: 上游 models 响应不是 JSON 对象")
+	}
+	return data, body, nil
+}
+
+// ListNativeModels 对应 list_native_models：返回 GET /v1beta/models 的上游原始 JSON。
+func (c *Client) ListNativeModels(ctx context.Context, apiKey string) (map[string]any, error) {
+	data, _, err := c.fetchModelsRaw(ctx, apiKey)
+	return data, err
+}
+
+// ListAvailableModels 对应 list_available_models：遍历上游模型名；联网搜索开启时，为
+// gemini-2* / gemini-3* / gemini-4* 前缀的模型追加 "{name}-search" 别名；末尾追加 EXTRA_MODELS。
+// 与 Python 的差别：Python 返回带 "models/" 前缀的名字、由 main.py 统一去掉前缀；这里直接返回去掉前缀后的结果。
+func (c *Client) ListAvailableModels(ctx context.Context, apiKey string) ([]string, error) {
+	data, _, err := c.fetchModelsRaw(ctx, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	searchOn := config.Get().Search.SearchMode
+	models := []string{}
+	for _, item := range core.GetSlice(data, "models") {
+		model, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := core.GetString(model, "name")
+		if name == "" {
+			continue
+		}
+		models = append(models, strings.ReplaceAll(name, "models/", ""))
+		if searchOn && hasAnyPrefix(name, searchSupportedPrefixes) {
+			models = append(models, strings.ReplaceAll(name, "models/", "")+"-search")
+		}
+	}
+	extra := ExtraModels
+	for _, m := range extra {
+		models = append(models, strings.ReplaceAll(m, "models/", ""))
+	}
+	return models, nil
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}

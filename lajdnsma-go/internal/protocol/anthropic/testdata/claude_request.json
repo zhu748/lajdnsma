@@ -1,0 +1,94 @@
+{
+  "model": "claude-3-5-sonnet-20241022",
+  "max_tokens": 256,
+  "system": [
+    {
+      "type": "text",
+      "text": "你是助手"
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "你好"
+        },
+        {
+          "type": "image",
+          "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": "AAAA"
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "我在"
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_01",
+          "name": "get_weather",
+          "input": {
+            "city": "北京"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_01",
+          "content": [
+            {
+              "type": "text",
+              "text": "晴"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_weather",
+      "description": "查天气",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "city": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "city"
+        ]
+      }
+    }
+  ],
+  "tool_choice": {
+    "type": "auto"
+  },
+  "temperature": 0.3,
+  "top_p": 0.9,
+  "stop_sequences": [
+    "END"
+  ],
+  "stream": true,
+  "thinking": {
+    "type": "enabled",
+    "budget_tokens": 1024
+  },
+  "metadata": {
+    "user_id": "u1"
+  }
+}

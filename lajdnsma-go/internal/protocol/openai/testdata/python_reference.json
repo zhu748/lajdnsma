@@ -1,0 +1,3752 @@
+{
+ "errors": {
+  "build_gemini": {
+   "error": {
+    "code": 503,
+    "message": "busy",
+    "status": "UNAVAILABLE"
+   }
+  },
+  "build_openai": {
+   "error": {
+    "code": "503",
+    "message": "busy",
+    "param": null,
+    "type": "server_error"
+   }
+  },
+  "build_stream": "data: {\"error\": {\"message\": \"busy\", \"type\": \"server_error\", \"param\": null, \"code\": \"503\"}}\n\n",
+  "openai_429": {
+   "error": {
+    "code": "rate_limit",
+    "message": "m",
+    "param": null,
+    "type": "rate_limit_error"
+   }
+  },
+  "openai_default": {
+   "error": {
+    "code": "500",
+    "message": "m",
+    "param": null,
+    "type": "server_error"
+   }
+  }
+ },
+ "finalize": {
+  "cache_fail_empty_key_model": [
+   "success",
+   [
+    [
+     "warning",
+     "响应缓存写入失败，继续返回已完成的响应",
+     {
+      "model": ""
+     }
+    ]
+   ],
+   [
+    [
+     "",
+     "",
+     null
+    ]
+   ]
+  ],
+  "cache_fail_no_stats": [
+   "success",
+   true,
+   [
+    [
+     "warning",
+     "响应缓存写入失败，继续返回已完成的响应",
+     {
+      "model": "m1"
+     }
+    ]
+   ],
+   []
+  ],
+  "cache_none": [
+   "success",
+   [
+    [
+     "warning",
+     "响应缓存写入失败，继续返回已完成的响应",
+     {
+      "model": "m"
+     }
+    ]
+   ]
+  ],
+  "empty": [
+   [
+    "empty",
+    null
+   ],
+   [
+    [
+     "warning",
+     "key#3620116 返回空响应",
+     {
+      "key": "key#3620116",
+      "model": "m1",
+      "request_type": "chat"
+     }
+    ]
+   ],
+   [],
+   0
+  ],
+  "success": [
+   "success",
+   "m1",
+   "hi",
+   [],
+   [
+    [
+     "k1",
+     "m1",
+     9
+    ]
+   ],
+   [
+    "ck"
+   ],
+   9
+  ]
+ },
+ "from_text": {
+  "a_stop_nonstream": {
+   "choices": [
+    {
+     "finish_reason": "stop",
+     "index": 0,
+     "message": {
+      "content": "a",
+      "role": "assistant"
+     }
+    }
+   ],
+   "created": 1700000000,
+   "id": "chatcmpl-FIXEDCHUNK",
+   "model": "gpt-x",
+   "object": "chat.completion",
+   "usage": {
+    "total_tokens": 4
+   }
+  },
+  "default_nonstream": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {}}], \"object\": \"chat.completion.chunk\"}\n\n",
+  "default_stream": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {}}], \"object\": \"chat.completion.chunk\"}\n\n",
+  "empty_nonstream": {
+   "choices": [
+    {
+     "finish_reason": null,
+     "index": 0,
+     "message": {}
+    }
+   ],
+   "created": 1700000000,
+   "id": "chatcmpl-FIXEDCHUNK",
+   "model": "gpt-x",
+   "object": "chat.completion"
+  },
+  "empty_stream": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gpt-x\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {}}], \"object\": \"chat.completion.chunk\"}\n\n",
+  "hi_stop_stream": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gpt-x\", \"choices\": [{\"index\": 0, \"finish_reason\": \"stop\", \"delta\": {\"role\": \"assistant\", \"content\": \"hi\"}}], \"usage\": {\"total_tokens\": 4}, \"object\": \"chat.completion.chunk\"}\n\n",
+  "role_user": {
+   "choices": [
+    {
+     "finish_reason": null,
+     "index": 0,
+     "message": {
+      "content": "x",
+      "role": "user"
+     }
+    }
+   ],
+   "created": 1700000000,
+   "id": "chatcmpl-FIXEDCHUNK",
+   "model": "m",
+   "object": "chat.completion"
+  }
+ },
+ "gemini_from_text": {
+  "empty": "data: {\"candidates\": [{\"index\": 0, \"content\": {\"parts\": [{\"text\": \"\"}], \"role\": \"model\"}}], \"responseId\": \"resp_FIXEDG\", \"createTime\": \"2026-12-04T16:34:40.539828Z\"}\n\n",
+  "finish": "data: {\"candidates\": [{\"index\": 0, \"content\": {\"parts\": [{\"text\": \"hi\"}], \"role\": \"model\"}, \"finishReason\": \"STOP\"}], \"usageMetadata\": {\"totalTokenCount\": 3}, \"responseId\": \"resp_FIXEDG\", \"createTime\": \"2026-12-04T16:34:40.539849Z\"}\n\n",
+  "none_nonstream": {
+   "candidates": [
+    {
+     "content": {
+      "parts": [],
+      "role": "model"
+     },
+     "index": 0
+    }
+   ],
+   "createTime": "2026-12-04T16:34:40.539858Z",
+   "responseId": "resp_FIXEDG"
+  }
+ },
+ "nonstream": {
+  "claude_bad_args": {
+   "content": [
+    {
+     "id": "c",
+     "input": {
+      "raw_arguments": "{bad"
+     },
+     "name": "f",
+     "type": "tool_use"
+    }
+   ],
+   "id": "msg_FIXED",
+   "model": "m",
+   "role": "assistant",
+   "stop_reason": "tool_use",
+   "stop_sequence": null,
+   "type": "message",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0
+   }
+  },
+  "claude_empty": {
+   "content": [],
+   "id": "msg_FIXED",
+   "model": null,
+   "role": "assistant",
+   "stop_reason": "end_turn",
+   "stop_sequence": null,
+   "type": "message",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0
+   }
+  },
+  "claude_err": {
+   "error": {
+    "message": "nope",
+    "type": "api_error"
+   },
+   "type": "error"
+  },
+  "claude_full": {
+   "content": [
+    {
+     "signature": "msig",
+     "thinking": "think",
+     "type": "thinking"
+    },
+    {
+     "id": "call_1",
+     "input": {
+      "city": "Paris"
+     },
+     "name": "get_weather",
+     "thought_signature": "sig",
+     "type": "tool_use"
+    },
+    {
+     "id": "toolu_FIXED",
+     "input": {
+      "raw_arguments": "{bad"
+     },
+     "name": "g",
+     "type": "tool_use"
+    }
+   ],
+   "id": "msg_FIXED",
+   "model": "gemini-2.5-pro",
+   "role": "assistant",
+   "stop_reason": "tool_use",
+   "stop_sequence": null,
+   "type": "message",
+   "usage": {
+    "input_tokens": 5,
+    "output_tokens": 2
+   }
+  },
+  "claude_text": {
+   "content": [
+    {
+     "text": "Hi",
+     "type": "text"
+    }
+   ],
+   "id": "msg_FIXED",
+   "model": "gemini-2.5-pro",
+   "role": "assistant",
+   "stop_reason": "end_turn",
+   "stop_sequence": null,
+   "type": "message",
+   "usage": {
+    "input_tokens": 5,
+    "output_tokens": 2
+   }
+  },
+  "err_status": [
+   429,
+   502,
+   502,
+   502,
+   502,
+   429,
+   502
+  ],
+  "inputs": {
+   "claude_bad_args": [
+    {
+     "choices": [
+      {
+       "finish_reason": "tool_calls",
+       "message": {
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "{bad",
+           "name": "f"
+          },
+          "id": "c"
+         }
+        ]
+       }
+      }
+     ],
+     "model": "m"
+    }
+   ],
+   "claude_empty": [
+    {}
+   ],
+   "claude_err": [
+    {
+     "error": {
+      "code": 502,
+      "message": "nope",
+      "type": "server_error"
+     }
+    }
+   ],
+   "claude_full": [
+    {
+     "choices": [
+      {
+       "finish_reason": "tool_calls",
+       "index": 0,
+       "message": {
+        "content": null,
+        "extra_content": {
+         "google": {
+          "thought_signature": "msig"
+         }
+        },
+        "reasoning_content": "think",
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "extra_content": {
+           "google": {
+            "thought_signature": "sig"
+           }
+          },
+          "function": {
+           "arguments": "{\"city\": \"Paris\"}",
+           "name": "get_weather"
+          },
+          "id": "call_1",
+          "type": "function"
+         },
+         {
+          "function": {
+           "arguments": "{bad",
+           "name": "g"
+          },
+          "id": ""
+         },
+         "not-a-dict"
+        ]
+       }
+      }
+     ],
+     "created": 1700000000,
+     "id": "chatcmpl-1",
+     "model": "gemini-2.5-pro",
+     "object": "chat.completion",
+     "usage": {
+      "completion_tokens": 2,
+      "completion_tokens_details": {
+       "reasoning_tokens": 1
+      },
+      "prompt_tokens": 5,
+      "total_tokens": 7
+     }
+    }
+   ],
+   "claude_text": [
+    {
+     "choices": [
+      {
+       "finish_reason": "stop",
+       "index": 0,
+       "message": {
+        "content": "Hi",
+        "role": "assistant"
+       }
+      }
+     ],
+     "created": 1700000000,
+     "id": "chatcmpl-1",
+     "model": "gemini-2.5-pro",
+     "object": "chat.completion",
+     "usage": {
+      "completion_tokens": 2,
+      "prompt_tokens": 5,
+      "total_tokens": 7
+     }
+    }
+   ],
+   "err_status": [
+    {
+     "code": 429
+    },
+    {},
+    {
+     "type": "rate_limit_exceeded"
+    },
+    {
+     "code": "abc"
+    },
+    {
+     "code": null,
+     "type": "x"
+    },
+    {
+     "code": "429"
+    },
+    {
+     "code": 502.7
+    }
+   ],
+   "resp_empty": [
+    {}
+   ],
+   "resp_err": [
+    {
+     "error": {
+      "code": 429,
+      "message": "nope",
+      "type": "rate_limit_error"
+     }
+    }
+   ],
+   "resp_err_no_code": [
+    {
+     "error": {
+      "message": "nope",
+      "type": "server_error"
+     }
+    }
+   ],
+   "resp_err_no_message": [
+    {
+     "error": {
+      "code": 500
+     }
+    }
+   ],
+   "resp_full": [
+    {
+     "choices": [
+      {
+       "finish_reason": "tool_calls",
+       "index": 0,
+       "message": {
+        "content": null,
+        "extra_content": {
+         "google": {
+          "thought_signature": "msig"
+         }
+        },
+        "reasoning_content": "think",
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "extra_content": {
+           "google": {
+            "thought_signature": "sig"
+           }
+          },
+          "function": {
+           "arguments": "{\"city\": \"Paris\"}",
+           "name": "get_weather"
+          },
+          "id": "call_1",
+          "type": "function"
+         },
+         {
+          "function": {
+           "arguments": "{bad",
+           "name": "g"
+          },
+          "id": ""
+         },
+         "not-a-dict"
+        ]
+       }
+      }
+     ],
+     "created": 1700000000,
+     "id": "chatcmpl-1",
+     "model": "gemini-2.5-pro",
+     "object": "chat.completion",
+     "usage": {
+      "completion_tokens": 2,
+      "completion_tokens_details": {
+       "reasoning_tokens": 1
+      },
+      "prompt_tokens": 5,
+      "total_tokens": 7
+     }
+    },
+    {
+     "instructions": "be nice",
+     "metadata": null,
+     "parallel_tool_calls": false,
+     "store": true,
+     "tools": [
+      {
+       "name": "x",
+       "type": "function"
+      }
+     ]
+    }
+   ],
+   "resp_length": [
+    {
+     "choices": [
+      {
+       "finish_reason": "length",
+       "message": {
+        "content": "cut"
+       }
+      }
+     ]
+    }
+   ],
+   "resp_no_args": [
+    {
+     "choices": [
+      {
+       "finish_reason": "tool_calls",
+       "message": {
+        "tool_calls": [
+         {
+          "function": {
+           "name": "f"
+          },
+          "id": "c"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "resp_text": [
+    {
+     "choices": [
+      {
+       "finish_reason": "stop",
+       "index": 0,
+       "message": {
+        "content": "Hi",
+        "role": "assistant"
+       }
+      }
+     ],
+     "created": 1700000000,
+     "id": "chatcmpl-1",
+     "model": "gemini-2.5-pro",
+     "object": "chat.completion",
+     "usage": {
+      "completion_tokens": 2,
+      "prompt_tokens": 5,
+      "total_tokens": 7
+     }
+    }
+   ]
+  },
+  "resp_empty": {
+   "created_at": 1700000000,
+   "error": null,
+   "id": "resp_FIXED",
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": {},
+   "model": null,
+   "object": "response",
+   "output": [],
+   "parallel_tool_calls": null,
+   "previous_response_id": null,
+   "reasoning": null,
+   "status": "completed",
+   "store": false,
+   "temperature": null,
+   "text": {
+    "format": {
+     "type": "text"
+    }
+   },
+   "tool_choice": "auto",
+   "tools": [],
+   "top_p": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0
+   }
+  },
+  "resp_err": {
+   "created_at": 1796402080,
+   "error": {
+    "code": "429",
+    "message": "nope",
+    "type": "rate_limit_exceeded"
+   },
+   "id": "resp_FIXED",
+   "incomplete_details": null,
+   "object": "response",
+   "output": [],
+   "status": "failed",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0
+   }
+  },
+  "resp_err_no_code": {
+   "created_at": 1796402080,
+   "error": {
+    "code": "upstream_error",
+    "message": "nope",
+    "type": "server_error"
+   },
+   "id": "resp_FIXED",
+   "incomplete_details": null,
+   "object": "response",
+   "output": [],
+   "status": "failed",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0
+   }
+  },
+  "resp_err_no_message": {
+   "created_at": 1796402080,
+   "error": {
+    "code": "500",
+    "message": "Upstream service error",
+    "type": "server_error"
+   },
+   "id": "resp_FIXED",
+   "incomplete_details": null,
+   "object": "response",
+   "output": [],
+   "status": "failed",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0
+   }
+  },
+  "resp_full": {
+   "created_at": 1700000000,
+   "error": null,
+   "id": "resp_FIXED",
+   "incomplete_details": null,
+   "instructions": "be nice",
+   "metadata": {},
+   "model": "gemini-2.5-pro",
+   "object": "response",
+   "output": [
+    {
+     "id": "rs_FIXED",
+     "status": "completed",
+     "summary": [
+      {
+       "text": "think",
+       "type": "summary_text"
+      }
+     ],
+     "type": "reasoning"
+    },
+    {
+     "arguments": "{\"city\": \"Paris\"}",
+     "call_id": "call_1",
+     "extra_content": {
+      "google": {
+       "thought_signature": "sig"
+      }
+     },
+     "id": "fc_FIXED",
+     "name": "get_weather",
+     "status": "completed",
+     "type": "function_call"
+    },
+    {
+     "arguments": "{bad",
+     "call_id": "fc_FIXED",
+     "id": "fc_FIXED",
+     "name": "g",
+     "status": "completed",
+     "type": "function_call"
+    }
+   ],
+   "parallel_tool_calls": false,
+   "previous_response_id": null,
+   "reasoning": null,
+   "status": "completed",
+   "store": true,
+   "temperature": null,
+   "text": {
+    "format": {
+     "type": "text"
+    }
+   },
+   "tool_choice": "auto",
+   "tools": [
+    {
+     "name": "x",
+     "type": "function"
+    }
+   ],
+   "top_p": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 5,
+    "output_tokens": 2,
+    "output_tokens_details": {
+     "reasoning_tokens": 1
+    },
+    "total_tokens": 7
+   }
+  },
+  "resp_length": {
+   "created_at": 1700000000,
+   "error": null,
+   "id": "resp_FIXED",
+   "incomplete_details": {
+    "reason": "max_output_tokens"
+   },
+   "instructions": null,
+   "metadata": {},
+   "model": null,
+   "object": "response",
+   "output": [
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "cut",
+       "type": "output_text"
+      }
+     ],
+     "id": "msg_FIXED",
+     "role": "assistant",
+     "status": "incomplete",
+     "type": "message"
+    }
+   ],
+   "parallel_tool_calls": null,
+   "previous_response_id": null,
+   "reasoning": null,
+   "status": "incomplete",
+   "store": false,
+   "temperature": null,
+   "text": {
+    "format": {
+     "type": "text"
+    }
+   },
+   "tool_choice": "auto",
+   "tools": [],
+   "top_p": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0
+   }
+  },
+  "resp_no_args": {
+   "created_at": 1700000000,
+   "error": null,
+   "id": "resp_FIXED",
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": {},
+   "model": null,
+   "object": "response",
+   "output": [
+    {
+     "arguments": "{}",
+     "call_id": "c",
+     "id": "fc_FIXED",
+     "name": "f",
+     "status": "completed",
+     "type": "function_call"
+    }
+   ],
+   "parallel_tool_calls": null,
+   "previous_response_id": null,
+   "reasoning": null,
+   "status": "completed",
+   "store": false,
+   "temperature": null,
+   "text": {
+    "format": {
+     "type": "text"
+    }
+   },
+   "tool_choice": "auto",
+   "tools": [],
+   "top_p": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0
+   }
+  },
+  "resp_text": {
+   "created_at": 1700000000,
+   "error": null,
+   "id": "resp_FIXED",
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": {},
+   "model": "gemini-2.5-pro",
+   "object": "response",
+   "output": [
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "Hi",
+       "type": "output_text"
+      }
+     ],
+     "id": "msg_FIXED",
+     "role": "assistant",
+     "status": "completed",
+     "type": "message"
+    }
+   ],
+   "parallel_tool_calls": null,
+   "previous_response_id": null,
+   "reasoning": null,
+   "status": "completed",
+   "store": false,
+   "temperature": null,
+   "text": {
+    "format": {
+     "type": "text"
+    }
+   },
+   "tool_choice": "auto",
+   "tools": [],
+   "top_p": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 5,
+    "output_tokens": 2,
+    "total_tokens": 7
+   }
+  }
+ },
+ "normalize": [
+  null,
+  "stop",
+  "stop",
+  "length",
+  "content_filter",
+  "other",
+  5
+ ],
+ "normalize_default": "stop",
+ "response_fixtures": {
+  "empty_candidates": {
+   "input": {
+    "candidates": []
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": null,
+      "index": 0,
+      "message": {
+       "content": null,
+       "role": "assistant"
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": null,
+      "index": 0,
+      "message": {
+       "content": null,
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": null
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "completion_tokens_details": null,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {}}], \"object\": \"chat.completion.chunk\"}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {}}], \"object\": \"chat.completion.chunk\"}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {}}], \"object\": \"chat.completion.chunk\"}\n\n"
+  },
+  "empty_text": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "text": ""
+        }
+       ],
+       "role": "model"
+      },
+      "finishReason": "STOP"
+     }
+    ]
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+       "content": null,
+       "role": "assistant"
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+       "content": null,
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": null
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "completion_tokens_details": null,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"stop\", \"delta\": {}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"stop\", \"delta\": {}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"tool_calls\", \"delta\": {}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n"
+  },
+  "function_call": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "functionCall": {
+          "args": {
+           "city": "北京"
+          },
+          "name": "get_weather"
+         },
+         "thoughtSignature": "sig=="
+        }
+       ],
+       "role": "model"
+      },
+      "finishReason": "STOP"
+     }
+    ],
+    "usageMetadata": {
+     "candidatesTokenCount": 1,
+     "promptTokenCount": 5,
+     "totalTokenCount": 6
+    }
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "tool_calls",
+      "index": 0,
+      "message": {
+       "content": null,
+       "role": "assistant",
+       "tool_calls": [
+        {
+         "extra_content": {
+          "google": {
+           "thought_signature": "sig=="
+          }
+         },
+         "function": {
+          "arguments": "{\"city\": \"北京\"}",
+          "name": "get_weather"
+         },
+         "id": "call_FIXED",
+         "type": "function"
+        }
+       ]
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 1,
+     "prompt_tokens": 5,
+     "total_tokens": 6
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "tool_calls",
+      "index": 0,
+      "message": {
+       "content": null,
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": [
+        {
+         "extra_content": {
+          "google": {
+           "thought_signature": "sig=="
+          }
+         },
+         "function": {
+          "arguments": "{\"city\": \"北京\"}",
+          "name": "get_weather"
+         },
+         "id": "call_FIXED",
+         "type": "function"
+        }
+       ]
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 1,
+     "completion_tokens_details": null,
+     "prompt_tokens": 5,
+     "total_tokens": 6
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"tool_calls\", \"delta\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_FIXED\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\": \\\"北京\\\"}\"}, \"extra_content\": {\"google\": {\"thought_signature\": \"sig==\"}}, \"index\": 0}]}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 1, \"total_tokens\": 6}}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"tool_calls\", \"delta\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_FIXED\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\": \\\"北京\\\"}\"}, \"extra_content\": {\"google\": {\"thought_signature\": \"sig==\"}}, \"index\": 0}]}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 1, \"total_tokens\": 6}}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"tool_calls\", \"delta\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_FIXED\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\": \\\"北京\\\"}\"}, \"extra_content\": {\"google\": {\"thought_signature\": \"sig==\"}}, \"index\": 3}]}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 1, \"total_tokens\": 6}}\n\n"
+  },
+  "function_call_id": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "functionCall": {
+          "args": {
+           "city": "Paris",
+           "unit": "c"
+          },
+          "id": "call_given",
+          "name": "get_weather"
+         },
+         "thought_signature": "sig2"
+        }
+       ],
+       "role": "model"
+      }
+     }
+    ]
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "tool_calls",
+      "index": 0,
+      "message": {
+       "content": null,
+       "role": "assistant",
+       "tool_calls": [
+        {
+         "extra_content": {
+          "google": {
+           "thought_signature": "sig2"
+          }
+         },
+         "function": {
+          "arguments": "{\"city\": \"Paris\", \"unit\": \"c\"}",
+          "name": "get_weather"
+         },
+         "id": "call_given",
+         "type": "function"
+        }
+       ]
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "tool_calls",
+      "index": 0,
+      "message": {
+       "content": null,
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": [
+        {
+         "extra_content": {
+          "google": {
+           "thought_signature": "sig2"
+          }
+         },
+         "function": {
+          "arguments": "{\"city\": \"Paris\", \"unit\": \"c\"}",
+          "name": "get_weather"
+         },
+         "id": "call_given",
+         "type": "function"
+        }
+       ]
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "completion_tokens_details": null,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_given\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\": \\\"Paris\\\", \\\"unit\\\": \\\"c\\\"}\"}, \"extra_content\": {\"google\": {\"thought_signature\": \"sig2\"}}, \"index\": 0}]}}], \"object\": \"chat.completion.chunk\"}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_given\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\": \\\"Paris\\\", \\\"unit\\\": \\\"c\\\"}\"}, \"extra_content\": {\"google\": {\"thought_signature\": \"sig2\"}}, \"index\": 0}]}}], \"object\": \"chat.completion.chunk\"}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_given\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\": \\\"Paris\\\", \\\"unit\\\": \\\"c\\\"}\"}, \"extra_content\": {\"google\": {\"thought_signature\": \"sig2\"}}, \"index\": 3}]}}], \"object\": \"chat.completion.chunk\"}\n\n"
+  },
+  "max_tokens": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "text": "cut"
+        }
+       ],
+       "role": "model"
+      },
+      "finishReason": "MAX_TOKENS"
+     }
+    ]
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "length",
+      "index": 0,
+      "message": {
+       "content": "cut",
+       "role": "assistant"
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "length",
+      "index": 0,
+      "message": {
+       "content": "cut",
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": null
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "completion_tokens_details": null,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"length\", \"delta\": {\"role\": \"assistant\", \"content\": \"cut\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"length\", \"delta\": {\"role\": \"assistant\", \"content\": \"cut\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"length\", \"delta\": {\"role\": \"assistant\", \"content\": \"cut\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n"
+  },
+  "no_usage": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "text": "x"
+        }
+       ],
+       "role": "model"
+      }
+     }
+    ]
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": null,
+      "index": 0,
+      "message": {
+       "content": "x",
+       "role": "assistant"
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": null,
+      "index": 0,
+      "message": {
+       "content": "x",
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": null
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "completion_tokens_details": null,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {\"role\": \"assistant\", \"content\": \"x\"}}], \"object\": \"chat.completion.chunk\"}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {\"role\": \"assistant\", \"content\": \"x\"}}], \"object\": \"chat.completion.chunk\"}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {\"role\": \"assistant\", \"content\": \"x\"}}], \"object\": \"chat.completion.chunk\"}\n\n"
+  },
+  "safety_filter": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "text": ""
+        }
+       ],
+       "role": "model"
+      },
+      "finishReason": "SAFETY"
+     }
+    ],
+    "usageMetadata": {
+     "promptTokenCount": 3
+    }
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "content_filter",
+      "index": 0,
+      "message": {
+       "content": null,
+       "role": "assistant"
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "prompt_tokens": 3,
+     "total_tokens": 3
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "content_filter",
+      "index": 0,
+      "message": {
+       "content": null,
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": null
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "completion_tokens_details": null,
+     "prompt_tokens": 3,
+     "total_tokens": 3
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"content_filter\", \"delta\": {}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 0, \"total_tokens\": 3}}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"content_filter\", \"delta\": {}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 0, \"total_tokens\": 3}}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"content_filter\", \"delta\": {}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 0, \"total_tokens\": 3}}\n\n"
+  },
+  "text_and_function": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "text": "Calling tool"
+        },
+        {
+         "functionCall": {
+          "args": {
+           "a": [
+            1,
+            2.5,
+            null,
+            true,
+            "中文"
+           ]
+          },
+          "name": "f"
+         }
+        }
+       ],
+       "role": "model"
+      },
+      "finishReason": "STOP"
+     }
+    ]
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "tool_calls",
+      "index": 0,
+      "message": {
+       "content": "Calling tool",
+       "role": "assistant",
+       "tool_calls": [
+        {
+         "function": {
+          "arguments": "{\"a\": [1, 2.5, null, true, \"中文\"]}",
+          "name": "f"
+         },
+         "id": "call_FIXED",
+         "type": "function"
+        }
+       ]
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "tool_calls",
+      "index": 0,
+      "message": {
+       "content": "Calling tool",
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": [
+        {
+         "function": {
+          "arguments": "{\"a\": [1, 2.5, null, true, \"中文\"]}",
+          "name": "f"
+         },
+         "id": "call_FIXED",
+         "type": "function"
+        }
+       ]
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "completion_tokens_details": null,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"tool_calls\", \"delta\": {\"role\": \"assistant\", \"content\": \"Calling tool\", \"tool_calls\": [{\"id\": \"call_FIXED\", \"type\": \"function\", \"function\": {\"name\": \"f\", \"arguments\": \"{\\\"a\\\": [1, 2.5, null, true, \\\"中文\\\"]}\"}, \"index\": 0}]}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"tool_calls\", \"delta\": {\"role\": \"assistant\", \"content\": \"Calling tool\", \"tool_calls\": [{\"id\": \"call_FIXED\", \"type\": \"function\", \"function\": {\"name\": \"f\", \"arguments\": \"{\\\"a\\\": [1, 2.5, null, true, \\\"中文\\\"]}\"}, \"index\": 0}]}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"tool_calls\", \"delta\": {\"role\": \"assistant\", \"content\": \"Calling tool\", \"tool_calls\": [{\"id\": \"call_FIXED\", \"type\": \"function\", \"function\": {\"name\": \"f\", \"arguments\": \"{\\\"a\\\": [1, 2.5, null, true, \\\"中文\\\"]}\"}, \"index\": 3}]}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n"
+  },
+  "text_only": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "text": "Hello <b>世界</b>"
+        }
+       ],
+       "role": "model"
+      },
+      "finishReason": "STOP"
+     }
+    ],
+    "usageMetadata": {
+     "candidatesTokenCount": 2,
+     "promptTokenCount": 5,
+     "totalTokenCount": 7
+    }
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+       "content": "Hello <b>世界</b>",
+       "role": "assistant"
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 2,
+     "prompt_tokens": 5,
+     "total_tokens": 7
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+       "content": "Hello <b>世界</b>",
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": null
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 2,
+     "completion_tokens_details": null,
+     "prompt_tokens": 5,
+     "total_tokens": 7
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"stop\", \"delta\": {\"role\": \"assistant\", \"content\": \"Hello <b>世界</b>\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 2, \"total_tokens\": 7}}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"stop\", \"delta\": {\"role\": \"assistant\", \"content\": \"Hello <b>世界</b>\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 2, \"total_tokens\": 7}}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"tool_calls\", \"delta\": {\"role\": \"assistant\", \"content\": \"Hello <b>世界</b>\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 2, \"total_tokens\": 7}}\n\n"
+  },
+  "text_thoughts": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "text": "thinking...",
+         "thought": true
+        },
+        {
+         "text": "Answer"
+        }
+       ],
+       "role": "model"
+      },
+      "finishReason": "STOP"
+     }
+    ],
+    "usageMetadata": {
+     "candidatesTokenCount": 2,
+     "promptTokenCount": 10,
+     "thoughtsTokenCount": 3
+    }
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+       "content": "Answer",
+       "reasoning_content": "thinking...",
+       "role": "assistant"
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 5,
+     "completion_tokens_details": {
+      "reasoning_tokens": 3
+     },
+     "prompt_tokens": 10,
+     "total_tokens": 15
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+       "content": "Answer",
+       "reasoning_content": "thinking...",
+       "role": "assistant",
+       "tool_calls": null
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 5,
+     "completion_tokens_details": {
+      "reasoning_tokens": 3
+     },
+     "prompt_tokens": 10,
+     "total_tokens": 15
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"stop\", \"delta\": {\"role\": \"assistant\", \"content\": \"Answer\", \"reasoning_content\": \"thinking...\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15, \"completion_tokens_details\": {\"reasoning_tokens\": 3}}}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"stop\", \"delta\": {\"role\": \"assistant\", \"content\": \"Answer\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15, \"completion_tokens_details\": {\"reasoning_tokens\": 3}}}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"tool_calls\", \"delta\": {\"role\": \"assistant\", \"content\": \"Answer\", \"reasoning_content\": \"thinking...\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15, \"completion_tokens_details\": {\"reasoning_tokens\": 3}}}\n\n"
+  },
+  "tool_no_finish": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "functionCall": {
+          "args": {},
+          "name": "f"
+         }
+        }
+       ],
+       "role": "model"
+      }
+     }
+    ]
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "tool_calls",
+      "index": 0,
+      "message": {
+       "content": null,
+       "role": "assistant",
+       "tool_calls": [
+        {
+         "function": {
+          "arguments": "{}",
+          "name": "f"
+         },
+         "id": "call_FIXED",
+         "type": "function"
+        }
+       ]
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "tool_calls",
+      "index": 0,
+      "message": {
+       "content": null,
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": [
+        {
+         "function": {
+          "arguments": "{}",
+          "name": "f"
+         },
+         "id": "call_FIXED",
+         "type": "function"
+        }
+       ]
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "completion_tokens_details": null,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_FIXED\", \"type\": \"function\", \"function\": {\"name\": \"f\", \"arguments\": \"{}\"}, \"index\": 0}]}}], \"object\": \"chat.completion.chunk\"}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_FIXED\", \"type\": \"function\", \"function\": {\"name\": \"f\", \"arguments\": \"{}\"}, \"index\": 0}]}}], \"object\": \"chat.completion.chunk\"}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": null, \"delta\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_FIXED\", \"type\": \"function\", \"function\": {\"name\": \"f\", \"arguments\": \"{}\"}, \"index\": 3}]}}], \"object\": \"chat.completion.chunk\"}\n\n"
+  },
+  "weird_reason": {
+   "input": {
+    "candidates": [
+     {
+      "content": {
+       "parts": [
+        {
+         "text": "y"
+        }
+       ],
+       "role": "model"
+      },
+      "finishReason": "OTHER"
+     }
+    ]
+   },
+   "nonstream_raw": {
+    "choices": [
+     {
+      "finish_reason": "OTHER",
+      "index": 0,
+      "message": {
+       "content": "y",
+       "role": "assistant"
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "nonstream_wire": {
+    "choices": [
+     {
+      "finish_reason": "OTHER",
+      "index": 0,
+      "message": {
+       "content": "y",
+       "reasoning_content": null,
+       "role": "assistant",
+       "tool_calls": null
+      }
+     }
+    ],
+    "created": 1700000000,
+    "id": "chatcmpl-FIXEDCHUNK",
+    "model": "gemini-2.5-pro",
+    "object": "chat.completion",
+    "usage": {
+     "completion_tokens": 0,
+     "completion_tokens_details": null,
+     "prompt_tokens": 0,
+     "total_tokens": 0
+    }
+   },
+   "stream_chunk": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"OTHER\", \"delta\": {\"role\": \"assistant\", \"content\": \"y\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n",
+   "stream_chunk_no_reasoning": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"OTHER\", \"delta\": {\"role\": \"assistant\", \"content\": \"y\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n",
+   "stream_chunk_offset": "data: {\"id\": \"chatcmpl-FIXEDCHUNK\", \"created\": 1700000000, \"model\": \"gemini-2.5-pro\", \"choices\": [{\"index\": 0, \"finish_reason\": \"OTHER\", \"delta\": {\"role\": \"assistant\", \"content\": \"y\"}}], \"object\": \"chat.completion.chunk\", \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}\n\n"
+  }
+ },
+ "select_safety": {
+  "g1": null,
+  "g2": null
+ },
+ "sse": {
+  "bad_json": {
+   "__error__": "JSONDecodeError",
+   "frames": [
+    "ZGF0YTogbm9wZQoK"
+   ],
+   "msg": "Expecting value: line 1 column 1 (char 0)"
+  },
+  "bad_utf8": {
+   "__error__": "UnicodeDecodeError",
+   "frames": [
+    "ZGF0YTogeyJhIjoi/yJ9Cgo="
+   ],
+   "msg": "'utf-8' codec can't decode byte 0xff in position 12: invalid start byte"
+  },
+  "bom_split_mb": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "中文"
+       },
+       "finish_reason": null
+      }
+     ]
+    }
+   ],
+   "frames": [
+    "77u/",
+    "OiBrZWVwLWFsaXZlDQoNCg==",
+    "ZGF0YTogeyJjaG9pY2VzIjogW3siZGVsdGEiOiB7ImNvbnRlbnQiOiAi5A==",
+    "uK3mlocifSwgImZpbmlzaF9yZWFzb24iOiBudWxsfV19DQoNCg==",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "crlf_split": {
+   "events": [
+    {
+     "a": 1
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJhIjoxfQ0=",
+    "Cg0=",
+    "CmRhdGE6IFtET05FXQoK"
+   ]
+  },
+  "done_first": {
+   "events": [],
+   "frames": [
+    "ZGF0YTogW0RPTkVdCgpkYXRhOiB7ImEiOjF9Cgo="
+   ]
+  },
+  "done_with_other_lines": {
+   "events": [
+    {
+     "a": 1
+    }
+   ],
+   "frames": [
+    "ZXZlbnQ6IGRvbmUKZGF0YTogeyJhIjoxfQoKZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "empty": {
+   "events": [],
+   "frames": []
+  },
+  "event_and_nospace": {
+   "events": [
+    {
+     "a": 1
+    },
+    {
+     "b": 2
+    },
+    {
+     "d": 4
+    }
+   ],
+   "frames": [
+    "ZXZlbnQ6IHgKZGF0YTogeyJhIjoxfQoK",
+    "ZGF0YTp7ImIiOjJ9Cgo=",
+    "REFUQTogeyJjIjozfQoK",
+    "ZGF0YTogICB7ImQiOjR9Cgo=",
+    "ZGF0YTogW0RPTkVdICAKCg==",
+    "ZGF0YTogeyJlIjo1fQoK"
+   ]
+  },
+  "lone_cr": {
+   "events": [
+    {
+     "a": 1
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJhIjoxfQ0NZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "multiline_data": {
+   "events": [
+    {
+     "a": 1
+    }
+   ],
+   "frames": [
+    "OiBjb21tZW50CmlkOiA1CmRhdGE6IHsiYSI6CmRhdGE6IDF9CgpkYXRhOiBbRE9ORV0KCg=="
+   ]
+  },
+  "no_done_eof": {
+   "events": [
+    {
+     "a": 1
+    },
+    {
+     "b": 2
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJhIjoxfQoKZGF0YTogeyJiIjoyfQoK"
+   ]
+  },
+  "not_object": {
+   "__error__": "ValueError",
+   "frames": [
+    "ZGF0YTogWzFdCgo="
+   ],
+   "msg": "SSE data must be an object"
+  },
+  "split_mb": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "中文"
+       },
+       "finish_reason": null
+      }
+     ]
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJjaG9pY2VzIjogW3siZGVsdGEiOiB7ImNvbnRlbnQiOiAi5Lg=",
+    "reaWhyJ9LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCg=="
+   ]
+  },
+  "unfinished_eof": {
+   "events": [
+    {
+     "a": 1
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJhIjoxfQoKZGF0YTogeyJiIjoy"
+   ]
+  }
+ },
+ "streams": {
+  "after_done_ignored": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "a"
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": "stop"
+      }
+     ],
+     "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJjb250ZW50IjogImEifSwgImZpbmlzaF9yZWFzb24iOiAic3RvcCJ9XX0KCg==",
+    "ZGF0YTogW0RPTkVdCgo=",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJjb250ZW50IjogInoifSwgImZpbmlzaF9yZWFzb24iOiBudWxsfV19Cgo="
+   ]
+  },
+  "bad_extra": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "extra_content": {
+         "google": {
+          "thought_signature": "s"
+         }
+        }
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "error": {
+      "code": "stream_error",
+      "message": "Upstream stream interrupted.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJleHRyYV9jb250ZW50IjogeyJnb29nbGUiOiB7InRob3VnaHRfc2lnbmF0dXJlIjogInMifX19LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCg==",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJleHRyYV9jb250ZW50IjogeyJnb29nbGUiOiA1fX0sICJmaW5pc2hfcmVhc29uIjogbnVsbH1dfQoK"
+   ]
+  },
+  "bad_extra_not_dict": {
+   "events": [
+    {
+     "error": {
+      "code": "stream_error",
+      "message": "Upstream stream interrupted.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJleHRyYV9jb250ZW50IjogIngifSwgImZpbmlzaF9yZWFzb24iOiBudWxsfV19Cgo="
+   ]
+  },
+  "bad_json": {
+   "events": [
+    {
+     "error": {
+      "code": "stream_error",
+      "message": "Upstream stream interrupted.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YToge25vdCBqc29uCgo="
+   ]
+  },
+  "comment_keepalive": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "a"
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": "stop"
+      }
+     ],
+     "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0
+     }
+    }
+   ],
+   "frames": [
+    "OiBrZWVwLWFsaXZlCgo=",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJjb250ZW50IjogImEifSwgImZpbmlzaF9yZWFzb24iOiAic3RvcCJ9XX0KCg==",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "error_passthrough": {
+   "events": [
+    {
+     "error": {
+      "code": "x",
+      "message": "boom",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJlcnJvciI6IHsibWVzc2FnZSI6ICJib29tIiwgInR5cGUiOiAic2VydmVyX2Vycm9yIiwgImNvZGUiOiAieCJ9fQoK",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJjb250ZW50IjogIm5ldmVyIn0sICJmaW5pc2hfcmVhc29uIjogbnVsbH1dfQoK"
+   ]
+  },
+  "full": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "He",
+        "reasoning_content": "th"
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "",
+           "name": "get_weather"
+          },
+          "id": "call_1",
+          "index": 0,
+          "type": "function"
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "{\"city\""
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": ": \"Paris\"}"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk",
+     "usage": {
+      "completion_tokens": 2,
+      "prompt_tokens": 5,
+      "total_tokens": 7
+     }
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": "tool_calls"
+      }
+     ],
+     "usage": {
+      "input_tokens": 5,
+      "output_tokens": 2,
+      "total_tokens": 7
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJyb2xlIjogImFzc2lzdGFudCIsICJjb250ZW50IjogIiJ9LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCg==",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJyZWFzb25pbmdfY29udGVudCI6ICJ0aCIsICJjb250ZW50IjogIkhlIn0sICJmaW5pc2hfcmVhc29uIjogbnVsbH1dfQoK",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogW3siaW5kZXgiOiAwLCAiaWQiOiAiY2FsbF8xIiwgInR5cGUiOiAiZnVuY3Rpb24iLCAiZnVuY3Rpb24iOiB7Im5hbWUiOiAiZ2V0X3dlYXRoZXIiLCAiYXJndW1lbnRzIjogIiJ9fV19LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCg==",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogW3siaW5kZXgiOiAwLCAiZnVuY3Rpb24iOiB7ImFyZ3VtZW50cyI6ICJ7XCJjaXR5XCIifX1dfSwgImZpbmlzaF9yZWFzb24iOiBudWxsfV19Cgo=",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogW3siaW5kZXgiOiAwLCAiZnVuY3Rpb24iOiB7ImFyZ3VtZW50cyI6ICI6IFwiUGFyaXNcIn0ifX1dfSwgImZpbmlzaF9yZWFzb24iOiBudWxsfV19Cgo=",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjoge30sICJmaW5pc2hfcmVhc29uIjogInRvb2xfY2FsbHMifV0sICJ1c2FnZSI6IHsicHJvbXB0X3Rva2VucyI6IDUsICJjb21wbGV0aW9uX3Rva2VucyI6IDIsICJ0b3RhbF90b2tlbnMiOiA3fX0KCg==",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "invalid_content": {
+   "events": [
+    {
+     "error": {
+      "code": "stream_error",
+      "message": "Upstream stream interrupted.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJjb250ZW50IjogNX0sICJmaW5pc2hfcmVhc29uIjogbnVsbH1dfQoK",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "invalid_reasoning": {
+   "events": [
+    {
+     "error": {
+      "code": "stream_error",
+      "message": "Upstream stream interrupted.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJyZWFzb25pbmdfY29udGVudCI6IDV9LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCg=="
+   ]
+  },
+  "no_finish": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "a"
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "b"
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "error": {
+      "code": "incomplete_stream",
+      "message": "Upstream stream ended without a finish reason.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJjb250ZW50IjogImEifSwgImZpbmlzaF9yZWFzb24iOiBudWxsfV19Cgo=",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJjb250ZW50IjogImIifSwgImZpbmlzaF9yZWFzb24iOiBudWxsfV19Cgo="
+   ]
+  },
+  "not_object": {
+   "events": [
+    {
+     "error": {
+      "code": "stream_error",
+      "message": "Upstream stream interrupted.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogWzEsIDJdCgo="
+   ]
+  },
+  "null_tool_calls": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": null
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "{}",
+           "name": "f"
+          },
+          "id": "a",
+          "index": 0,
+          "type": "function"
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": "stop"
+      }
+     ],
+     "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogbnVsbH0sICJmaW5pc2hfcmVhc29uIjogbnVsbH1dfQoK",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogW3siaWQiOiAiYSIsICJmdW5jdGlvbiI6IHsibmFtZSI6ICJmIiwgImFyZ3VtZW50cyI6ICJ7fSJ9fV19LCAiZmluaXNoX3JlYXNvbiI6ICJzdG9wIn1dfQoK",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "pending_tool": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": []
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "{}",
+           "name": "f"
+          },
+          "id": "call_1",
+          "index": 0,
+          "type": "function"
+         }
+        ]
+       },
+       "finish_reason": null
+      }
+     ]
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": "tool_calls"
+      }
+     ],
+     "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogW3siaW5kZXgiOiAwLCAiaWQiOiAiY2FsbF8xIiwgImZ1bmN0aW9uIjogeyJuYW1lIjogImYifX1dfSwgImZpbmlzaF9yZWFzb24iOiBudWxsfV19Cgo=",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjoge30sICJmaW5pc2hfcmVhc29uIjogInRvb2xfY2FsbHMifV19Cgo=",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "tool_args_only": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": []
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "error": {
+      "code": "stream_error",
+      "message": "Upstream stream interrupted.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogW3siaW5kZXgiOiAwLCAiZnVuY3Rpb24iOiB7ImFyZ3VtZW50cyI6ICJ7XCJhXCJ9fSJ9fV19LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCg==",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjoge30sICJmaW5pc2hfcmVhc29uIjogInN0b3AifV19Cgo=",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "tool_no_finish": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": []
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "{}",
+           "name": "f"
+          },
+          "id": "a",
+          "index": 0,
+          "type": "function"
+         }
+        ]
+       },
+       "finish_reason": null
+      }
+     ]
+    },
+    {
+     "error": {
+      "code": "incomplete_stream",
+      "message": "Upstream stream ended without a finish reason.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogW3siaW5kZXgiOiAwLCAiaWQiOiAiYSIsICJmdW5jdGlvbiI6IHsibmFtZSI6ICJmIn19XX0sICJmaW5pc2hfcmVhc29uIjogbnVsbH1dfQoK",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "tool_two_calls": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "",
+           "name": "b"
+          },
+          "id": "c1",
+          "index": 1,
+          "type": "function"
+         },
+         {
+          "function": {
+           "arguments": "",
+           "name": "a"
+          },
+          "id": "c0",
+          "index": 0,
+          "type": "function"
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "{}"
+          },
+          "index": 0
+         },
+         {
+          "function": {
+           "arguments": "{}"
+          },
+          "index": 1
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk",
+     "usage": {
+      "completion_tokens": 2,
+      "prompt_tokens": 1,
+      "total_tokens": 3
+     }
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": "tool_calls"
+      }
+     ],
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 2,
+      "total_tokens": 3
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogW3siaW5kZXgiOiAxLCAiaWQiOiAiYzEiLCAiZnVuY3Rpb24iOiB7Im5hbWUiOiAiYiIsICJhcmd1bWVudHMiOiAiIn19LCB7ImluZGV4IjogMCwgImlkIjogImMwIiwgImZ1bmN0aW9uIjogeyJuYW1lIjogImEiLCAiYXJndW1lbnRzIjogIiJ9fV19LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCg==",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJ0b29sX2NhbGxzIjogW3siaW5kZXgiOiAwLCAiZnVuY3Rpb24iOiB7ImFyZ3VtZW50cyI6ICJ7fSJ9fSwgeyJpbmRleCI6IDEsICJmdW5jdGlvbiI6IHsiYXJndW1lbnRzIjogInt9In19XX0sICJmaW5pc2hfcmVhc29uIjogbnVsbH1dfQoK",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjoge30sICJmaW5pc2hfcmVhc29uIjogInRvb2xfY2FsbHMifV0sICJ1c2FnZSI6IHsicHJvbXB0X3Rva2VucyI6IDEsICJjb21wbGV0aW9uX3Rva2VucyI6IDIsICJ0b3RhbF90b2tlbnMiOiAzfX0KCg==",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "trailing_usage": {
+   "events": [
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "a"
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [],
+     "usage": {
+      "completion_tokens": 1,
+      "prompt_tokens": 3,
+      "total_tokens": 4
+     }
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": "stop"
+      }
+     ],
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 1,
+      "total_tokens": 4
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJjb250ZW50IjogImEifSwgImZpbmlzaF9yZWFzb24iOiAic3RvcCJ9XX0KCg==",
+    "ZGF0YTogeyJjaG9pY2VzIjogW10sICJ1c2FnZSI6IHsicHJvbXB0X3Rva2VucyI6IDMsICJjb21wbGV0aW9uX3Rva2VucyI6IDEsICJ0b3RhbF90b2tlbnMiOiA0fX0KCg==",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  },
+  "upstream_error": {
+   "events": [
+    {
+     "error": {
+      "code": "stream_error",
+      "message": "Upstream stream interrupted.",
+      "type": "server_error"
+     }
+    }
+   ],
+   "raise": "RuntimeError"
+  },
+  "usage_chunk_only": {
+   "events": [
+    {
+     "choices": [],
+     "usage": {
+      "completion_tokens": 1,
+      "prompt_tokens": 3,
+      "total_tokens": 4
+     }
+    },
+    {
+     "choices": [
+      {
+       "delta": {
+        "content": "a"
+       },
+       "finish_reason": null,
+       "index": 0
+      }
+     ],
+     "id": "c",
+     "object": "chat.completion.chunk"
+    },
+    {
+     "choices": [
+      {
+       "delta": {},
+       "finish_reason": "stop"
+      }
+     ],
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 1,
+      "total_tokens": 4
+     }
+    }
+   ],
+   "frames": [
+    "ZGF0YTogeyJjaG9pY2VzIjogW10sICJ1c2FnZSI6IHsicHJvbXB0X3Rva2VucyI6IDMsICJjb21wbGV0aW9uX3Rva2VucyI6IDEsICJ0b3RhbF90b2tlbnMiOiA0fX0KCg==",
+    "ZGF0YTogeyJpZCI6ICJjIiwgIm9iamVjdCI6ICJjaGF0LmNvbXBsZXRpb24uY2h1bmsiLCAiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjogeyJjb250ZW50IjogImEifSwgImZpbmlzaF9yZWFzb24iOiAic3RvcCJ9XX0KCg==",
+    "ZGF0YTogW0RPTkVdCgo="
+   ]
+  }
+ },
+ "tool_deltas": {
+  "args_first": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "arguments": "{\"a\""
+      },
+      "id": "call_b",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": ": 1}",
+       "name": "f"
+      },
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [],
+    [
+     {
+      "function": {
+       "arguments": "{\"a\": 1}",
+       "name": "f"
+      },
+      "id": "call_b",
+      "index": 0,
+      "type": "function"
+     }
+    ],
+    []
+   ]
+  },
+  "args_only_no_id": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "arguments": "{}"
+      },
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [],
+    {
+     "__error__": "ValueError",
+     "msg": "Tool call ended without a function name"
+    }
+   ]
+  },
+  "bad_args": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "arguments": 5,
+       "name": "f"
+      },
+      "id": "a"
+     }
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Tool argument deltas must be strings"
+    }
+   ]
+  },
+  "bad_extra": {
+   "feeds": [
+    [
+     {
+      "extra_content": "x",
+      "id": "a"
+     }
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Invalid tool metadata"
+    }
+   ]
+  },
+  "bad_function": {
+   "feeds": [
+    [
+     {
+      "function": "x"
+     }
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Invalid function delta"
+    }
+   ]
+  },
+  "bad_google": {
+   "feeds": [
+    [
+     {
+      "extra_content": {
+       "google": null
+      },
+      "id": "a"
+     }
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Invalid tool metadata"
+    }
+   ]
+  },
+  "bad_index_bool": {
+   "feeds": [
+    [
+     {
+      "index": true
+     }
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Invalid tool index"
+    }
+   ]
+  },
+  "bad_index_float": {
+   "feeds": [
+    [
+     {
+      "index": 1.5
+     }
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Invalid tool index"
+    }
+   ]
+  },
+  "bad_index_negative": {
+   "feeds": [
+    [
+     {
+      "index": -1
+     }
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Invalid tool index"
+    }
+   ]
+  },
+  "bad_index_string": {
+   "feeds": [
+    [
+     {
+      "index": "0"
+     }
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Invalid tool index"
+    }
+   ]
+  },
+  "bad_name": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "name": 5
+      },
+      "id": "a"
+     }
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Invalid function name"
+    }
+   ]
+  },
+  "extra_content": {
+   "feeds": [
+    [
+     {
+      "extra_content": {
+       "google": {
+        "thought_signature": "sig"
+       }
+      },
+      "function": {
+       "arguments": "{}",
+       "name": "f"
+      },
+      "id": "c",
+      "index": 0,
+      "type": "function"
+     }
+    ],
+    [
+     {
+      "extra_content": {
+       "google": {
+        "thought_signature": "sig2"
+       }
+      },
+      "function": {
+       "arguments": ""
+      },
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [
+     {
+      "extra_content": {
+       "google": {
+        "thought_signature": "sig"
+       }
+      },
+      "function": {
+       "arguments": "{}",
+       "name": "f"
+      },
+      "id": "c",
+      "index": 0,
+      "type": "function"
+     }
+    ],
+    [
+     {
+      "extra_content": {
+       "google": {
+        "thought_signature": "sig2"
+       }
+      },
+      "function": {
+       "arguments": ""
+      },
+      "index": 0
+     }
+    ],
+    []
+   ]
+  },
+  "finish_no_id_no_args": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "name": "f"
+      },
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [],
+    [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "f"
+      },
+      "id": "call_FIXED",
+      "index": 0,
+      "type": "function"
+     }
+    ]
+   ]
+  },
+  "finish_no_name": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "arguments": "{}"
+      },
+      "id": "a",
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [],
+    {
+     "__error__": "ValueError",
+     "msg": "Tool call ended without a function name"
+    }
+   ]
+  },
+  "identity_changed": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "name": "f"
+      },
+      "id": "a",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "g"
+      },
+      "id": "b",
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [],
+    {
+     "__error__": "ValueError",
+     "msg": "Tool identity changed"
+    }
+   ]
+  },
+  "name_changed_after_start": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "f"
+      },
+      "id": "a",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "g"
+      },
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "f"
+      },
+      "id": "a",
+      "index": 0,
+      "type": "function"
+     }
+    ],
+    {
+     "__error__": "ValueError",
+     "msg": "Function name changed after arguments started"
+    }
+   ]
+  },
+  "name_first": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "arguments": "",
+       "name": "get_weather"
+      },
+      "id": "call_a",
+      "index": 0,
+      "type": "function"
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": "{\"city\""
+      },
+      "index": 0
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": ": \"Paris\"}"
+      },
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [
+     {
+      "function": {
+       "arguments": "",
+       "name": "get_weather"
+      },
+      "id": "call_a",
+      "index": 0,
+      "type": "function"
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": "{\"city\""
+      },
+      "index": 0
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": ": \"Paris\"}"
+      },
+      "index": 0
+     }
+    ],
+    []
+   ]
+  },
+  "name_split": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "name": "get_"
+      },
+      "id": "c",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": "{",
+       "name": "weather"
+      },
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [],
+    [
+     {
+      "function": {
+       "arguments": "{",
+       "name": "get_weather"
+      },
+      "id": "c",
+      "index": 0,
+      "type": "function"
+     }
+    ],
+    []
+   ]
+  },
+  "no_index_no_id": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "x"
+      }
+     }
+    ],
+    [
+     {
+      "id": "call_x"
+     }
+    ]
+   ],
+   "steps": [
+    [],
+    [],
+    [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "x"
+      },
+      "id": "call_x",
+      "index": 0,
+      "type": "function"
+     }
+    ]
+   ]
+  },
+  "not_a_dict": {
+   "feeds": [
+    [
+     "x"
+    ]
+   ],
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "Invalid tool delta"
+    }
+   ]
+  },
+  "not_a_list": {
+   "feeds": {
+    "a": 1
+   },
+   "steps": [
+    {
+     "__error__": "ValueError",
+     "msg": "tool_calls must be an array"
+    }
+   ]
+  },
+  "null_function": {
+   "feeds": [
+    [
+     {
+      "extra_content": null,
+      "function": null,
+      "id": "a",
+      "index": 0
+     }
+    ]
+   ],
+   "steps": [
+    [],
+    {
+     "__error__": "ValueError",
+     "msg": "Tool call ended without a function name"
+    }
+   ]
+  },
+  "two_indices_out_of_order": {
+   "feeds": [
+    [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "b"
+      },
+      "id": "c1",
+      "index": 1
+     },
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "a"
+      },
+      "id": "c0",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": ""
+      },
+      "index": 0
+     },
+     {
+      "function": {
+       "arguments": ""
+      },
+      "index": 1
+     }
+    ]
+   ],
+   "steps": [
+    [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "b"
+      },
+      "id": "c1",
+      "index": 1,
+      "type": "function"
+     },
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "a"
+      },
+      "id": "c0",
+      "index": 0,
+      "type": "function"
+     }
+    ],
+    [
+     {
+      "function": {
+       "arguments": ""
+      },
+      "index": 0
+     },
+     {
+      "function": {
+       "arguments": ""
+      },
+      "index": 1
+     }
+    ],
+    []
+   ]
+  }
+ },
+ "usage": {
+  "completion_status": [
+   [
+    "incomplete",
+    {
+     "reason": "max_output_tokens"
+    }
+   ],
+   [
+    "incomplete",
+    {
+     "reason": "max_output_tokens"
+    }
+   ],
+   [
+    "incomplete",
+    {
+     "reason": "max_output_tokens"
+    }
+   ],
+   [
+    "incomplete",
+    {
+     "reason": "content_filter"
+    }
+   ],
+   [
+    "incomplete",
+    {
+     "reason": "content_filter"
+    }
+   ],
+   [
+    "incomplete",
+    {
+     "reason": "content_filter"
+    }
+   ],
+   [
+    "completed",
+    null
+   ],
+   [
+    "completed",
+    null
+   ],
+   [
+    "completed",
+    null
+   ]
+  ],
+  "completion_status_in": [
+   "length",
+   "MAX_TOKENS",
+   "max_output_tokens",
+   "content_filter",
+   "safety",
+   "recitation",
+   "stop",
+   null,
+   "other"
+  ],
+  "ensure_list": [
+   [],
+   [
+    1
+   ],
+   [
+    5
+   ],
+   [
+    {
+     "a": 1
+    }
+   ]
+  ],
+  "ensure_list_in": [
+   null,
+   [
+    1
+   ],
+   5,
+   {
+    "a": 1
+   }
+  ],
+  "extract_1": {
+   "input_tokens": 5,
+   "output_tokens": 3,
+   "output_tokens_details": {
+    "reasoning_tokens": 2
+   },
+   "total_tokens": 8
+  },
+  "extract_2": {
+   "input_tokens": 5,
+   "output_tokens": 3,
+   "total_tokens": 8
+  },
+  "extract_3": {
+   "input_tokens": 5,
+   "output_tokens": 4,
+   "total_tokens": 9
+  },
+  "extract_4": {
+   "input_tokens": 5,
+   "output_tokens": 0,
+   "total_tokens": 3
+  },
+  "extract_5": {
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "total_tokens": 0
+  },
+  "extract_6": {
+   "input_tokens": 0,
+   "output_tokens": 4,
+   "total_tokens": 4
+  },
+  "extract_7": {
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "total_tokens": 0
+  },
+  "extract_in": [
+   {
+    "completion_tokens": 3,
+    "completion_tokens_details": {
+     "accepted_prediction_tokens": 0,
+     "reasoning_tokens": 2
+    },
+    "prompt_tokens": 5,
+    "total_tokens": 8
+   },
+   {
+    "input_tokens": 5,
+    "output_tokens": 3
+   },
+   {
+    "prompt_tokens": 5,
+    "total_tokens": 9
+   },
+   {
+    "prompt_tokens": 5,
+    "total_tokens": 3
+   },
+   {},
+   {
+    "completion_tokens": null,
+    "output_tokens": 4
+   },
+   {
+    "completion_tokens_details": {
+     "reasoning_tokens": null
+    }
+   }
+  ],
+  "merge_1": {
+   "input_tokens": 5,
+   "output_tokens": 2,
+   "output_tokens_details": {
+    "reasoning_tokens": 1
+   },
+   "total_tokens": 7
+  },
+  "merge_2": {
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "total_tokens": 0
+  },
+  "merge_3": {
+   "input_tokens": 5,
+   "output_tokens": 2,
+   "total_tokens": 7
+  },
+  "merge_4": {
+   "input_tokens": 5,
+   "output_tokens": 2,
+   "total_tokens": 7
+  },
+  "merge_5": {
+   "input_tokens": 5,
+   "output_tokens": 4,
+   "total_tokens": 9
+  },
+  "merge_6": {
+   "input_tokens": 0,
+   "output_tokens": 7,
+   "total_tokens": 7
+  },
+  "merge_in": [
+   [
+    {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "total_tokens": 0
+    },
+    {
+     "completion_tokens": 2,
+     "completion_tokens_details": {
+      "reasoning_tokens": 1
+     },
+     "prompt_tokens": 5,
+     "total_tokens": 7
+    }
+   ],
+   [
+    {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "total_tokens": 0
+    },
+    {}
+   ],
+   [
+    {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "total_tokens": 0
+    },
+    {
+     "prompt_tokens": 5,
+     "total_tokens": 7
+    }
+   ],
+   [
+    {
+     "input_tokens": 5,
+     "output_tokens": 0,
+     "total_tokens": 0
+    },
+    {
+     "output_tokens": 2
+    }
+   ],
+   [
+    {
+     "input_tokens": 5,
+     "output_tokens": 2,
+     "total_tokens": 7
+    },
+    {
+     "total_tokens": 9
+    }
+   ],
+   [
+    {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "total_tokens": 0
+    },
+    {
+     "total_tokens": 7
+    }
+   ]
+  ],
+  "stop_reasons": [
+   "tool_use",
+   "tool_use",
+   "max_tokens",
+   "max_tokens",
+   "max_tokens",
+   "end_turn",
+   "end_turn",
+   "end_turn",
+   "refusal",
+   "refusal",
+   "refusal",
+   "refusal",
+   "end_turn",
+   "end_turn",
+   "end_turn",
+   "end_turn"
+  ],
+  "stop_reasons_in": [
+   "tool_calls",
+   "function_call",
+   "length",
+   "max_tokens",
+   "max_output_tokens",
+   "stop",
+   "stop_sequence",
+   "end_turn",
+   "content_filter",
+   "safety",
+   "recitation",
+   "refusal",
+   "weird",
+   null,
+   5,
+   ""
+  ]
+ },
+ "validation": {
+  "args_bad": {
+   "error": "Function arguments must be an object"
+  },
+  "args_nan": {
+   "error": "Out of range float values are not JSON compliant"
+  },
+  "args_obj": {
+   "ok": "{\"a\": [1, 2.5], \"b\": \"中文\"}"
+  },
+  "args_obj_nested": {
+   "ok": "{\"z\": {\"y\": 1}, \"a\": true, \"n\": null, \"f\": 1e+30, \"g\": 100.0, \"h\": 0.1}"
+  },
+  "args_str": {
+   "ok": "{\"a\": 1}"
+  },
+  "args_str_invalid": {
+   "error": "Function arguments must be valid JSON"
+  },
+  "args_str_nan": {
+   "error": "Function arguments must be valid JSON"
+  },
+  "args_str_not_obj": {
+   "error": "Function arguments must be an object"
+  },
+  "array_bad": {
+   "error": "tools must be an array"
+  },
+  "array_ok": {
+   "ok": [
+    1
+   ]
+  },
+  "meta_bad_google": {
+   "error": "extra_content.google must be an object"
+  },
+  "meta_bad_sig": {
+   "error": "thoughtSignature must be a string"
+  },
+  "meta_bad_type": {
+   "error": "extra_content must be an object"
+  },
+  "meta_ok": {
+   "ok": {
+    "google": {
+     "thought_signature": "sig"
+    }
+   }
+  },
+  "meta_ok_sig2": {
+   "ok": {
+    "google": {
+     "thoughtSignature": "sig"
+    },
+    "other": 1
+   }
+  },
+  "object_bad": {
+   "error": "messages must be an object"
+  },
+  "object_ok": {
+   "ok": {
+    "a": 1
+   }
+  },
+  "register": {
+   "ok": [
+    {
+     "c1": "f"
+    },
+    "Tool call IDs must be unique within the conversation"
+   ]
+  },
+  "string_bad": {
+   "error": "name must be a string"
+  },
+  "string_nonempty_blank": {
+   "error": "Tool call ID must be a non-empty string"
+  },
+  "string_nonempty_ok": {
+   "ok": " x "
+  },
+  "tool_result": {
+   "ok": [
+    {
+     "c1": "f"
+    },
+    "Tool result must reference a preceding function call; send the complete history"
+   ]
+  },
+  "tool_result_bad_id": {
+   "error": "Tool result call ID must be a non-empty string"
+  }
+ }
+}

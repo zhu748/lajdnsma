@@ -1,0 +1,213 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/keypool"
+)
+
+// fakeRuntime 用于隔离编排层，验证 HTTP 入口层的鉴权、解析与错误映射。
+type fakeRuntime struct {
+	allowUA bool
+	got     *core.Request
+	resp    *Result
+}
+
+func (f *fakeRuntime) VerifyUserAgent(*http.Request) bool { return f.allowUA }
+
+func (f *fakeRuntime) HandleAistudioChat(_ context.Context, req *core.Request, _ *http.Request) (*Result, error) {
+	f.got = req
+	if f.resp != nil {
+		return f.resp, nil
+	}
+	return &Result{StatusCode: http.StatusOK, ContentType: "application/json", Body: []byte(`{"ok":true}`)}, nil
+}
+
+func (f *fakeRuntime) HandleVertexChat(_ context.Context, req *core.Request, _ *http.Request) (*Result, error) {
+	f.got = req
+	return &Result{StatusCode: http.StatusOK, ContentType: "application/json", Body: []byte(`{"vertex":true}`)}, nil
+}
+
+func (f *fakeRuntime) HandleResponsesRequest(_ context.Context, _ map[string]any, _ *http.Request) (*Result, error) {
+	return &Result{StatusCode: http.StatusOK, ContentType: "application/json", Body: []byte(`{"responses":true}`)}, nil
+}
+
+func (f *fakeRuntime) HandleClaudeMessagesRequest(_ context.Context, _ map[string]any, _ *http.Request) (*Result, error) {
+	return &Result{StatusCode: http.StatusOK, ContentType: "application/json", Body: []byte(`{"claude":true}`)}, nil
+}
+
+func newTestHandler(t *testing.T, rt *fakeRuntime) *Handler {
+	t.Helper()
+	s := config.Get()
+	s.Password = "secret"
+	s.PublicMode = false
+	s.WhitelistModels = nil
+	s.BlockedModels = nil
+	pool := keypool.New()
+	return New(Deps{
+		Config:  func() *config.Settings { return s },
+		Keys:    pool,
+		Runtime: rt,
+	})
+}
+
+func doRequest(h http.HandlerFunc, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	return rec
+}
+
+func TestChatCompletionsRequiresPassword(t *testing.T) {
+	rt := &fakeRuntime{allowUA: true}
+	h := newTestHandler(t, rt)
+	body := `{"model":"gemini-2.0-flash","messages":[{"role":"user","content":"hi"}]}`
+
+	rec := doRequest(h.ChatCompletions, http.MethodPost, "/v1/chat/completions", body, nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	var payload map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &payload)
+	if payload["detail"] != "Unauthorized: Invalid token" {
+		t.Fatalf("detail = %v", payload["detail"])
+	}
+
+	rec = doRequest(h.ChatCompletions, http.MethodPost, "/v1/chat/completions", body, map[string]string{"Authorization": "Bearer secret"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if rt.got == nil || rt.got.Model != "gemini-2.0-flash" {
+		t.Fatalf("request not parsed: %+v", rt.got)
+	}
+}
+
+func TestChatCompletionsRejectsUnknownUserAgent(t *testing.T) {
+	rt := &fakeRuntime{allowUA: false}
+	h := newTestHandler(t, rt)
+	body := `{"model":"m","messages":[]}`
+	rec := doRequest(h.ChatCompletions, http.MethodPost, "/v1/chat/completions", body, map[string]string{"Authorization": "Bearer secret"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+}
+
+func TestChatCompletionsValidation(t *testing.T) {
+	h := newTestHandler(t, &fakeRuntime{allowUA: true})
+	rec := doRequest(h.ChatCompletions, http.MethodPost, "/v1/chat/completions", `{"messages":[]}`,
+		map[string]string{"Authorization": "Bearer secret"})
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 (%s)", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Detail []map[string]any `json:"detail"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("bad json: %v", err)
+	}
+	if len(payload.Detail) != 1 || payload.Detail[0]["type"] != "missing" {
+		t.Fatalf("detail = %+v", payload.Detail)
+	}
+}
+
+func TestGeminiGeneratePathParsing(t *testing.T) {
+	rt := &fakeRuntime{allowUA: true}
+	h := newTestHandler(t, rt)
+	auth := map[string]string{"Authorization": "Bearer secret"}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.0-flash:generateContent", strings.NewReader(`{"contents":[]}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	req.SetPathValue("api_version", "v1beta")
+	req.SetPathValue("model_and_responseType", "gemini-2.0-flash:generateContent")
+	rec := httptest.NewRecorder()
+	h.GeminiGenerate(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if rt.got == nil || !rt.got.IsGemini() || rt.got.Model != "gemini-2.0-flash" || rt.got.Stream {
+		t.Fatalf("gemini request = %+v", rt.got)
+	}
+
+	// 版本非法
+	req = httptest.NewRequest(http.MethodPost, "/v2/models/m:generateContent", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	req.SetPathValue("api_version", "v2")
+	req.SetPathValue("model_and_responseType", "m:generateContent")
+	rec = httptest.NewRecorder()
+	h.GeminiGenerate(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "无效的 Gemini API 版本") {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 动作非法
+	req = httptest.NewRequest(http.MethodPost, "/v1beta/models/m:countTokens", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	req.SetPathValue("api_version", "v1beta")
+	req.SetPathValue("model_and_responseType", "m:countTokens")
+	rec = httptest.NewRecorder()
+	h.GeminiGenerate(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "无效的请求路径") {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// models/ 前缀会被去掉
+	model, action, ok := splitModelAction("models/gemini-2.5-pro:streamGenerateContent")
+	if !ok || model != "gemini-2.5-pro" || action != "streamGenerateContent" {
+		t.Fatalf("split = %q %q %v", model, action, ok)
+	}
+	_ = auth
+}
+
+func TestModelsListShapes(t *testing.T) {
+	h := newTestHandler(t, &fakeRuntime{allowUA: true})
+	available := []string{"gemini-2.0-flash", "gemini-2.5-pro", "text-embedding-004"}
+
+	payload := BuildAistudioModelList(available, nil, []string{"text-embedding-004"})
+	data, _ := payload["data"].([]map[string]any)
+	if len(data) != 2 {
+		t.Fatalf("len(data) = %d", len(data))
+	}
+	if data[0]["created"] != 1678888888 || data[0]["owned_by"] != "organization-owner" {
+		t.Fatalf("entry = %+v", data[0])
+	}
+
+	whitelisted := BuildAistudioModelList(available, []string{"gemini-2.5-pro"}, nil)
+	data, _ = whitelisted["data"].([]map[string]any)
+	if len(data) != 1 || data[0]["id"] != "gemini-2.5-pro" {
+		t.Fatalf("whitelist filter = %+v", data)
+	}
+
+	claude := buildClaudeModelList(available, nil, nil, map[string]any{"claude-3-5-sonnet": "gemini-2.5-pro", "wild*": "gemini-2.0-flash"}, "")
+	cdata, _ := claude["data"].([]map[string]any)
+	if len(cdata) != 1 || cdata[0]["id"] != "claude-3-5-sonnet" || cdata[0]["type"] != "model" {
+		t.Fatalf("claude list = %+v", cdata)
+	}
+	if claude["has_more"] != false || claude["first_id"] != "claude-3-5-sonnet" {
+		t.Fatalf("claude payload = %+v", claude)
+	}
+	_ = h
+}
+
+func TestEmbeddingsRequiresKey(t *testing.T) {
+	rt := &fakeRuntime{allowUA: true}
+	h := newTestHandler(t, rt)
+	rec := doRequest(h.Embeddings, http.MethodPost, "/v1/embeddings", `{"input":"hi","model":"text-embedding-004"}`,
+		map[string]string{"Authorization": "Bearer secret"})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Service is still initializing") {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
