@@ -8,7 +8,6 @@ import (
 	"os"
 
 	"lajdnsma-go/internal/core"
-	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/handlers"
 	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/logging"
@@ -19,7 +18,7 @@ import (
 // NewRuntime 构造编排层 Runtime（对应 init_router 的装配结果），
 // 并包装成 handlers.Runtime，避免 handlers 直接依赖 orchestrator。
 func NewRuntime(application *App) handlers.Runtime {
-	rt := orchestrator.NewRuntime(application.Keys, application.Cache, application.Active, gemini.GetAvailableModels)
+	rt := orchestrator.NewRuntime(application.Keys, application.Cache, application.Active, nil)
 	return &chatRuntime{rt: rt}
 }
 

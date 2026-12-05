@@ -8,6 +8,7 @@ import (
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/protocol/openai"
 )
 
@@ -144,13 +145,13 @@ func withSettings(t *testing.T, fn func(s *config.Settings)) {
 
 func withAvailableModels(t *testing.T, models ...string) {
 	t.Helper()
-	prev := AvailableModels
-	AvailableModels = func() []string { return models }
-	t.Cleanup(func() { AvailableModels = prev })
+	prev := gemini.GetAvailableModels()
+	gemini.SetAvailableModels(models)
+	t.Cleanup(func() { gemini.SetAvailableModels(prev) })
 }
 
-// gemini 构造一个 Gemini 流式分片 / 完整响应。
-func gemini(parts []any, finish string, usage map[string]any) *core.GeminiResponse {
+// geminiResponse 构造一个 Gemini 流式分片 / 完整响应。
+func geminiResponse(parts []any, finish string, usage map[string]any) *core.GeminiResponse {
 	data := map[string]any{}
 	if len(parts) > 0 || finish != "" {
 		candidate := map[string]any{}
@@ -560,39 +561,26 @@ func TestResolveModelAlias(t *testing.T) {
 	wantString(t, req.Model, "gemini-2.5-pro", "mapped model")
 }
 
-func TestFnmatchCase(t *testing.T) {
-	cases := []struct {
-		name, pattern string
-		want          bool
-	}{
-		{"gpt-4o", "gpt-*", true},
-		{"gpt-4o", "gpt-?o", true},
-		{"gpt-4o-mini", "gpt-?o", false},
-		{"GPT-4", "gpt-*", false},
-		{"a-b", "[abc]-*", true},
-		{"d-b", "[abc]-*", false},
-		{"x", "[!abc]", true},
-		{"a", "[!abc]", false},
-		{"*", "*", true},
-		{"file.txt", "*.txt", true},
-		{"[x]", "[[]x]", true},
-		{"a]b", "a]b", true},
-		{"a.b", "a?b", true},
-	}
-	for _, c := range cases {
-		if got := fnmatchCase(c.name, c.pattern); got != c.want {
-			t.Errorf("fnmatchCase(%q, %q) = %v, want %v", c.name, c.pattern, got, c.want)
+func TestResponsesAliasUsesDeclaredOrder(t *testing.T) {
+	t.Setenv("RESPONSES_MODEL_ALIASES", `{"gpt-*":"gemini-2.5-flash","gpt-4*":"gemini-2.5-pro","gpt-4o":"gemini-3-pro"}`)
+	previous := config.Get()
+	t.Cleanup(func() { config.Set(previous) })
+	config.Set(config.Load())
+	withAvailableModels(t, "gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-pro")
+
+	for _, vertexEnabled := range []bool{false, true} {
+		config.Update(func(s *config.Settings) { s.EnableVertex = vertexEnabled })
+		for model, want := range map[string]string{"gpt-4-mini": "gemini-2.5-flash", "gpt-4o": "gemini-3-pro"} {
+			req, err := ConvertRequest(t.Context(), map[string]any{"model": model, "input": "hello"})
+			if err != nil || req.Model != want {
+				t.Errorf("Vertex=%t model=%s: request = %+v, error = %v, want %s", vertexEnabled, model, req, err, want)
+			}
 		}
 	}
-	wantString(t, selectAliasModel("gpt-4o", map[string]any{"gpt-4*": "a", "gpt-*": "b", "gpt-4o": "c"}), "c", "exact alias wins")
-	wantString(t, selectAliasModel("gpt-4o", map[string]any{"gpt-4*": "a", "gpt-*": "b"}), "a", "first matching wildcard (sorted)")
-	wantString(t, selectAliasModel("gpt-4o", map[string]any{"claude*": "a"}), "", "no match")
 }
 
-// ---------- FromGemini ----------
-
 func TestFromGeminiTextAndThinking(t *testing.T) {
-	rc := gemini([]any{
+	rc := geminiResponse([]any{
 		map[string]any{"text": "Let me think", "thought": true},
 		map[string]any{"text": "Hello"},
 	}, "STOP", map[string]any{"promptTokenCount": 3, "candidatesTokenCount": 4, "totalTokenCount": 7, "thoughtsTokenCount": 2})
@@ -655,7 +643,7 @@ func TestFromGeminiTextAndThinking(t *testing.T) {
 }
 
 func TestFromGeminiFunctionCallAndEcho(t *testing.T) {
-	rc := gemini([]any{map[string]any{"functionCall": map[string]any{"name": "get_weather", "args": map[string]any{"city": "Paris"}}}}, "STOP", nil)
+	rc := geminiResponse([]any{map[string]any{"functionCall": map[string]any{"name": "get_weather", "args": map[string]any{"city": "Paris"}}}}, "STOP", nil)
 	payload := map[string]any{
 		"instructions":         "Be brief",
 		"metadata":             map[string]any{"a": "b"},
@@ -711,22 +699,22 @@ func TestFromGeminiFunctionCallAndEcho(t *testing.T) {
 }
 
 func TestFromGeminiIncompleteAndEmpty(t *testing.T) {
-	out := testFromGemini(gemini([]any{map[string]any{"text": "Truncated"}}, "MAX_TOKENS", nil), "m")
+	out := testFromGemini(geminiResponse([]any{map[string]any{"text": "Truncated"}}, "MAX_TOKENS", nil), "m")
 	wantString(t, out["status"], "incomplete", "status")
 	wantString(t, jsonOf(t, out["incomplete_details"]), `{"reason":"max_output_tokens"}`, "incomplete_details")
 	wantString(t, sub(t, out, "output", "0", "status"), "incomplete", "output[0].status")
 
-	out = testFromGemini(gemini([]any{map[string]any{"text": "x"}}, "SAFETY", nil), "m")
+	out = testFromGemini(geminiResponse([]any{map[string]any{"text": "x"}}, "SAFETY", nil), "m")
 	wantString(t, out["status"], "incomplete", "status")
 	wantString(t, jsonOf(t, out["incomplete_details"]), `{"reason":"content_filter"}`, "incomplete_details")
 
 	// 空响应：没有 message 项，输出为空列表。
-	out = testFromGemini(gemini(nil, "", nil), "m")
+	out = testFromGemini(geminiResponse(nil, "", nil), "m")
 	wantString(t, jsonOf(t, out["output"]), `[]`, "output")
 	wantString(t, out["status"], "completed", "status")
 
 	// model 为空时沿用响应自身的模型名。
-	out = testFromGemini(gemini([]any{map[string]any{"text": "x"}}, "STOP", nil), "")
+	out = testFromGemini(geminiResponse([]any{map[string]any{"text": "x"}}, "STOP", nil), "")
 	wantString(t, out["model"], "gemini", "model")
 }
 
@@ -767,10 +755,10 @@ func TestStreamEncoderEventOrder(t *testing.T) {
 	if e.Finished() {
 		t.Fatal("stream must not be finished after Start")
 	}
-	sb.WriteString(e.Encode(gemini([]any{map[string]any{"text": "Let me", "thought": true}}, "", nil)))
-	sb.WriteString(e.Encode(gemini([]any{map[string]any{"text": " think", "thought": true}}, "", nil)))
-	sb.WriteString(e.Encode(gemini([]any{map[string]any{"text": "Hello"}}, "", nil)))
-	sb.WriteString(e.Finish(gemini(nil, "STOP", map[string]any{"promptTokenCount": 3, "candidatesTokenCount": 4, "totalTokenCount": 7})))
+	sb.WriteString(e.Encode(geminiResponse([]any{map[string]any{"text": "Let me", "thought": true}}, "", nil)))
+	sb.WriteString(e.Encode(geminiResponse([]any{map[string]any{"text": " think", "thought": true}}, "", nil)))
+	sb.WriteString(e.Encode(geminiResponse([]any{map[string]any{"text": "Hello"}}, "", nil)))
+	sb.WriteString(e.Finish(geminiResponse(nil, "STOP", map[string]any{"promptTokenCount": 3, "candidatesTokenCount": 4, "totalTokenCount": 7})))
 
 	events := parseSSE(t, sb.String())
 	want := []string{
@@ -872,7 +860,7 @@ func TestStreamEncoderEventOrder(t *testing.T) {
 	wantString(t, jsonOf(t, events[15].data["usage"]), `{"input_tokens":3,"output_tokens":4,"total_tokens":7}`, "completed usage")
 
 	// 终止之后不再输出。
-	if !e.Finished() || e.Encode(gemini([]any{map[string]any{"text": "late"}}, "", nil)) != "" || e.Finish(nil) != "" || e.Error("x", 500) != "" {
+	if !e.Finished() || e.Encode(geminiResponse([]any{map[string]any{"text": "late"}}, "", nil)) != "" || e.Finish(nil) != "" || e.Error("x", 500) != "" {
 		t.Fatal("encoder must be inert after response.completed")
 	}
 }
@@ -880,8 +868,8 @@ func TestStreamEncoderEventOrder(t *testing.T) {
 func TestStreamEncoderToolCall(t *testing.T) {
 	e := NewStreamEncoderContext(context.Background(), "gemini-2.5-flash")
 	var sb strings.Builder
-	sb.WriteString(e.Encode(gemini([]any{map[string]any{"functionCall": map[string]any{"name": "get_weather", "args": map[string]any{"city": "Paris"}}}}, "", nil)))
-	sb.WriteString(e.Finish(gemini(nil, "STOP", map[string]any{"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7})))
+	sb.WriteString(e.Encode(geminiResponse([]any{map[string]any{"functionCall": map[string]any{"name": "get_weather", "args": map[string]any{"city": "Paris"}}}}, "", nil)))
+	sb.WriteString(e.Finish(geminiResponse(nil, "STOP", map[string]any{"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7})))
 	events := parseSSE(t, sb.String())
 
 	want := []string{
@@ -936,7 +924,7 @@ func TestStreamEncoderToolCall(t *testing.T) {
 func TestStreamEncoderEmptyAndIncomplete(t *testing.T) {
 	// 没有任何输出项就以 finish_reason 结束：补一个空的 message 项。
 	e := NewStreamEncoder("m")
-	events := parseSSE(t, e.Finish(gemini(nil, "STOP", nil)))
+	events := parseSSE(t, e.Finish(geminiResponse(nil, "STOP", nil)))
 	want := []string{
 		EventResponseCreated,
 		EventResponseInProgress,
@@ -957,7 +945,7 @@ func TestStreamEncoderEmptyAndIncomplete(t *testing.T) {
 
 	// MAX_TOKENS → response.incomplete。
 	e = NewStreamEncoder("m")
-	events = parseSSE(t, e.Finish(gemini([]any{map[string]any{"text": "Trunc"}}, "MAX_TOKENS", nil)))
+	events = parseSSE(t, e.Finish(geminiResponse([]any{map[string]any{"text": "Trunc"}}, "MAX_TOKENS", nil)))
 	if got := eventNames(events); strings.Join(got, ",") != "response.created,response.in_progress,response.output_item.added,response.content_part.added,response.output_text.delta,response.output_text.done,response.content_part.done,response.output_item.done,response.incomplete" {
 		t.Fatalf("event order = %v", got)
 	}
@@ -977,7 +965,7 @@ func TestStreamEncoderFailed(t *testing.T) {
 	// 上流在没有 finish_reason 的情况下结束 → incomplete_stream 错误 → response.failed。
 	e := NewStreamEncoder("m")
 	var sb strings.Builder
-	sb.WriteString(e.Encode(gemini([]any{map[string]any{"text": "Hi"}}, "", nil)))
+	sb.WriteString(e.Encode(geminiResponse([]any{map[string]any{"text": "Hi"}}, "", nil)))
 	sb.WriteString(e.Finish(nil))
 	events := parseSSE(t, sb.String())
 	want := []string{
@@ -1022,9 +1010,9 @@ func TestStreamEncoderFailed(t *testing.T) {
 	// 上游在流中返回 error 分片：透传 error 对象后终止。
 	e = NewStreamEncoder("m")
 	sb.Reset()
-	sb.WriteString(e.Encode(gemini([]any{map[string]any{"text": "Hi"}}, "", nil)))
+	sb.WriteString(e.Encode(geminiResponse([]any{map[string]any{"text": "Hi"}}, "", nil)))
 	sb.WriteString(e.Encode(core.WrapGemini(map[string]any{"error": map[string]any{"message": "Quota exceeded", "code": 429, "type": "rate_limit_exceeded"}})))
-	sb.WriteString(e.Encode(gemini([]any{map[string]any{"text": "late"}}, "", nil)))
+	sb.WriteString(e.Encode(geminiResponse([]any{map[string]any{"text": "late"}}, "", nil)))
 	events = parseSSE(t, sb.String())
 	if got := eventNames(events); strings.Join(got, ",") != "response.created,response.in_progress,response.output_item.added,response.content_part.added,response.output_text.delta,response.failed" {
 		t.Fatalf("event order = %v", got)
@@ -1042,7 +1030,7 @@ func TestStreamEncoderFailed(t *testing.T) {
 func TestStreamEncoderTextAndFinishInOneChunk(t *testing.T) {
 	// 常见的最后一块：正文 + finishReason + usage 一起到达。
 	e := NewStreamEncoder("m")
-	events := parseSSE(t, e.Finish(gemini([]any{map[string]any{"text": "Hi"}}, "STOP", map[string]any{"promptTokenCount": 1, "candidatesTokenCount": 1, "totalTokenCount": 2})))
+	events := parseSSE(t, e.Finish(geminiResponse([]any{map[string]any{"text": "Hi"}}, "STOP", map[string]any{"promptTokenCount": 1, "candidatesTokenCount": 1, "totalTokenCount": 2})))
 	want := []string{
 		EventResponseCreated,
 		EventResponseInProgress,

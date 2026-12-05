@@ -26,7 +26,7 @@ func TestStandaloneVertexHTTP(t *testing.T) {
 	t.Cleanup(m.Close)
 	key := newExpressClient(m.Config(), "synthetic-express-key").key
 	calls := 0
-	m.clients.get(key, func() *http.Client {
+	_, release := m.clients.acquire(key, func() *http.Client {
 		return &http.Client{Transport: vertexTestTransport(func(r *http.Request) (*http.Response, error) {
 			calls++
 			body, err := io.ReadAll(r.Body)
@@ -44,7 +44,8 @@ func TestStandaloneVertexHTTP(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
 				`{"candidates":[{"content":{"role":"model","parts":[{"text":"local Vertex response"}]},"finishReason":"STOP"}]}`))}, nil
 		})}
-	}, nil)
+	})
+	release()
 	h := m.Handler()
 
 	const chatBody = `{"model":"[EXPRESS] gemini-2.5-flash","top_p":"0.8","messages":[{"role":"user","content":"hi"}]}`

@@ -8,6 +8,7 @@ import (
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/messages"
 )
@@ -56,18 +57,15 @@ func (rt *Runtime) processStreamRequest(ctx context.Context, req *core.Request, 
 // newStreamResult 建立管道流：生成器在独立 goroutine 里写，Stream.Close 取消上游请求。
 // targetFor 为 nil 时使用 chatTarget（聊天补全的原始 SSE）。
 func (rt *Runtime) newStreamResult(ctx context.Context, req *core.Request, cacheKey string, targetFor func(io.Writer, bool) streamTarget) *ChatResult {
-	streamCtx, cancel := context.WithCancel(ctx)
-	reader, writer := io.Pipe()
-	go func() {
-		defer writer.Close()
-		isGemini := req.IsGemini()
-		factory := targetFor
-		if factory == nil {
-			factory = chatTarget
-		}
-		rt.runStreamGenerator(streamCtx, req, cacheKey, isGemini, factory(writer, isGemini))
-	}()
-	return &ChatResult{StatusCode: 200, ContentType: "text/event-stream", Stream: newPipeStream(reader, cancel)}
+	if targetFor == nil {
+		targetFor = chatTarget
+	}
+	isGemini := req.IsGemini()
+	stream := httpx.PipeStream(ctx, func(streamCtx context.Context, writer io.Writer) error {
+		rt.runStreamGenerator(streamCtx, req, cacheKey, isGemini, targetFor(writer, isGemini))
+		return nil
+	}, nil)
+	return &ChatResult{StatusCode: 200, ContentType: "text/event-stream", Stream: stream}
 }
 
 // runStreamGenerator 对应 stream_handlers.stream_response_generator。
@@ -82,7 +80,9 @@ func (rt *Runtime) runStreamGenerator(ctx context.Context, req *core.Request, ca
 	} else {
 		rt.generateNativeStreamResponse(ctx, req, cacheKey, isGemini, target)
 	}
-	_ = target.onDone()
+	if ctx.Err() == nil {
+		_ = target.onDone()
+	}
 }
 
 // errorChunk 构造中途失败的 SSE 分片（对应 {"error": {...}}）。

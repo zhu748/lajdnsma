@@ -66,7 +66,7 @@ func createOpenAIErrorResponse(statusCode int, message, errorType string) map[st
 }
 
 // createGenerationConfig 对应 create_generation_config。
-func createGenerationConfig(request *core.ChatCompletionRequest) (map[string]any, error) {
+func createGenerationConfig(ctx context.Context, request *core.ChatCompletionRequest) (map[string]any, error) {
 	generationConfig := map[string]any{}
 	if request.Temperature != nil {
 		generationConfig["temperature"] = *request.Temperature
@@ -102,7 +102,7 @@ func createGenerationConfig(request *core.ChatCompletionRequest) (map[string]any
 		generationConfig["candidate_count"] = *request.N
 	}
 
-	_, safetyList := config.SafetySettings()
+	_, safetyList := config.SafetySettingsForMode(config.CurrentGenerationSettings(ctx).SafetyMode)
 	if len(safetyList) > 0 {
 		settings := make([]any, 0, len(safetyList))
 		for _, entry := range safetyList {
@@ -298,7 +298,7 @@ func (m *Manager) geminiFakeStreamGenerator(ctx context.Context, writer io.Write
 	infoLog(ctx, fmt.Sprintf("准备 Gemini 伪流式请求：模型=%s，上游模型=%s", request.Model, modelForAPICall))
 	responseID := stealth.GenOpenAIChunkID()
 	createdTS := time.Now().Unix()
-	interval := m.Config().FakeStreamingInterval
+	interval := m.requestConfig(ctx).FakeStreamingInterval
 
 	rawResponse, err := runTaskWithKeepalive(ctx, writer, keepaliveOptions{
 		ResponseID:      responseID,
@@ -391,7 +391,7 @@ func vertexTrailingModelPrefill(promptList []map[string]any) (string, string, bo
 // applyVertexPrefillFix 对应 _apply_vertex_prefill_fix：
 // 应用 Vertex 路径的 prefill / model-turn 结尾兼容补丁。
 func (m *Manager) applyVertexPrefillFix(ctx context.Context, prompt promptResult, modelToCall string) (promptResult, string, bool) {
-	cfg := m.Config()
+	cfg := m.requestConfig(ctx)
 	if !cfg.PrefillFix {
 		return prompt, "", false
 	}
@@ -502,7 +502,7 @@ func (m *Manager) executeGeminiCall(ctx context.Context, client *vertexClient, m
 	}
 	actualPrompt, prefillEcho, prefillApplied := m.applyVertexPrefillFix(ctx, rawPrompt, modelToCall)
 
-	flags := parseModelRequest(request.Model)
+	flags := ParseModelRequest(request.Model)
 	finalThinkingConfig := core.AsMap(genConfig["thinking_config"])
 	thinkingSource := gemini.DetermineThinkingSource(
 		ctx, modelToCall, finalThinkingConfig, sanitizedBudget,
@@ -519,7 +519,7 @@ func (m *Manager) executeGeminiCall(ctx context.Context, client *vertexClient, m
 
 	infoLog(ctx, fmt.Sprintf("开始 Gemini 请求：上游模型=%s，请求模型=%s", modelToCall, request.Model))
 
-	fakeStreamingEnabled := m.Config().FakeStreaming
+	fakeStreamingEnabled := m.requestConfig(ctx).FakeStreaming
 	debugLog(ctx, fmt.Sprintf("模型 %s 的伪流式开关：%s", request.Model, pyBool(fakeStreamingEnabled)))
 
 	body := buildGenerateContentRequest(actualPrompt.Value(), genConfig)

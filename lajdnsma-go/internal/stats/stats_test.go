@@ -291,3 +291,19 @@ func TestRoundPy2MatchesCPython(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboundWindowTracksConfiguredLimitAbove120(t *testing.T) {
+	m := NewManager()
+	const limit = 150
+	for i := range limit {
+		if got := m.AdmitOutbound("key", limit, 1000); got != OutboundAllowed {
+			t.Fatalf("request %d was refused with %v", i+1, got)
+		}
+	}
+	if got := m.AdmitOutbound("key", limit, 1000); got != OutboundMinuteLimit {
+		t.Fatalf("admission after %d requests returned %v", limit, got)
+	}
+	if got := m.CallsLastMinuteForKey("key"); got != limit {
+		t.Fatalf("recorded %d requests, want %d", got, limit)
+	}
+}

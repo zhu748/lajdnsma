@@ -31,6 +31,31 @@ func TestNextDaily(t *testing.T) {
 	}
 }
 
+func TestNextDailyAcrossDaylightSavingTransitions(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range []time.Time{
+		time.Date(2026, time.March, 7, 16, 0, 0, 0, loc),
+		time.Date(2026, time.October, 31, 16, 0, 0, 0, loc),
+	} {
+		tomorrow := day.AddDate(0, 0, 1)
+		want := time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 15, 0, 0, 0, loc)
+		if got := nextDaily(day, 15, 0); !got.Equal(want) {
+			t.Errorf("next reset after %v = %v, want %v", day, got, want)
+		}
+	}
+}
+
+func TestCanceledSchedulerSkipsReadyJob(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	New(Jobs{}).run(ctx, "ready_job", func(context.Context) {
+		t.Error("scheduler started a new job after cancellation")
+	})
+}
+
 func fire(ch chan struct{}) func(context.Context) {
 	return func(context.Context) {
 		select {

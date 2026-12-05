@@ -5,6 +5,7 @@
 package vertex
 
 import (
+	"container/list"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -15,7 +16,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"hash/fnv"
 	"net/http"
 	"net/url"
 	"strings"
@@ -84,6 +84,7 @@ type credentialIdentity struct {
 	Subject      string
 	QuotaProject string
 	Pointer      string
+	PrivateKey   [sha256.Size]byte
 }
 
 // Credential 对应 google.oauth2.service_account.Credentials 的最小等价实现。
@@ -97,10 +98,10 @@ type Credential struct {
 	Scopes         []string
 	Source         string
 
-	mu     sync.Mutex
-	key    *rsa.PrivateKey
-	token  string
-	expiry time.Time
+	mu           sync.Mutex
+	key          *rsa.PrivateKey
+	identityOnce sync.Once
+	identityData credentialIdentity
 }
 
 // privateKey 惰性解析 PEM 私钥并缓存（对应 from_service_account_info 的签名器构造）。
@@ -120,19 +121,24 @@ func (c *Credential) privateKey() (*rsa.PrivateKey, error) {
 
 // identity 对应 credential_identity(credentials)。
 func (c *Credential) identity() credentialIdentity {
-	id := credentialIdentity{
-		ProjectID:    c.ProjectID,
-		Email:        c.ClientEmail,
-		KeyID:        c.PrivateKeyID,
-		TokenURI:     c.TokenURI,
-		Scopes:       strings.Join(c.Scopes, "\x00"),
-		QuotaProject: c.QuotaProjectID,
+	if c == nil {
+		return credentialIdentity{}
 	}
-	if id.Email == "" && id.KeyID == "" {
-		// Python 用 id(credentials) 兜底，保证不同实例不会被当成同一 principal。
-		id.Pointer = fmt.Sprintf("%p", c)
-	}
-	return id
+	c.identityOnce.Do(func() {
+		c.identityData = credentialIdentity{
+			ProjectID:    c.ProjectID,
+			Email:        c.ClientEmail,
+			KeyID:        c.PrivateKeyID,
+			TokenURI:     c.TokenURI,
+			Scopes:       strings.Join(c.Scopes, "\x00"),
+			QuotaProject: c.QuotaProjectID,
+			PrivateKey:   sha256.Sum256([]byte(c.PrivateKeyPEM)),
+		}
+		if c.identityData.Email == "" && c.identityData.KeyID == "" {
+			c.identityData.Pointer = fmt.Sprintf("%p", c)
+		}
+	})
+	return c.identityData
 }
 
 // parsePrivateKey 解析 PEM 私钥，支持 PKCS#8 与 PKCS#1 两种封装。
@@ -252,116 +258,115 @@ func (c *Credential) refresh(ctx context.Context) (string, time.Time, error) {
 	return resp.AccessToken, expiry, nil
 }
 
-// tokenCacheEntry 对应 _TOKEN_CACHE 的 value：(token, valid_until, expiry)。
 type tokenCacheEntry struct {
+	identity   credentialIdentity
 	token      string
 	validUntil time.Time
-	expiry     time.Time
-	hasExpiry  bool
 }
 
-var (
-	tokenCacheMu    sync.Mutex
-	tokenCache      = map[credentialIdentity]*tokenCacheEntry{}
-	tokenCacheOrder []credentialIdentity
-	// tokenRefreshLocks 对应 _TOKEN_REFRESH_LOCKS（32 条带状锁）。
-	tokenRefreshLocks [32]sync.Mutex
-)
-
-// identityHash 把 identity 映射到带状锁下标。
-func identityHash(id credentialIdentity) uint32 {
-	h := fnv.New32a()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
-		id.ProjectID, id.Email, id.KeyID, id.TokenURI, id.Scopes, id.Subject, id.QuotaProject, id.Pointer)
-	return h.Sum32()
+var tokenCache = struct {
+	sync.Mutex
+	entries map[credentialIdentity]*list.Element
+	order   list.List
+	pending map[credentialIdentity]chan struct{}
+}{
+	entries: make(map[credentialIdentity]*list.Element),
+	pending: make(map[credentialIdentity]chan struct{}),
 }
 
-// clearTokenCache 对应 credentials_manager.clear_token_cache。
 func clearTokenCache() {
-	tokenCacheMu.Lock()
-	defer tokenCacheMu.Unlock()
-	tokenCache = map[credentialIdentity]*tokenCacheEntry{}
-	tokenCacheOrder = nil
+	tokenCache.Lock()
+	defer tokenCache.Unlock()
+	clear(tokenCache.entries)
+	tokenCache.order.Init()
+	for _, done := range tokenCache.pending {
+		close(done)
+	}
+	clear(tokenCache.pending)
 }
 
-// tokenCacheGet 读取缓存并模拟 OrderedDict.move_to_end。
-func tokenCacheGet(id credentialIdentity) (*tokenCacheEntry, bool) {
-	tokenCacheMu.Lock()
-	defer tokenCacheMu.Unlock()
-	entry, ok := tokenCache[id]
-	if !ok {
-		return nil, false
-	}
-	for i, key := range tokenCacheOrder {
-		if key == id {
-			tokenCacheOrder = append(append(tokenCacheOrder[:i:i], tokenCacheOrder[i+1:]...), id)
-			break
-		}
-	}
-	return entry, true
-}
-
-// tokenCachePut 写入缓存，并按 _MAX_CACHED_TOKENS 淘汰最旧条目。
-func tokenCachePut(id credentialIdentity, entry *tokenCacheEntry) {
-	tokenCacheMu.Lock()
-	defer tokenCacheMu.Unlock()
-	if _, exists := tokenCache[id]; !exists {
-		tokenCacheOrder = append(tokenCacheOrder, id)
-	}
-	tokenCache[id] = entry
-	for len(tokenCacheOrder) > maxCachedTokens {
-		oldest := tokenCacheOrder[0]
-		tokenCacheOrder = tokenCacheOrder[1:]
-		delete(tokenCache, oldest)
-	}
-}
-
-// refreshAuth 对应 credentials_manager._refresh_auth：只复用同一 principal 的令牌，
-// 并在同一并发组内只刷新一次。
+// refreshAuth reuses the service account's current token.
 func refreshAuth(ctx context.Context, credential *Credential) (string, error) {
 	return refreshAuthAfter(ctx, credential, "")
 }
 
 // refreshAuthAfter reuses a token refreshed by another request, but never
-// returns the token that the upstream just rejected.
+// returns a cached token that the upstream just rejected.
 func refreshAuthAfter(ctx context.Context, credential *Credential, rejectedToken string) (string, error) {
 	if credential == nil {
 		return "", nil
 	}
 	id := credential.identity()
-	lock := &tokenRefreshLocks[identityHash(id)%uint32(len(tokenRefreshLocks))]
-	lock.Lock()
-	defer lock.Unlock()
-
-	if cached, ok := tokenCacheGet(id); ok && cached.token != rejectedToken && time.Now().Before(cached.validUntil) {
-		credential.mu.Lock()
-		credential.token = cached.token
-		if cached.hasExpiry {
-			credential.expiry = cached.expiry
+	for ctx.Err() == nil {
+		tokenCache.Lock()
+		if element := tokenCache.entries[id]; element != nil {
+			entry := element.Value.(tokenCacheEntry)
+			if entry.token != rejectedToken && time.Now().Before(entry.validUntil) {
+				tokenCache.order.MoveToBack(element)
+				tokenCache.Unlock()
+				return entry.token, nil
+			}
+			delete(tokenCache.entries, id)
+			tokenCache.order.Remove(element)
 		}
-		credential.mu.Unlock()
-		return cached.token, nil
+		if done := tokenCache.pending[id]; done != nil {
+			tokenCache.Unlock()
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+
+		done := make(chan struct{})
+		tokenCache.pending[id] = done
+		tokenCache.Unlock()
+
+		return exchangeVertexToken(ctx, credential, id, done)
+	}
+	return "", ctx.Err()
+}
+
+func exchangeVertexToken(ctx context.Context, credential *Credential, id credentialIdentity, done chan struct{}) (token string, err error) {
+	var expiry time.Time
+	defer func() { finishTokenRefresh(id, done, token, expiry) }()
+	token, expiry, err = credential.refresh(ctx)
+	if err != nil && ctx.Err() == nil {
+		errorLog(ctx, fmt.Sprintf("GCP 认证令牌刷新失败：%v", err))
+	}
+	return token, err
+}
+
+func finishTokenRefresh(id credentialIdentity, done chan struct{}, token string, expiry time.Time) {
+	tokenCache.Lock()
+	defer tokenCache.Unlock()
+	if tokenCache.pending[id] != done {
+		// The token cache was reset while this exchange was in flight.
+		return
+	}
+	delete(tokenCache.pending, id)
+	close(done)
+	if token == "" {
+		return
 	}
 
-	token, expiry, err := credential.refresh(ctx)
-	if err != nil {
-		errorLog(ctx, fmt.Sprintf("GCP 认证令牌刷新失败：%v", err))
-		return "", err
-	}
-	if token == "" {
-		return "", nil
-	}
 	validUntil := time.Now().Add(tokenTTLSeconds * time.Second)
 	if !expiry.IsZero() {
-		// google-auth 使用朴素 UTC 过期时间；这里统一按绝对时间比较。
-		if candidate := expiry.Add(-60 * time.Second); candidate.Before(validUntil) {
+		if candidate := expiry.Add(-time.Minute); candidate.Before(validUntil) {
 			validUntil = candidate
 		}
 	}
-	credential.mu.Lock()
-	credential.token = token
-	credential.expiry = expiry
-	credential.mu.Unlock()
-	tokenCachePut(id, &tokenCacheEntry{token: token, validUntil: validUntil, expiry: expiry, hasExpiry: !expiry.IsZero()})
-	return token, nil
+	entry := tokenCacheEntry{identity: id, token: token, validUntil: validUntil}
+	if element := tokenCache.entries[id]; element != nil {
+		element.Value = entry
+		tokenCache.order.MoveToBack(element)
+	} else {
+		tokenCache.entries[id] = tokenCache.order.PushBack(entry)
+		if tokenCache.order.Len() > maxCachedTokens {
+			oldest := tokenCache.order.Front()
+			delete(tokenCache.entries, oldest.Value.(tokenCacheEntry).identity)
+			tokenCache.order.Remove(oldest)
+		}
+	}
 }

@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -169,13 +170,17 @@ func (w *trackingResponseWriter) captureChunk(chunk []byte, final bool) {
 }
 
 // Flush 透传；未写头时等价于隐式 200 开始响应。
-func (w *trackingResponseWriter) Flush() {
+func (w *trackingResponseWriter) Flush() { _ = w.FlushError() }
+
+func (w *trackingResponseWriter) FlushError() error {
 	if !w.started {
 		w.ensureStart(http.StatusOK)
 	}
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		w.writeErr = err
 	}
+	return err
 }
 
 // Unwrap 供 http.ResponseController 访问底层写入器。

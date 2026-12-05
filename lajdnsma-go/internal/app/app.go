@@ -34,8 +34,9 @@ type App struct {
 	SkipKeyCheck bool
 
 	// probeInterval 是探测密钥之间的随机间隔上下界（测试可覆盖）。
-	probeMin time.Duration
-	probeMax time.Duration
+	probeMin  time.Duration
+	probeMax  time.Duration
+	probeDone <-chan struct{}
 }
 
 // New 按 Python main.py 的模块级初始化顺序构造单例：
@@ -94,6 +95,38 @@ func (a *App) StartBackground(ctx context.Context) {
 		},
 	})
 	a.Sched.Start(ctx)
+}
+
+// StartDeferredKeyCheck starts the remaining startup probes.
+func (a *App) StartDeferredKeyCheck(ctx context.Context, pending []string) {
+	if len(pending) == 0 {
+		return
+	}
+	done := make(chan struct{})
+	a.probeDone = done
+	go func() {
+		defer close(done)
+		a.CheckRemainingKeys(ctx, pending)
+	}()
+}
+
+// WaitBackground waits for the scheduler and startup probes within the shutdown deadline.
+func (a *App) WaitBackground(ctx context.Context) error {
+	var schedulerDone <-chan struct{}
+	if a.Sched != nil {
+		schedulerDone = a.Sched.Done()
+	}
+	for _, done := range []<-chan struct{}{schedulerDone, a.probeDone} {
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // DailyReset 对应 maintenance.py 的每日 15:00 清理：重置统计、清空请求
@@ -225,7 +258,11 @@ func (a *App) CheckRemainingKeys(ctx context.Context, keys []string) {
 		if ctx.Err() != nil {
 			return
 		}
-		switch keypool.ProbeAPIKey(ctx, key) {
+		result := keypool.ProbeAPIKey(ctx, key)
+		if ctx.Err() != nil {
+			return
+		}
+		switch result {
 		case keypool.ProbeValid:
 			a.Keys.AddKeys(key)
 			if len(gemini.GetAvailableModels()) == 0 {

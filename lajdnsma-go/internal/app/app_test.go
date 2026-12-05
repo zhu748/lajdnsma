@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/gemini"
@@ -124,6 +126,92 @@ func TestProbeKeysFindsCatalogWhenFirstKeyFails(t *testing.T) {
 	models := gemini.GetAvailableModels()
 	if key != goodKey || len(pending) != 0 || !strings.Contains(strings.Join(models, ","), "gemini-3-pro") {
 		t.Fatalf("startup fallback failed: selected valid key=%t, models=%v", key == goodKey, models)
+	}
+}
+
+func TestProbeKeysSkipsEmptyCatalog(t *testing.T) {
+	firstKey := "AIzaSy" + strings.Repeat("X", 33)
+	secondKey := "AIzaSy" + strings.Repeat("Y", 33)
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("X-Goog-Api-Key") == firstKey {
+			_, _ = w.Write([]byte(`{"models":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-3-pro"}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	oldBase, oldModels, oldSettings, oldExtra := gemini.BaseURL, gemini.GetAvailableModels(), config.Get(), gemini.ExtraModels
+	t.Cleanup(func() {
+		gemini.BaseURL = oldBase
+		gemini.ExtraModels = oldExtra
+		config.Set(oldSettings)
+		gemini.SetAvailableModels(oldModels)
+	})
+	gemini.BaseURL = upstream.URL
+	gemini.ExtraModels = nil
+	gemini.SetAvailableModels(nil)
+	t.Setenv("ENABLE_STORAGE", "false")
+	t.Setenv("SKIP_CHECK_API_KEY", "true")
+	t.Setenv("GEMINI_API_KEYS", firstKey+","+secondKey)
+	t.Setenv("INVALID_API_KEYS", "")
+	t.Setenv("DISABLED_API_KEYS", "")
+	t.Setenv("SEARCH_MODE", "false")
+
+	application := New()
+	selected, pending := application.ProbeKeys(t.Context())
+	if selected != secondKey || len(pending) != 0 || requests.Load() != 2 {
+		t.Fatalf("empty catalog blocked fallback: selected second key = %t, pending = %d, requests = %d", selected == secondKey, len(pending), requests.Load())
+	}
+	if got := strings.Join(gemini.GetAvailableModels(), ","); got != "gemini-3-pro" {
+		t.Fatalf("models = %s", got)
+	}
+}
+
+func TestWaitBackgroundCancelsDeferredProbe(t *testing.T) {
+	started := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		close(started)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(upstream.Close)
+	oldBase, oldSettings := gemini.BaseURL, config.Get()
+	t.Cleanup(func() {
+		gemini.BaseURL = oldBase
+		config.Set(oldSettings)
+	})
+	gemini.BaseURL = upstream.URL
+	t.Setenv("ENABLE_STORAGE", "false")
+	t.Setenv("SKIP_CHECK_API_KEY", "false")
+	t.Setenv("GEMINI_API_KEYS", "")
+	application := New()
+	application.Keys.SetKeys(nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	application.StartBackground(ctx)
+	application.StartDeferredKeyCheck(ctx, []string{"synthetic-pending"})
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("deferred probe did not start")
+	}
+	canceled, cancelWait := context.WithCancel(t.Context())
+	cancelWait()
+	if err := application.WaitBackground(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiting before shutdown returned %v", err)
+	}
+
+	cancel()
+	shutdown, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	if err := application.WaitBackground(shutdown); err != nil {
+		t.Fatal(err)
+	}
+	if application.Keys.Len() != 0 {
+		t.Error("canceled probe changed the key pool")
 	}
 }
 

@@ -62,16 +62,16 @@ func main() {
 
 	var handler http.Handler
 	var description string
+	var application *app.App
 	if *vertexOnly {
 		handler = app.StartStandaloneVertex(ctx)
 		description = "独立 Vertex API"
 	} else {
-		application := app.New()
+		application = app.New()
 		application.StartBackground(ctx)
 		app.InitVertex(ctx)
-		if _, pending := application.ProbeKeys(ctx); len(pending) > 0 {
-			go application.CheckRemainingKeys(ctx, pending)
-		}
+		_, pending := application.ProbeKeys(ctx)
+		application.StartDeferredKeyCheck(ctx, pending)
 		handler = app.BuildHandler(application)
 		description = fmt.Sprintf("网关，AI Studio 密钥 %d 个", application.Keys.Len())
 	}
@@ -81,6 +81,8 @@ func main() {
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		logging.Errorf(ctx, fmt.Sprintf("无法监听 %s: %v", listenAddr, err))
+		stop()
+		shutdownServer(nil, application)
 		os.Exit(1)
 	}
 	server := &http.Server{
@@ -105,20 +107,32 @@ func main() {
 		close(errCh)
 	}()
 
+	var serveErr error
 	select {
-	case err := <-errCh:
-		if err != nil {
-			logging.Errorf(ctx, fmt.Sprintf("服务异常退出: %v", err))
-			os.Exit(1)
-		}
+	case serveErr = <-errCh:
 	case <-ctx.Done():
 	}
+	stop()
+	shutdownServer(server, application)
+	if serveErr != nil {
+		logging.Errorf(context.Background(), fmt.Sprintf("服务异常退出: %v", serveErr))
+		os.Exit(1)
+	}
+}
 
+func shutdownServer(server *http.Server, application *app.App) {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		logging.Errorf(context.Background(), fmt.Sprintf("关闭 HTTP 服务失败: %v", err))
-		_ = server.Close()
+	if server != nil {
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			logging.Errorf(context.Background(), fmt.Sprintf("关闭 HTTP 服务失败: %v", err))
+			_ = server.Close()
+		}
+	}
+	if application != nil {
+		if err := application.WaitBackground(shutdownCtx); err != nil {
+			logging.Warnf(context.Background(), fmt.Sprintf("等待后台任务退出失败: %v", err))
+		}
 	}
 	app.Shutdown(shutdownCtx)
 	logging.Infof(context.Background(), "服务已停止")

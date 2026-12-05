@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ const (
 type UpstreamError struct {
 	StatusCode int
 	Body       []byte
+	RetryAfter string
 	Kind       Kind
 	Err        error
 	Op         string
@@ -39,6 +41,14 @@ type UpstreamError struct {
 
 func New(status int, body []byte) *UpstreamError {
 	return &UpstreamError{StatusCode: status, Body: body, Kind: KindHTTP}
+}
+
+// FromResponse keeps the status and retry hint even if reading the body failed.
+func FromResponse(resp *http.Response, body []byte, readErr error) *UpstreamError {
+	err := New(resp.StatusCode, body)
+	err.RetryAfter = resp.Header.Get("Retry-After")
+	err.Err = readErr
+	return err
 }
 
 // Wrap 把任意错误归类为超时 / 连接 / 其他。
@@ -145,13 +155,32 @@ func ExtractRetryDelay(body map[string]any) *float64 {
 		}
 		s, _ := dm["retryDelay"].(string)
 		v, ok := parsePythonFloatWithUnit(strings.ToLower(strings.TrimSpace(s)))
-		if !ok || v <= 0 {
+		if !ok || !(v > 0) {
 			continue
 		}
 		v = math.Max(5, math.Min(3600, v))
 		return &v
 	}
 	return nil
+}
+
+func parseRetryAfter(raw string, now time.Time) *float64 {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return nil
+	}
+	var seconds float64
+	if delay, err := strconv.ParseUint(value, 10, 64); err == nil {
+		seconds = float64(delay)
+	} else {
+		retryAt, err := http.ParseTime(value)
+		if err != nil || !retryAt.After(now) {
+			return nil
+		}
+		seconds = math.Ceil(retryAt.Sub(now).Seconds())
+	}
+	seconds = math.Max(5, math.Min(3600, seconds))
+	return &seconds
 }
 
 // parsePythonFloatWithUnit 对应 “float(raw[:-k]) × 单位系数”。
@@ -233,13 +262,18 @@ func Handle(ctx context.Context, err error, key string, sink FailureSink) string
 	if ue != nil && ue.Kind == KindHTTP {
 		body := ue.ParsedBody()
 		var retryDelay *float64
-		if ue.StatusCode == 429 {
+		if ue.StatusCode == http.StatusTooManyRequests || ue.StatusCode == http.StatusServiceUnavailable {
 			retryDelay = ExtractRetryDelay(body)
+			if headerDelay := parseRetryAfter(ue.RetryAfter, time.Now()); headerDelay != nil &&
+				(retryDelay == nil || *headerDelay > *retryDelay) {
+				retryDelay = headerDelay
+			}
 		}
 		summary := Summarize(ue.StatusCode, body)
 		if sink != nil && key != "" {
-			switch ue.StatusCode {
-			case 429, 401, 403:
+			switch {
+			case ue.StatusCode == 429, ue.StatusCode == 401, ue.StatusCode == 403,
+				ue.StatusCode == 503 && retryDelay != nil:
 				var reason string
 				if (ue.StatusCode == 401 || ue.StatusCode == 403) && summary != "" {
 					reason = summary

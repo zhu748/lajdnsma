@@ -568,6 +568,78 @@ func TestHandleAistudioChatUnknownModel(t *testing.T) {
 	}
 }
 
+func TestClaudeKeepsVertexModelVariants(t *testing.T) {
+	previous, previousHandler := config.Get(), VertexHandler
+	t.Cleanup(func() {
+		config.Set(previous)
+		VertexHandler = previousHandler
+	})
+	config.Update(func(s *config.Settings) {
+		s.EnableVertex = true
+		s.ClaudeModelAliases = nil
+		s.ClaudeDefaultModel = "gemini-fallback"
+	})
+
+	var upstreamModel string
+	VertexHandler = func(_ context.Context, _ *http.Request, req *core.Request) (*ChatResult, error) {
+		upstreamModel = req.Model
+		return jsonResult(http.StatusOK, map[string]any{"choices": []any{
+			map[string]any{"message": map[string]any{"role": "assistant", "content": "hello"}, "finish_reason": "stop"},
+		}}), nil
+	}
+	rt := NewRuntime(nil, nil, nil, nil)
+	for _, tc := range []struct {
+		model, want string
+	}{
+		{"[PAY]gemini-2.5-pro-openai", "[PAY]gemini-2.5-pro-openai"},
+		{"[EXPRESS] gemini-2.5-flash", "[EXPRESS] gemini-2.5-flash"},
+		{"claude-example", "gemini-fallback"},
+	} {
+		result, err := rt.HandleClaudeMessagesRequest(t.Context(), map[string]any{
+			"model": tc.model, "max_tokens": 32, "messages": []any{map[string]any{"role": "user", "content": "hi"}},
+		}, nil)
+		if err != nil || result.StatusCode != http.StatusOK || upstreamModel != tc.want {
+			t.Errorf("Claude model %q: routed = %q, want %q; response = %+v, err = %v", tc.model, upstreamModel, tc.want, result, err)
+		}
+	}
+}
+
+func TestAistudioChatUsesPinnedSearchModelAvailability(t *testing.T) {
+	previous, previousModels := config.Get(), gemini.GetAvailableModels()
+	t.Cleanup(func() {
+		config.Set(previous)
+		gemini.SetAvailableModels(previousModels)
+	})
+	config.Update(func(s *config.Settings) {
+		s.Search.SearchMode = true
+		s.Search.SearchPrompt = ""
+		s.NonstreamKeepaliveEnabled = false
+		s.MaxRetryNum = 1
+	})
+	gemini.SetAvailableModels([]string{"gemini-2.5-flash"})
+	rt := newTestRuntime(t)
+	rt.AvailableModels = nil
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/gemini-2.5-flash:generateContent") {
+			t.Errorf("upstream path = %s", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, fakeGeminiCompletion)
+	}))
+	t.Cleanup(srv.Close)
+	withBaseURL(t, srv)
+	ctx := config.WithGenerationSettings(t.Context())
+	config.Update(func(s *config.Settings) { s.Search.SearchMode = false })
+	alias := "gemini-2.5-flash-search"
+	pinned, err := rt.HandleAistudioChat(ctx, openAIRequest(alias, false), nil)
+	if err != nil || pinned.StatusCode != http.StatusOK {
+		t.Fatalf("pinned request lost search model: %+v, %v", pinned, err)
+	}
+	live, err := rt.HandleAistudioChat(t.Context(), openAIRequest(alias, false), nil)
+	if err != nil || live.StatusCode != http.StatusBadRequest {
+		t.Fatalf("next request should see disabled search mode: %+v, %v", live, err)
+	}
+}
+
 func TestHandleAistudioChatGeminiPayloadRequired(t *testing.T) {
 	rt := newTestRuntime(t)
 	req := core.NewGeminiRequest(nil, "gemini-2.5-flash", false, "v1beta")
@@ -896,5 +968,37 @@ func TestRequestCacheKeyUsesPinnedGenerationSettings(t *testing.T) {
 	}
 	if before != buildRequestCacheKey(req, false, config.CurrentGenerationSettings(ctx)) {
 		t.Fatal("in-flight request lost its generation settings")
+	}
+}
+
+func TestProtocolAdaptersReportInvalidSSE(t *testing.T) {
+	rt := newTestRuntime(t)
+	for _, tc := range []struct {
+		name, failure, success string
+		adapt                  func(*ChatResult) *ChatResult
+	}{
+		{"Responses", "event: response.failed", "event: response.completed", func(result *ChatResult) *ChatResult {
+			return rt.adaptResponsesResult(t.Context(), result, "gemini-2.5-flash", nil)
+		}},
+		{"Claude", "event: error", "event: message_stop", func(result *ChatResult) *ChatResult {
+			return rt.adaptClaudeResult(t.Context(), result, "gemini-2.5-flash")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := tc.adapt(&ChatResult{
+				StatusCode: http.StatusOK, ContentType: "text/event-stream",
+				Stream: newStringStream(`data: {"choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":"stop"}]}` +
+					"\n\ndata: {invalid}\n\n"),
+			})
+			defer result.Stream.Close()
+			data, err := io.ReadAll(result.Stream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), "partial") || !strings.Contains(string(data), tc.failure) ||
+				strings.Contains(string(data), tc.success) {
+				t.Fatalf("stream ended with the wrong terminal event: %s", data)
+			}
+		})
 	}
 }

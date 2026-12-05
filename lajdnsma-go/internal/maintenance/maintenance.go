@@ -47,6 +47,7 @@ type Scheduler struct {
 	loc  *time.Location
 	wg   sync.WaitGroup
 	once sync.Once
+	done chan struct{}
 	// 周期（导出仅为测试可改；生产使用 New 的默认值）。
 	IntervalModels   time.Duration
 	IntervalCache    time.Duration
@@ -58,7 +59,7 @@ type Scheduler struct {
 
 // New 创建调度器（周期与 Python maintenance.py 一致）。
 func New(jobs Jobs) *Scheduler {
-	return &Scheduler{jobs: jobs, loc: Location(),
+	return &Scheduler{jobs: jobs, loc: Location(), done: make(chan struct{}),
 		IntervalModels: time.Minute, IntervalCache: time.Minute, IntervalActive: 30 * time.Second, IntervalLong: 5 * time.Minute,
 		IntervalStats: 5 * time.Minute, IntervalLogPurge: 30 * time.Minute,
 	}
@@ -74,6 +75,10 @@ func (s *Scheduler) Start(ctx context.Context) {
 		s.every(ctx, s.IntervalStats, "stats_cleanup", s.jobs.StatsCleanup)
 		s.every(ctx, s.IntervalLogPurge, "purge_expired_logs", s.jobs.PurgeExpiredLogs)
 		s.daily(ctx, 15, 0, s.jobs.DailyReset)
+		go func() {
+			s.Wait()
+			close(s.done)
+		}()
 	})
 }
 
@@ -122,12 +127,15 @@ func (s *Scheduler) daily(ctx context.Context, hour, minute int, fn func(context
 func nextDaily(now time.Time, hour, minute int) time.Time {
 	n := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
 	if !n.After(now) {
-		n = n.Add(24 * time.Hour)
+		n = n.AddDate(0, 0, 1)
 	}
 	return n
 }
 
 func (s *Scheduler) run(ctx context.Context, name string, fn func(context.Context)) {
+	if ctx.Err() != nil {
+		return
+	}
 	defer func() {
 		if rec := recover(); rec != nil {
 			logging.Errorf(ctx, "后台任务执行失败", "task", name, "panic", rec)
@@ -138,5 +146,8 @@ func (s *Scheduler) run(ctx context.Context, name string, fn func(context.Contex
 	fn(runCtx)
 }
 
-// Wait 等待全部任务 goroutine 退出（测试用）。
+// Wait 等待全部任务 goroutine 退出。
 func (s *Scheduler) Wait() { s.wg.Wait() }
+
+// Done 在启动过的任务全部退出时关闭。
+func (s *Scheduler) Done() <-chan struct{} { return s.done }

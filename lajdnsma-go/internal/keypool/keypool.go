@@ -155,7 +155,11 @@ func (p *Pool) SetStats(m *stats.Manager) { p.stats = m }
 func (p *Pool) SetClock(now func() time.Time) { p.now = now }
 
 // SetPersister 设置禁用登记落盘回调。
-func (p *Pool) SetPersister(fn func()) { p.onPersist = fn }
+func (p *Pool) SetPersister(fn func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onPersist = fn
+}
 
 // Keys 返回密钥列表副本。
 func (p *Pool) Keys() []string {
@@ -223,9 +227,6 @@ func (p *Pool) MarkFailureCtx(ctx context.Context, key string, status int, coold
 	hexID := redact.KeyHexID(key)
 	if status == 401 || status == 403 {
 		cooldownDur := PermanentBlockTS - float64(p.now().Unix())
-		p.mu.Lock()
-		p.cooldowns[key] = PermanentBlockTS
-		p.mu.Unlock()
 		p.RecordBlock(key, status, reason)
 		logging.Warnf(ctx, hexID+" -> permanently blocked due to "+strconv.Itoa(status), "key", redact.KeyID(key), "status_code", status)
 		return cooldownDur
@@ -255,7 +256,13 @@ func (p *Pool) MarkFailureCtx(ctx context.Context, key string, status int, coold
 		}
 	}
 	p.mu.Lock()
-	p.cooldowns[key] = float64(p.now().UnixNano())/1e9 + cd
+	now := float64(p.now().UnixNano()) / 1e9
+	deadline := now + cd
+	if previous, ok := p.cooldowns[key]; ok && previous > deadline {
+		deadline = previous
+		cd = previous - now
+	}
+	p.cooldowns[key] = deadline
 	p.mu.Unlock()
 	logging.Warnf(ctx, fmt.Sprintf("%s -> cooldown %.6fs due to %d", hexID, cd, status), "key", redact.KeyID(key), "status_code", status)
 	return cd
@@ -263,23 +270,9 @@ func (p *Pool) MarkFailureCtx(ctx context.Context, key string, status int, coold
 
 // IsCooledDown 对应 is_key_cooled_down：禁用登记优先，其次冷却表。
 func (p *Pool) IsCooledDown(key string) bool {
-	if p.IsBlocked(key) {
-		return true
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	until, ok := p.cooldowns[key]
-	if !ok {
-		return false
-	}
-	now := float64(p.now().UnixNano()) / 1e9
-	if now < until {
-		return true
-	}
-	if p.cooldowns[key] == until {
-		delete(p.cooldowns, key)
-	}
-	return false
+	return p.isCooledDownLocked(key)
 }
 
 // ClearCooldown 清除单枚密钥冷却。
@@ -305,12 +298,7 @@ func (p *Pool) PeekCooldownRemaining(key string) float64 {
 }
 
 // ClearAllCooldowns 清空冷却表与禁用登记，返回清除的登记数。
-func (p *Pool) ClearAllCooldowns() int {
-	p.mu.Lock()
-	p.cooldowns = map[string]float64{}
-	p.mu.Unlock()
-	return p.ClearAllBlocks()
-}
+func (p *Pool) ClearAllCooldowns() int { return p.clearBlocks(true) }
 
 // ---- 禁用登记 ----
 
@@ -378,27 +366,23 @@ func (p *Pool) loadBlocksLocked() {
 	}
 }
 
-func (p *Pool) persistBlocksLocked() {
+// publishBlocksLocked updates the config snapshot in the order of pool changes.
+func (p *Pool) publishBlocksLocked() func() {
 	raw := ""
 	if len(p.blocks) > 0 {
 		b, err := json.Marshal(p.blocks)
 		if err != nil {
 			logging.Warnf(context.Background(), "序列化密钥禁用登记失败: "+err.Error())
-			return
+			return nil
 		}
 		raw = string(b)
 	}
 	config.Update(func(s *config.Settings) { s.DisabledAPIKeys = raw })
-	if p.onPersist != nil {
-		p.onPersist()
-	}
+	return p.onPersist
 }
 
 // RecordBlock 登记一枚被上游 401/403 拒绝的密钥。
 func (p *Pool) RecordBlock(key string, status int, reason string) Block {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.loadBlocksLocked()
 	if status == 0 {
 		status = 403
 	}
@@ -406,9 +390,15 @@ func (p *Pool) RecordBlock(key string, status int, reason string) Block {
 	if r := []rune(reason); len(r) > 400 {
 		reason = string(r[:400])
 	}
+	p.mu.Lock()
+	p.loadBlocksLocked()
 	entry := Block{Status: status, At: p.now().Format("2006-01-02T15:04:05-07:00"), Reason: reason}
 	p.blocks[blockStorageKey(key)] = entry
-	p.persistBlocksLocked()
+	persist := p.publishBlocksLocked()
+	p.mu.Unlock()
+	if persist != nil {
+		persist()
+	}
 	return entry
 }
 
@@ -439,17 +429,21 @@ func (p *Pool) IsBlocked(key string) bool {
 // EnableKey clears the disable record and failure state for one key.
 func (p *Pool) EnableKey(key string) bool {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.loadBlocksLocked()
 	delete(p.cooldowns, key)
 	delete(p.failKinds, key)
 	hashed := blockStorageKey(key)
-	if _, blocked := p.blocks[hashed]; blocked {
+	_, blocked := p.blocks[hashed]
+	var persist func()
+	if blocked {
 		delete(p.blocks, hashed)
-		p.persistBlocksLocked()
-		return true
+		persist = p.publishBlocksLocked()
 	}
-	return false
+	p.mu.Unlock()
+	if persist != nil {
+		persist()
+	}
+	return blocked
 }
 
 // ApplyProbeResults updates only keys for which the probe reached a verdict.
@@ -468,14 +462,23 @@ func (p *Pool) ApplyProbeResults(valid, rejected []string) []string {
 }
 
 // ClearAllBlocks 清空全部禁用登记，返回条数。
-func (p *Pool) ClearAllBlocks() int {
+func (p *Pool) ClearAllBlocks() int { return p.clearBlocks(false) }
+
+func (p *Pool) clearBlocks(cooldowns bool) int {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	if cooldowns {
+		clear(p.cooldowns)
+	}
 	p.loadBlocksLocked()
 	n := len(p.blocks)
+	var persist func()
 	if n > 0 {
-		p.blocks = map[string]Block{}
-		p.persistBlocksLocked()
+		clear(p.blocks)
+		persist = p.publishBlocksLocked()
+	}
+	p.mu.Unlock()
+	if persist != nil {
+		persist()
 	}
 	return n
 }
@@ -728,7 +731,7 @@ func (p *Pool) SelectValidKeys(ctx context.Context, batchNum int, requestType, m
 		if slices.Contains(selected, key) || !slices.Contains(p.keys, key) {
 			continue
 		}
-		if p.isKeyEligibleLocked(ctx, key, requestType, model, rpmThreshold, s.APIKeyDailyLimit) {
+		if p.admitKeyLocked(ctx, key, requestType, model, rpmThreshold, s.APIKeyDailyLimit) {
 			logging.Infof(ctx, "密钥亲和重试", "event", "key_decision", "decision", "reuse",
 				"reason", "暂时性故障或空响应，继续使用原密钥", "request_type", requestType, "model", model, "key", redact.KeyID(key))
 			selected = append(selected, key)
@@ -748,7 +751,7 @@ func (p *Pool) SelectValidKeys(ctx context.Context, batchNum int, requestType, m
 		want = 1
 	}
 	additional := p.selectKeysLocked(want, polling, func(key string) bool {
-		if slices.Contains(selected, key) || !p.isKeyEligibleLocked(ctx, key, requestType, model, rpmThreshold, s.APIKeyDailyLimit) {
+		if slices.Contains(selected, key) || !p.admitKeyLocked(ctx, key, requestType, model, rpmThreshold, s.APIKeyDailyLimit) {
 			return false
 		}
 		logging.Infof(ctx, "", "event", "key_decision", "decision", "select", "reason", "按当前轮换策略选取可用密钥",
@@ -762,16 +765,21 @@ func (p *Pool) SelectValidKeys(ctx context.Context, batchNum int, requestType, m
 	return selected
 }
 
-func (p *Pool) isKeyEligibleLocked(ctx context.Context, key, requestType, model string, rpmThreshold, dailyLimit int) bool {
-	var reason string
-	switch {
-	case p.isCooledDownLocked(key):
+func (p *Pool) admitKeyLocked(ctx context.Context, key, requestType, model string, rpmThreshold, dailyLimit int) bool {
+	reason := ""
+	if p.isCooledDownLocked(key) {
 		reason = "密钥处于冷却或已禁用"
-	case p.stats != nil && p.stats.CallsLastMinuteForKey(key) >= rpmThreshold:
-		reason = "达到 RPM 阈值"
-	case p.stats != nil && p.stats.Usage(key, "") >= int64(dailyLimit):
-		reason = "达到每日限额"
-	default:
+	} else if p.stats != nil {
+		switch p.stats.AdmitOutbound(key, rpmThreshold, dailyLimit) {
+		case stats.OutboundMinuteLimit:
+			reason = "达到 RPM 阈值"
+		case stats.OutboundDailyLimit:
+			reason = "达到每日限额"
+		case stats.OutboundTrackingFull:
+			reason = "RPM 统计容量已满"
+		}
+	}
+	if reason == "" {
 		return true
 	}
 	logging.Infof(ctx, "", "event", "key_decision", "decision", "skip", "reason", reason,
@@ -925,6 +933,23 @@ func isDigits(s string) bool {
 func (p *Pool) PinnedKeyAvailable(key string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.pinnedKeyAvailableLocked(key)
+}
+
+// AdmitPinnedOutbound checks the selected key again and records its dispatch.
+func (p *Pool) AdmitPinnedOutbound(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.pinnedKeyAvailableLocked(key) {
+		return false
+	}
+	if p.stats != nil {
+		p.stats.RecordOutbound(key, "")
+	}
+	return true
+}
+
+func (p *Pool) pinnedKeyAvailableLocked(key string) bool {
 	p.loadBlocksLocked()
 	_, blocked := p.blocks[blockStorageKey(key)]
 	return slices.Contains(p.keys, key) && !blocked && p.failKinds[key] != "dead"

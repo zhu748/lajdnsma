@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func jsonBody(t *testing.T, s string) []byte {
@@ -121,6 +123,7 @@ func TestExtractRetryDelay(t *testing.T) {
 		{"missing key", bodyWith(map[string]any{"@type": "x"}), nil},
 		{"non string", bodyWith(detail(26)), nil},
 		{"skips invalid detail", bodyWith(detail("soon"), detail("45s")), ptr(45)},
+		{"skips NaN detail", bodyWith(detail("NaNs"), detail("45s")), ptr(45)},
 		{"no details", map[string]any{"error": map[string]any{}}, nil},
 		{"no error object", map[string]any{"message": "x"}, nil},
 		{"nil body", nil, nil},
@@ -403,6 +406,48 @@ func TestHandle429PassesCooldown(t *testing.T) {
 	call := sink.marked[0]
 	if call.cooldown == nil || *call.cooldown != 120 {
 		t.Fatalf("cooldown = %v，期望 120", call.cooldown)
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		header string
+		want   *float64
+	}{
+		{" 83 ", ptr(83)},
+		{"0", ptr(5)},
+		{"9999", ptr(3600)},
+		{now.Add(90 * time.Second).Format(http.TimeFormat), ptr(90)},
+		{now.Add(-time.Hour).Format(http.TimeFormat), nil},
+		{"-10", nil},
+		{"2.5", nil},
+		{"tomorrow", nil},
+	} {
+		if got := parseRetryAfter(tc.header, now); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("parseRetryAfter(%q) = %v, want %v", tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestHandleUsesLongerRetryHint(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		header string
+		want   float64
+	}{
+		{429, "10", 120},
+		{429, "240", 240},
+		{503, "240", 240},
+	} {
+		sink := &fakeSink{}
+		resp := &http.Response{StatusCode: tc.status, Header: http.Header{"Retry-After": {tc.header}}}
+		body := jsonBody(t, `{"error":{"details":[{"retryDelay":"2m"}]}}`)
+		Handle(t.Context(), FromResponse(resp, body, nil), "test-key", sink)
+		if len(sink.marked) != 1 || sink.marked[0].status != tc.status ||
+			sink.marked[0].cooldown == nil || *sink.marked[0].cooldown != tc.want {
+			t.Errorf("HTTP %d Retry-After %q: cooldown calls = %+v, want %.0fs", tc.status, tc.header, sink.marked, tc.want)
+		}
 	}
 }
 

@@ -48,6 +48,9 @@ func TestPureFunctions(t *testing.T) {
 			{16, 15, 0, 5, false},
 			{0, 15, 5, 5, false},
 			{0, 15, 4, 5, true},
+			{0, 15, 0, 0, true},
+			{1, 15, 0, 0, true},
+			{1, 15, 1, 0, false},
 		}
 		for _, tc := range cases {
 			if got := ShouldContinueRetry(tc.cur, tc.max, tc.empty, tc.maxEmpty); got != tc.want {
@@ -228,19 +231,26 @@ func TestNextBatchKeysFillKeepsStickyKeyAndHonorsConcurrency(t *testing.T) {
 	if !slices.Equal(keys, again) {
 		t.Fatal("fill did not keep its preferred key and stable batch order")
 	}
-	// 空响应计数达到上限（2>=2）即停止重试（reached_empty_response_limit 裸 >=）。
+	// 两次空响应达到上限后停止重试。
 	if !st.CanContinue() || !st.RecordBatchFailure(t.Context(), keys, 2, true) || st.CanContinue() {
 		t.Fatal("empty-response limit should stop the retry loop")
 	}
-	// MaxEmptyResponses=0：Python 的 while can_continue() 从首批起即为假。
+	// MaxEmptyResponses=0 允许发送请求，第一次空响应后停止重试。
 	withSettings(t, func(s *config.Settings) {
 		s.KeyRotationStrategy = "fill"
 		s.MaxRetryNum = 6
 		s.MaxEmptyResponses = 0
 	})
 	st = NewLoopState(pool, "gemini-2.5-pro", "non-stream")
-	if st.CanContinue() || st.NextBatchKeys(t.Context()) != nil {
-		t.Fatal("zero max-empty-responses should refuse every batch (Python while can_continue never runs)")
+	keys = st.NextBatchKeys(t.Context())
+	if len(keys) != 1 || !st.CanContinue() {
+		t.Fatal("zero max-empty-responses should allow the first batch")
+	}
+	if st.RecordBatchFailure(t.Context(), keys, 0, false) || !st.CanContinue() {
+		t.Fatal("an upstream error does not consume the empty-response limit")
+	}
+	if !st.RecordBatchFailure(t.Context(), keys, 1, true) || st.CanContinue() {
+		t.Fatal("zero max-empty-responses should stop after the first empty response")
 	}
 }
 

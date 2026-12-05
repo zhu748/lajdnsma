@@ -50,6 +50,7 @@ func (e *upstreamHTTPError) Code() int { return e.StatusCode }
 // vertexClient 对应 genai.Client(vertexai=True, credentials/api_key, project, location)。
 type vertexClient struct {
 	httpClient *http.Client
+	release    func()
 	baseURL    string
 	projectID  string
 	location   string
@@ -72,7 +73,7 @@ func newServiceAccountClient(cfg Config, credential *Credential, token, projectI
 	key := poolKey{
 		Kind:     "sa",
 		Endpoint: baseURL,
-		Token:    identityKey(credential),
+		Identity: credential.identity(),
 		Extra:    projectID + "|" + location,
 	}
 	return &vertexClient{
@@ -97,15 +98,6 @@ func newExpressClient(cfg Config, apiKey string) *vertexClient {
 		obfuscate: cfg.Obfuscation,
 		key:       key,
 	}
-}
-
-// identityKey 把凭证身份压成池键里的稳定字符串。
-func identityKey(credential *Credential) string {
-	if credential == nil {
-		return ""
-	}
-	identity := credential.identity()
-	return fmt.Sprintf("%s|%s|%s", identity.ProjectID, identity.Email, identity.KeyID)
 }
 
 // generateContentURL 拼出 generateContent / streamGenerateContent 的完整 URL。

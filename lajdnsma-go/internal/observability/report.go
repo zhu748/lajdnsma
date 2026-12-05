@@ -346,8 +346,6 @@ func (r *RequestReport) Stage() string {
 	return r.stage
 }
 
-func (r *RequestReport) stageLocked() string { return r.stage }
-
 // Source 返回结果来源（"上游" / "缓存" / "复用"）。
 func (r *RequestReport) Source() string {
 	r.mu.Lock()

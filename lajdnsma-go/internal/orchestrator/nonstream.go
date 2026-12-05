@@ -10,11 +10,11 @@ import (
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/gemini"
+	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/messages"
 	"lajdnsma-go/internal/protocol/openai"
 	"lajdnsma-go/internal/retry"
-	"lajdnsma-go/internal/stats"
 )
 
 // keyedTask 对应 nonstream_batch_runner.KeyedTask（api_key + asyncio.Task）。
@@ -110,7 +110,6 @@ func (rt *Runtime) launchNonstreamBatch(ctx context.Context, req *core.Request, 
 
 // runSingleNonstreamCall 对应 nonstream_completion.run_single_nonstream_call。
 func (rt *Runtime) runSingleNonstreamCall(ctx context.Context, req *core.Request, apiKey, cacheKey, requestType string, logReceived bool) (string, *core.GeminiResponse) {
-	safeCall(func() { stats.Default.RecordOutbound(apiKey, req.Model) })
 	client := gemini.NewClientForKey(apiKey)
 	response, err := client.CompleteChat(ctx, req, apiKey)
 	if err != nil {
@@ -264,13 +263,11 @@ func (rt *Runtime) processNonstreamWithKeepaliveStream(ctx context.Context, req 
 	if _, _, _, _, err := messages.PrepareRequestMessagesCtx(ctx, req); err != nil {
 		return validationResult(err), nil
 	}
-	streamCtx, cancel := context.WithCancel(ctx)
-	reader, writer := io.Pipe()
-	go func() {
-		defer writer.Close()
+	stream := httpx.PipeStream(ctx, func(streamCtx context.Context, writer io.Writer) error {
 		rt.runKeepaliveGenerator(streamCtx, req, cacheKey, isGemini, writer)
-	}()
-	return &ChatResult{StatusCode: 200, ContentType: "application/json", Stream: newPipeStream(reader, cancel)}, nil
+		return nil
+	}, nil)
+	return &ChatResult{StatusCode: 200, ContentType: "application/json", Stream: stream}, nil
 }
 
 // runKeepaliveGenerator 对应 _nonstream_stream_generator：等待期间输出换行保活，成功后输出 JSON。
@@ -284,7 +281,7 @@ func (rt *Runtime) runKeepaliveGenerator(ctx context.Context, req *core.Request,
 			batch.cancelPending()
 		}
 	}()
-	interval := time.Duration(config.Get().NonstreamKeepaliveInterval * float64(time.Second))
+	interval := time.Duration(config.CurrentGenerationSettings(ctx).Settings.NonstreamKeepaliveInterval * float64(time.Second))
 	loop := retry.NewLoopState(rt.Keys, req.Model, "non-stream")
 	for loop.CanContinue() {
 		keys := loop.NextBatchKeys(ctx)

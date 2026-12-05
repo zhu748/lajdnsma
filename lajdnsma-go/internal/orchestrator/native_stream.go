@@ -41,6 +41,7 @@ func (rt *Runtime) generateNativeStreamResponse(ctx context.Context, req *core.R
 		nextEmpty := loop.EmptyResponseCount
 		if summary.empty {
 			nextEmpty++
+			logEmptyResponseCount(ctx, keys[0], "stream", req.Model, nextEmpty, config.Get().MaxEmptyResponses, "流式空响应次数")
 		}
 		if summary.success || summary.failedAfterOutput {
 			return
@@ -63,12 +64,11 @@ func (rt *Runtime) generateNativeStreamResponse(ctx context.Context, req *core.R
 func (rt *Runtime) generateNativeStreamChunks(ctx context.Context, req *core.Request, apiKey string, isGemini bool, target streamTarget) nativeStreamSummary {
 	var summary nativeStreamSummary
 	var toolCount int
-	var expectsFinishMarker, sawFinishMarker bool
+	var sawFinishMarker bool
 	chunkID := stealth.GenOpenAIChunkID()
 	created := time.Now().Unix()
 	includeReasoning := openai.IncludeReasoningForRequest(req.OpenAI)
 
-	safeCall(func() { stats.Default.RecordOutbound(apiKey, req.Model) })
 	client := gemini.NewClientForKey(apiKey)
 	stream, err := client.StreamChat(ctx, req, apiKey)
 	if err != nil {
@@ -91,13 +91,8 @@ func (rt *Runtime) generateNativeStreamChunks(ctx context.Context, req *core.Req
 			break
 		}
 		if chunk == nil {
-			// Python 的 chunk 为空分支：记一次流式空响应并结束本轮。
-			logEmptyResponseCount(ctx, apiKey, "stream", req.Model, 0, config.Get().MaxEmptyResponses, "流式空响应次数")
-			summary.empty = true
-			safeCall(func() { stats.Default.Update(apiKey, req.Model, int64(summary.token)) })
 			break
 		}
-		expectsFinishMarker = true
 		if chunk.FinishReason() != "" {
 			sawFinishMarker = true
 		}
@@ -129,8 +124,14 @@ func (rt *Runtime) generateNativeStreamChunks(ctx context.Context, req *core.Req
 	if ctx.Err() != nil {
 		return summary
 	}
-	if err == nil && summary.success && expectsFinishMarker && !sawFinishMarker {
-		err = errors.New("Upstream stream ended without a finish reason")
+	if err == nil {
+		if !summary.success {
+			summary.empty = true
+			return summary
+		}
+		if !sawFinishMarker {
+			err = errors.New("Upstream stream ended without a finish reason")
+		}
 	}
 	if err != nil {
 		if summary.success {

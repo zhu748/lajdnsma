@@ -48,39 +48,63 @@ func ParseExtraModels(raw string) []string {
 
 type modelCatalog struct {
 	revision uint64
-	base     []string
-	search   []string
+	base     modelCatalogView
+	search   modelCatalogView
+}
+
+type modelCatalogView struct {
+	names []string
+	index map[string]struct{}
 }
 
 var availableModels atomic.Pointer[modelCatalog]
 var modelCatalogRevision atomic.Uint64
 
-// GetAvailableModels 返回只读的模型目录快照。联网搜索开关立即影响别名。
-func GetAvailableModels() []string {
+func currentModelCatalog(search bool) modelCatalogView {
 	catalog := availableModels.Load()
 	if catalog == nil {
-		return nil
+		return modelCatalogView{}
 	}
-	if config.Get().Search.SearchMode {
+	if search {
 		return catalog.search
 	}
 	return catalog.base
 }
 
-// SetAvailableModels 发布完整目录，并预先生成两个模式下的视图。
-func SetAvailableModels(models []string) {
-	publishModelCatalog(modelCatalogRevision.Add(1), models)
+// GetAvailableModels 返回只读的模型目录快照。联网搜索开关立即影响别名。
+func GetAvailableModels() []string {
+	return AvailableModelNames(config.Get().Search.SearchMode)
 }
 
-func publishModelCatalog(revision uint64, models []string) {
+// AvailableModelNames returns the read-only list for a specific search setting.
+func AvailableModelNames(search bool) []string {
+	return currentModelCatalog(search).names
+}
+
+// HasAvailableModel checks the catalog with the request's search setting.
+func HasAvailableModel(model string, search bool) bool {
+	_, ok := currentModelCatalog(search).index[model]
+	return ok
+}
+
+// SetAvailableModels 发布完整目录，并预先生成两个模式下的视图。
+func SetAvailableModels(models []string) {
+	publishModelCatalog(buildModelCatalog(modelCatalogRevision.Add(1), models))
+}
+
+func buildModelCatalog(revision uint64, models []string) *modelCatalog {
 	catalog := &modelCatalog{revision: revision}
 	if models != nil {
 		catalog.base = modelNamesWithAliases(models, false)
 		catalog.search = modelNamesWithAliases(models, true)
 	}
+	return catalog
+}
+
+func publishModelCatalog(catalog *modelCatalog) {
 	for {
 		current := availableModels.Load()
-		if current != nil && revision <= current.revision {
+		if current != nil && catalog.revision <= current.revision {
 			return
 		}
 		if availableModels.CompareAndSwap(current, catalog) {
@@ -89,28 +113,33 @@ func publishModelCatalog(revision uint64, models []string) {
 	}
 }
 
-func modelNamesWithAliases(models []string, search bool) []string {
+func modelNamesWithAliases(models []string, search bool) modelCatalogView {
 	names := make([]string, 0, len(models)+len(ExtraModels))
-	seen := make(map[string]bool, cap(names))
+	index := make(map[string]struct{}, cap(names))
 	add := func(name string) {
-		name = strings.TrimPrefix(name, "models/")
-		if name != "" && !seen[name] {
+		if _, exists := index[name]; name != "" && !exists {
 			names = append(names, name)
-			seen[name] = true
+			index[name] = struct{}{}
 		}
 	}
 	for _, name := range models {
-		name = strings.TrimPrefix(name, "models/")
+		name = normalizeModelName(name)
 		add(name)
 		if search && hasAnyPrefix(name, searchSupportedPrefixes) && !strings.HasSuffix(name, "-search") {
 			add(name + "-search")
 		}
 	}
 	for _, name := range ExtraModels {
-		add(name)
+		add(normalizeModelName(name))
 	}
-	return names
+	return modelCatalogView{names: names, index: index}
 }
+
+func normalizeModelName(name string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "models/"))
+}
+
+var ErrEmptyModelCatalog = errors.New("gemini: 上游未返回可用模型（模型目录为空）")
 
 // Client 对应 GeminiClient(api_key)。各方法的 apiKey 参数优先于字段；两者都为空时请求不带密钥。
 type Client struct {
@@ -260,6 +289,20 @@ func wrapReadErr(resp *http.Response, err error) error {
 	return upstreamerr.Wrap(err)
 }
 
+func readHTTPError(resp *http.Response) *upstreamerr.UpstreamError {
+	body, err := httpx.ReadAllLimit(resp, 1<<20)
+	return upstreamerr.FromResponse(resp, body, err)
+}
+
+func readChatHTTPError(ctx context.Context, resp *http.Response, key, requestType, model string) *upstreamerr.UpstreamError {
+	err := readHTTPError(resp)
+	if RecordHTTPResponseError != nil {
+		safeCall(func() { RecordHTTPResponseError(ctx, resp, err.Body) })
+	}
+	logUpstreamErrorSummary(ctx, resp.StatusCode, err.Body, redact.KeyID(key), requestType, model)
+	return err
+}
+
 // ---------------------------------------------------------------------------
 // stream_chat
 // ---------------------------------------------------------------------------
@@ -387,22 +430,16 @@ func (c *Client) StreamChat(ctx context.Context, req *core.Request, apiKey strin
 		endAttempt(attemptCtx, s.attempt, err)
 		return nil, err
 	}
-	s.resp = resp
-
 	if RecordHTTPResponseMeta != nil {
 		safeCall(func() { RecordHTTPResponseMeta(attemptCtx, resp) })
 	}
 	if resp.StatusCode != 200 {
-		body, _ := httpx.ReadAll(resp)
-		if RecordHTTPResponseError != nil {
-			safeCall(func() { RecordHTTPResponseError(attemptCtx, resp, body) })
-		}
-		logUpstreamErrorSummary(attemptCtx, resp.StatusCode, body, redact.KeyID(key), "stream", req.Model)
-		uerr := upstreamerr.New(resp.StatusCode, body)
+		uerr := readChatHTTPError(attemptCtx, resp, key, "stream", req.Model)
 		s.finish(uerr) // finally: 记录「流式请求结束」
 		return nil, uerr
 	}
 
+	s.resp = resp
 	s.reader = httpx.NewSSEReader(resp.Body)
 	return s, nil
 }
@@ -450,19 +487,12 @@ func (c *Client) completeChat(ctx context.Context, req *core.Request, key string
 	if RecordHTTPResponseMeta != nil {
 		safeCall(func() { RecordHTTPResponseMeta(ctx, resp) })
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, readChatHTTPError(ctx, resp, key, "non-stream", req.Model)
+	}
 	body, err := httpx.ReadAll(resp)
 	if err != nil {
 		return nil, wrapReadErr(resp, err)
-	}
-	if resp.StatusCode != 200 {
-		if RecordHTTPResponseError != nil {
-			safeCall(func() { RecordHTTPResponseError(ctx, resp, body) })
-		}
-		logUpstreamErrorSummary(ctx, resp.StatusCode, body, redact.KeyID(key), "non-stream", req.Model)
-	}
-	// response.raise_for_status()：所有非 2xx 都抛错
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, upstreamerr.New(resp.StatusCode, body)
 	}
 
 	decoded, err := core.Unmarshal(body)
@@ -532,12 +562,12 @@ func (c *Client) ListNativeModels(ctx context.Context, apiKey, pageSize, pageTok
 	if err != nil {
 		return nil, upstreamerr.Wrap(err)
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, readHTTPError(resp)
+	}
 	body, err := httpx.ReadAllLimit(resp, 4<<20)
 	if err != nil {
 		return nil, wrapReadErr(resp, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, upstreamerr.New(resp.StatusCode, body)
 	}
 	decoded, err := core.Unmarshal(body)
 	if err != nil {
@@ -572,7 +602,7 @@ func (c *Client) RefreshModels(ctx context.Context, apiKey string) error {
 		}
 		for _, item := range items {
 			if name := core.GetString(core.AsMap(item), "name"); name != "" {
-				models = append(models, strings.TrimPrefix(name, "models/"))
+				models = append(models, name)
 			}
 		}
 		token := data["nextPageToken"]
@@ -581,13 +611,14 @@ func (c *Client) RefreshModels(ctx context.Context, apiKey string) error {
 			return errors.New("gemini: 上游模型分页令牌不是字符串")
 		}
 		if pageToken == "" {
-			// Python（gemini.py list_available_models / main.py:191-197）对空
-			// 目录不报错：启动探测视 200+空列表为密钥有效，模型列表端点返回
-			// 空列表（200）。这里仅记 warning 以保留可观测性。
-			if len(models) == 0 && len(ExtraModels) == 0 {
-				logging.Warnf(ctx, "上游未返回可用模型（模型目录为空）")
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			publishModelCatalog(revision, models)
+			catalog := buildModelCatalog(revision, models)
+			if len(catalog.base.names) == 0 {
+				return ErrEmptyModelCatalog
+			}
+			publishModelCatalog(catalog)
 			return nil
 		}
 		if seenTokens[pageToken] {

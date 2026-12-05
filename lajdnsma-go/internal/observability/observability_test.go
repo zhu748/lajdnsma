@@ -296,3 +296,41 @@ func TestRegistryHistoryWrapPreservesOrderAndCursor(t *testing.T) {
 		t.Fatalf("snapshot after clear: gap=%v reports=%v", snap.Gap, snap.Requests)
 	}
 }
+
+func TestRegistrySnapshotDuringStageChanges(t *testing.T) {
+	reg := NewRegistry(4)
+	report := NewRequestReport("/v1/chat/completions", "")
+	reg.Start(report)
+
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 500 {
+			report.mu.Lock()
+			if i%2 == 0 {
+				report.stage = "等待上游"
+			} else {
+				report.stage = "正在输出"
+			}
+			report.mu.Unlock()
+			if i == 0 {
+				close(started)
+			}
+		}
+	}()
+	<-started
+	defer func() { <-done }()
+	for range 500 {
+		snapshot := reg.Snapshot(0)
+		if len(snapshot.Requests) != 1 {
+			t.Fatalf("snapshot has %d requests", len(snapshot.Requests))
+		}
+		stage := snapshot.Requests[0]["stage"]
+		if stage == "等待上游" && snapshot.WaitingCount != 1 ||
+			stage == "正在输出" && snapshot.StreamingCount != 1 {
+			t.Fatalf("stage %q and counters waiting=%d streaming=%d disagree",
+				stage, snapshot.WaitingCount, snapshot.StreamingCount)
+		}
+	}
+}

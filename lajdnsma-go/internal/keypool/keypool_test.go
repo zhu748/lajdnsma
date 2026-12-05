@@ -219,3 +219,99 @@ func TestPVPResolvesHexIDWithOnlyDigits(t *testing.T) {
 		t.Fatalf("仅含数字的十六进制选择器未匹配，ok = %t", ok)
 	}
 }
+
+func TestAvailabilityKeepsLongerCooldown(t *testing.T) {
+	testSettings()
+	p := New()
+	now := time.Unix(1_000_000, 0)
+	p.SetClock(func() time.Time { return now })
+	const key = "test-key"
+	p.MarkFailure(key, 429, nil, "")
+	now = now.Add(time.Second)
+	p.MarkFailure(key, 503, nil, "")
+	if remaining := p.PeekCooldownRemaining(key); remaining != 59 {
+		t.Fatalf("remaining cooldown = %v, want 59 seconds", remaining)
+	}
+	now = now.Add(60 * time.Second)
+	p.MarkFailure(key, 403, nil, "denied")
+	p.ClearAllBlocks()
+	if p.IsCooledDown(key) {
+		t.Fatal("clearing the permanent block left the key unavailable")
+	}
+}
+
+func TestSelectValidKeysReservesConcurrentRPM(t *testing.T) {
+	t.Setenv("MAX_OUTBOUND_RPM", "3")
+	t.Setenv("OUTBOUND_RPM_BACKOFF_FRACTION", "1")
+	s := testSettings()
+	s.GeminiAPIKeys = "AIzaSyAAAABBBBCCCCDDDDEEEEFFFFGGGGHHHHI"
+	config.Set(s)
+	p := New()
+	m := stats.NewManager()
+	p.SetStats(m)
+	keys := p.Keys()
+	if len(keys) != 1 {
+		t.Fatalf("expected one test key, got %d", len(keys))
+	}
+
+	start := make(chan struct{})
+	const requests = 20
+	results := make(chan int, requests)
+	for range requests {
+		go func() {
+			<-start
+			results <- len(p.SelectValidKeys(t.Context(), 1, "non-stream", "gemini-2.5-flash", nil))
+		}()
+	}
+	close(start)
+	admitted := 0
+	for range requests {
+		admitted += <-results
+	}
+	if recorded := m.CallsLastMinuteForKey(keys[0]); admitted != 3 || recorded != 3 {
+		t.Fatalf("selected %d requests and recorded %d, want 3", admitted, recorded)
+	}
+}
+
+func TestRotationContinuesDuringBlockPersistence(t *testing.T) {
+	saved := config.Get()
+	t.Cleanup(func() { config.Set(saved) })
+	testSettings()
+	p := New()
+	p.SetStats(stats.NewManager())
+	p.SetKeys([]string{"blocked-key", "available-key"})
+
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	finished := make(chan struct{})
+	p.SetPersister(func() {
+		close(started)
+		<-unblock
+	})
+	go func() {
+		defer close(finished)
+		p.RecordBlock("blocked-key", 403, "denied")
+	}()
+	defer func() {
+		close(unblock)
+		<-finished
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("persistence did not start")
+	}
+	chosen := make(chan []string, 1)
+	go func() {
+		chosen <- p.SelectValidKeys(t.Context(), 1, "non-stream", "gemini-2.5-flash", []string{"blocked-key"})
+	}()
+	select {
+	case keys := <-chosen:
+		if len(keys) != 1 || keys[0] != "available-key" {
+			t.Fatalf("rotation selected %v", keys)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("rotation waited for persistence")
+	}
+}

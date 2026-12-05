@@ -3,10 +3,13 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
@@ -309,5 +312,30 @@ func TestChatRequestCoercionAndValidation(t *testing.T) {
 		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), tc.want) || rt.got != nil {
 			t.Fatalf("request %s: status=%d body=%s routed=%v", tc.body, rec.Code, rec.Body.String(), rt.got != nil)
 		}
+	}
+}
+
+type failedFlushWriter struct {
+	*httptest.ResponseRecorder
+}
+
+func (w failedFlushWriter) FlushError() error { return errors.New("connection closed") }
+
+type trackedStream struct {
+	io.Reader
+	closed bool
+}
+
+func (s *trackedStream) Close() error {
+	s.closed = true
+	return nil
+}
+
+func TestWriteResultStopsAfterFlushFailure(t *testing.T) {
+	rec := httptest.NewRecorder()
+	stream := &trackedStream{Reader: iotest.OneByteReader(strings.NewReader("ab"))}
+	WriteResult(failedFlushWriter{rec}, &Result{StatusCode: http.StatusOK, Stream: stream})
+	if rec.Body.String() != "a" || !stream.closed {
+		t.Fatalf("body = %q, stream closed = %v", rec.Body.String(), stream.closed)
 	}
 }

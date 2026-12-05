@@ -42,11 +42,12 @@ func NewManager() *Manager {
 }
 
 // Config 返回当前配置视图的快照。
-func (m *Manager) Config() Config {
+func (m *Manager) Config() Config { return m.configView(config.Get()) }
+
+func (m *Manager) configView(settings *config.Settings) Config {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	cfg := m.cfg
-	settings := config.Get()
+	m.mu.RUnlock()
 	cfg.APIKey = settings.Password
 	cfg.GoogleCredentialsJSON = settings.GoogleCredentialsJSON
 	cfg.EnableVertex = settings.EnableVertex
@@ -54,7 +55,21 @@ func (m *Manager) Config() Config {
 	cfg.ExpressAPIKeys = parseExpressKeys(settings.VertexExpressAPIKey)
 	cfg.FakeStreaming = settings.FakeStreaming
 	cfg.FakeStreamingInterval = settings.FakeStreamingInterval
+	cfg.PrefillFix = settings.PrefillFix
+	cfg.PrefillFixPrompt = settings.PrefillFixPrompt
+	cfg.PrefillFixStripEcho = settings.PrefillFixStripEcho
+	cfg.PrefillFixModels = settings.PrefillFixModels
+	cfg.PrefillFixExcludeModels = settings.PrefillFixExcludeModels
 	return cfg
+}
+
+type requestConfigKey struct{}
+
+func (m *Manager) requestConfig(ctx context.Context) Config {
+	if cfg, ok := ctx.Value(requestConfigKey{}).(Config); ok {
+		return cfg
+	}
+	return m.Config()
 }
 
 // CredentialManager 返回凭证管理器（对应 get_credential_manager 的模块级单例）。
@@ -184,15 +199,13 @@ func (m *Manager) Init(ctx context.Context) (err error) {
 
 	totalCreds := manager.GetTotalCredentials()
 	infoLog(ctx, fmt.Sprintf("凭证管理器当前有 %d 个可用凭证", totalCreds))
-	infoLog(ctx, "正在通过临时客户端验证一个凭证")
+	infoLog(ctx, "正在加载服务账号并预热客户端")
 
 	credential, tempProjectID := manager.GetRandomCredentials(ctx)
 	if credential != nil && tempProjectID != "" {
-		if client := m.getClientFromPool(tempProjectID, credential, vertexDefaultLocation); client != nil {
-			infoLog(ctx, fmt.Sprintf("项目 %s 的凭证验证成功，初始化检查通过", tempProjectID))
-			return nil
-		}
-		warnLog(ctx, fmt.Sprintf("通过临时客户端验证凭证失败：%s；请检查凭证有效性", "client creation failed"))
+		client := m.acquireServiceAccountClient(cfg, tempProjectID, credential, vertexDefaultLocation)
+		client.release()
+		infoLog(ctx, fmt.Sprintf("项目 %s 的凭证已加载，客户端已初始化", tempProjectID))
 		return nil
 	}
 	if totalCreds > 0 {
@@ -214,12 +227,11 @@ func baseURLForLocation(location string) string {
 	return fmt.Sprintf(regionalBaseURLTemplate, location)
 }
 
-// getClientFromPool 对应 _get_client_from_pool(project_id, creds, location="global")。
-func (m *Manager) getClientFromPool(projectID string, credential *Credential, location string) *vertexClient {
+// acquireServiceAccountClient returns a client reserved for the request.
+func (m *Manager) acquireServiceAccountClient(cfg Config, projectID string, credential *Credential, location string) *vertexClient {
 	if location == "" {
 		location = vertexDefaultLocation
 	}
-	cfg := m.Config()
 	client := newServiceAccountClient(cfg, credential, "", projectID)
 	if location != client.location {
 		client.location = location
@@ -227,15 +239,11 @@ func (m *Manager) getClientFromPool(projectID string, credential *Credential, lo
 		client.key = poolKey{
 			Kind:     "sa",
 			Endpoint: client.baseURL,
-			Token:    identityKey(credential),
+			Identity: credential.identity(),
 			Extra:    projectID + "|" + location,
 		}
 	}
-	client.httpClient = m.clients.get(client.key, newUpstreamHTTPClient, nil)
-	if client.httpClient == nil {
-		errorLog(context.Background(), fmt.Sprintf("为项目 %s 创建 Vertex 客户端失败：%v", projectID, "nil client"))
-		return nil
-	}
+	client.httpClient, client.release = m.clients.acquire(client.key, newUpstreamHTTPClient)
 	return client
 }
 
@@ -246,21 +254,13 @@ func (m *Manager) refreshAuth(ctx context.Context, credential *Credential) (stri
 
 // streamResult 把生产者协程包装成 SSE 流结果；release 在流关闭时执行一次。
 func (m *Manager) streamResult(ctx context.Context, produce func(context.Context, io.Writer) error, release func()) *Result {
-	reader, writer := io.Pipe()
-	streamCtx, cancel := context.WithCancel(ctx)
-	go func() {
-		defer cancel()
-		if err := produce(streamCtx, writer); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+	stream := httpx.PipeStream(ctx, func(streamCtx context.Context, writer io.Writer) error {
+		err := produce(streamCtx, writer)
+		if err != nil && streamCtx.Err() == nil && !errors.Is(err, io.ErrClosedPipe) {
 			errorLog(streamCtx, fmt.Sprintf("流式响应输出失败：%v", err))
 		}
-		_ = writer.Close()
-	}()
-	stream := withRelease(reader, func() {
-		cancel()
-		if release != nil {
-			release()
-		}
-	})
+		return err
+	}, release)
 	return &Result{StatusCode: http.StatusOK, ContentType: "text/event-stream", Stream: stream}
 }
 
@@ -280,7 +280,7 @@ func jsonResult(statusCode int, payload any) *Result {
 
 // CloseCachedOpenAIClients 对应 close_cached_openai_clients。
 func (m *Manager) CloseCachedOpenAIClients() {
-	m.clients.shutdown("openai")
+	m.clients.reset("openai")
 }
 
 // ResetClientPool 对应 reset_client_pool：清空令牌缓存并退役全部客户端。
@@ -297,5 +297,5 @@ func (m *Manager) Shutdown() {
 
 // Close 对应 client_pool.shutdown() + close_async_client()：进程退出时释放全部连接。
 func (m *Manager) Close() {
-	m.clients.shutdown("")
+	m.clients.reset("")
 }

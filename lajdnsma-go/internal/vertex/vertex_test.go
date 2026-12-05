@@ -146,9 +146,9 @@ func TestParseModelRequest(t *testing.T) {
 		},
 	}
 	for _, testCase := range tests {
-		flags := parseModelRequest(testCase.model)
+		flags := ParseModelRequest(testCase.model)
 		if flags.BaseModelName != testCase.baseName {
-			t.Errorf("parseModelRequest(%q).BaseModelName = %q, want %q",
+			t.Errorf("ParseModelRequest(%q).BaseModelName = %q, want %q",
 				testCase.model, flags.BaseModelName, testCase.baseName)
 		}
 		if flags.IsOpenAIDirectModel != testCase.want.IsOpenAIDirectModel ||
@@ -159,7 +159,7 @@ func TestParseModelRequest(t *testing.T) {
 			flags.IsNothinkingModel != testCase.want.IsNothinkingModel ||
 			flags.IsMaxThinkingModel != testCase.want.IsMaxThinkingModel ||
 			flags.IsExpressModelRequest != testCase.want.IsExpressModelRequest {
-			t.Errorf("parseModelRequest(%q) flags = %+v, want %+v", testCase.model, flags, testCase.want)
+			t.Errorf("ParseModelRequest(%q) flags = %+v, want %+v", testCase.model, flags, testCase.want)
 		}
 	}
 }
@@ -175,7 +175,7 @@ func TestValidateSpecialVariants(t *testing.T) {
 		{model: "gemini-2.5-pro-max", wantErr: true},
 	}
 	for _, testCase := range tests {
-		flags := parseModelRequest(testCase.model)
+		flags := ParseModelRequest(testCase.model)
 		err := validateSpecialVariants(testCase.model, flags)
 		if (err != nil) != testCase.wantErr {
 			t.Errorf("validateSpecialVariants(%q) error = %v, wantErr %v", testCase.model, err, testCase.wantErr)
@@ -650,7 +650,8 @@ func TestExpressChatUsesPooledTransportAndLiveStreamingSettings(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(chunk))}, nil
 	})}
-	manager.clients.get(key, func() *http.Client { return client }, nil)
+	_, release := manager.clients.acquire(key, func() *http.Client { return client })
+	release()
 
 	req := core.NewOpenAIRequest(&core.ChatCompletionRequest{
 		Model:    "[EXPRESS] gemini-2.5-flash",

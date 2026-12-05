@@ -114,8 +114,7 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 	}
 	captureCount, captureBytes := 0, int64(0)
 	if debugcapture.DefaultStore != nil {
-		captureCount = debugcapture.DefaultStore.Count()
-		captureBytes = debugcapture.DefaultStore.TotalBytes()
+		captureCount, captureBytes = debugcapture.DefaultStore.Usage()
 	}
 
 	data := map[string]any{

@@ -1,6 +1,8 @@
 package debugcapture
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -208,5 +210,74 @@ func TestFormatRecordAsTxt(t *testing.T) {
 	raw, _ := store.readRecord("cccccccccccc")
 	if fromBytes, err := FormatRecordBytesAsTxt(raw); err != nil || fromBytes != txt {
 		t.Fatalf("FormatRecordBytesAsTxt 不一致: %v", err)
+	}
+}
+
+func TestStoreLoadsIndexFromFallbackDirectory(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TMPDIR", root)
+	t.Setenv("TMP", root)
+	t.Setenv("TEMP", root)
+	withCaptureConfig(t, func(s *config.Settings) {
+		s.DebugCaptureDir = FallbackCaptureDir()
+		s.DebugMaxRecords = 10
+	})
+	const id = "aaaaaaaaaaaa"
+	store := NewStore()
+	if !store.Save(id, map[string]any{"text": "first capture"}, nil) {
+		t.Fatal("could not write the first capture")
+	}
+
+	desired := filepath.Join(root, "regular-file")
+	if err := os.WriteFile(desired, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.Update(func(s *config.Settings) { s.DebugCaptureDir = desired })
+
+	restarted := NewStore()
+	if restarted.Count() != 1 || !restarted.HasRecord(id) {
+		t.Fatal("fallback index was lost after restart")
+	}
+	if !restarted.Save(id, map[string]any{"text": strings.Repeat("x", 256)}, nil) {
+		t.Fatal("could not replace the first capture")
+	}
+	info, err := os.Stat(recordPath(FallbackCaptureDir(), id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted.Count() != 1 || restarted.TotalBytes() != info.Size() {
+		t.Fatalf("after replacement: count=%d, bytes=%d want 1, %d",
+			restarted.Count(), restarted.TotalBytes(), info.Size())
+	}
+	if got := restarted.DeleteFromStore([]string{id, id}); got != 1 ||
+		restarted.Count() != 0 || restarted.TotalBytes() != 0 {
+		t.Fatalf("after deletion: deleted=%d, count=%d, bytes=%d",
+			got, restarted.Count(), restarted.TotalBytes())
+	}
+}
+
+func TestStoreKeepsQuotaEntryWhenDeletionFails(t *testing.T) {
+	dir := t.TempDir()
+	withCaptureConfig(t, func(s *config.Settings) { s.DebugCaptureDir = dir })
+	const id = "aaaaaaaaaaaa"
+	store := NewStore()
+	if !store.Save(id, map[string]any{"text": "saved capture"}, nil) {
+		t.Fatal("could not save capture")
+	}
+	before := store.TotalBytes()
+	path := recordPath(dir, id)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "retained"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if deleted := store.DeleteFromStore([]string{id}); deleted != 0 ||
+		store.Count() != 1 || store.TotalBytes() != before {
+		t.Fatalf("failed deletion changed the index: deleted=%d, count=%d, bytes=%d",
+			deleted, store.Count(), store.TotalBytes())
 	}
 }

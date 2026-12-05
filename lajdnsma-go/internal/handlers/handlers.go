@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/netip"
@@ -122,7 +123,7 @@ func WriteResult(w http.ResponseWriter, res *Result) {
 		if res.StatusCode != 0 {
 			w.WriteHeader(res.StatusCode)
 		}
-		flusher, _ := w.(http.Flusher)
+		controller := http.NewResponseController(w)
 		buf := streamBufPool.Get().(*[]byte)
 		defer streamBufPool.Put(buf)
 		for {
@@ -131,8 +132,8 @@ func WriteResult(w http.ResponseWriter, res *Result) {
 				if _, werr := w.Write((*buf)[:n]); werr != nil {
 					return
 				}
-				if flusher != nil {
-					flusher.Flush()
+				if flushErr := controller.Flush(); flushErr != nil && !errors.Is(flushErr, http.ErrNotSupported) {
+					return
 				}
 			}
 			if err != nil {

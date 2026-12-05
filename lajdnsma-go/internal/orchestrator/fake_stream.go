@@ -77,6 +77,7 @@ func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *ke
 	sendKeepalive := func() bool {
 		if err := target.onChunk(nil, core.SSEData(keepalivePayload(req, isGemini))); err != nil {
 			batch.cancelPending()
+			outcome.aborted = true
 			return false
 		}
 		return true
@@ -121,6 +122,7 @@ func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *ke
 				}
 				if err := target.onChunk(task.response, sse); err != nil {
 					batch.cancelPending()
+					outcome.aborted = true
 					return outcome
 				}
 				batch.cancelPending()

@@ -21,6 +21,7 @@ import (
 	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/observability"
+	"lajdnsma-go/internal/retry"
 	"lajdnsma-go/internal/stats"
 	"lajdnsma-go/internal/testutil"
 )
@@ -289,6 +290,64 @@ func TestChatStream(t *testing.T) {
 	}
 	if content.String() != "你好，世界" {
 		t.Fatalf("流式拼接内容 = %q", content.String())
+	}
+}
+
+func TestZeroEmptyLimitStillCallsUpstream(t *testing.T) {
+	e := newEnv(t)
+	for _, tc := range []struct {
+		name      string
+		stream    bool
+		fake      bool
+		keepalive bool
+	}{
+		{name: "non-stream"},
+		{name: "JSON keepalive", keepalive: true},
+		{name: "native stream", stream: true},
+		{name: "fake stream", stream: true, fake: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config.Update(func(s *config.Settings) {
+				s.MaxEmptyResponses = 0
+				s.FakeStreaming = tc.fake
+				s.NonstreamKeepaliveEnabled = tc.keepalive
+			})
+			before := len(e.upstream.Requests())
+			payload := map[string]any{
+				"model":    "gemini-2.5-flash",
+				"messages": []any{map[string]any{"role": "user", "content": tc.name}},
+				"stream":   tc.stream,
+			}
+			status, _, body := e.do(t, http.MethodPost, "/aistudio/chat/completions", payload, e.authed())
+			if status != http.StatusOK || !strings.Contains(string(body), "你好") {
+				t.Fatalf("status = %d body = %s", status, body)
+			}
+			if got := len(e.upstream.Requests()) - before; got != 1 {
+				t.Fatalf("upstream calls = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestEmptyNativeStreamCountsTowardEmptyLimit(t *testing.T) {
+	e := newEnv(t)
+	e.upstream.StreamChunks = nil
+	config.Update(func(s *config.Settings) {
+		s.MaxEmptyResponses = 1
+		s.MaxRetryNum = 3
+	})
+	payload := map[string]any{
+		"model":    "gemini-2.5-flash",
+		"messages": []any{map[string]any{"role": "user", "content": "empty stream"}},
+		"stream":   true,
+	}
+	before := len(e.upstream.Requests())
+	status, _, body := e.do(t, http.MethodPost, "/aistudio/chat/completions", payload, e.authed())
+	if status != http.StatusOK || !strings.Contains(string(body), retry.EmptyResponseLimitMessage) {
+		t.Fatalf("expected the empty-response error frame, got %d %s", status, body)
+	}
+	if got := len(e.upstream.Requests()) - before; got != 1 {
+		t.Fatalf("empty stream made %d upstream calls, want 1", got)
 	}
 }
 
@@ -647,6 +706,50 @@ func TestUpstreamFailureRotatesToNextKey(t *testing.T) {
 	}
 	if got := core.AsMap(core.GetSlice(decode(t, body), "choices")[0].(map[string]any)["message"])["content"]; got != "你好，世界" {
 		t.Fatalf("content = %v", got)
+	}
+}
+
+func TestRetryAfterCoolsDownAIStudioKey(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     int
+		stream     bool
+		errorBody  string
+		wantStatus int
+	}{
+		{"oversized quota error", 429, false, strings.Repeat("x", (1<<20)+1), 503},
+		{"stream unavailable", 503, true, "temporarily unavailable", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "180")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.errorBody)
+			}))
+			t.Cleanup(upstream.Close)
+			base, previous := gemini.BaseURL, config.Get()
+			t.Cleanup(func() {
+				gemini.BaseURL = base
+				config.Set(previous)
+			})
+			gemini.BaseURL = upstream.URL
+			config.Update(func(s *config.Settings) {
+				s.PvpMode = false
+				s.MaxRetryNum = 1
+				s.NonstreamKeepaliveEnabled = false
+			})
+			status, _, body := e.do(t, http.MethodPost, "/v1/chat/completions", map[string]any{
+				"model": "gemini-2.5-flash", "stream": tc.stream,
+				"messages": []any{map[string]any{"role": "user", "content": "retry hint regression"}},
+			}, e.authed())
+			if status != tc.wantStatus || !strings.Contains(string(body), `"error"`) {
+				t.Fatalf("status = %d, response = %q", status, body)
+			}
+			if remaining := e.app.Keys.PeekCooldownRemaining(e.key); remaining < 170 || remaining > 180 {
+				t.Fatalf("cooldown remaining = %.2fs, expected the 180s Retry-After", remaining)
+			}
+		})
 	}
 }
 

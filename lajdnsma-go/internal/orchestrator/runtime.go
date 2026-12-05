@@ -133,11 +133,11 @@ func (rt *Runtime) getCache(ctx context.Context, cacheKey string, isStream, isGe
 
 // ---- 可用模型 / 安全设置 ----
 
-func (rt *Runtime) models() []string {
+func (rt *Runtime) models(search bool) []string {
 	if rt.AvailableModels != nil {
 		return rt.AvailableModels()
 	}
-	return gemini.GetAvailableModels()
+	return gemini.AvailableModelNames(search)
 }
 
 // safetySettings 返回 (standard, g2) 安全设置；未注入时回退到 config 的默认值。
@@ -252,6 +252,9 @@ func (rt *Runtime) processRequest(ctx context.Context, req *core.Request, cacheK
 		result, err = rt.processNonstreamRequest(ctx, req, cacheKey, isGemini)
 	}
 	if err := ctx.Err(); err != nil {
+		if result != nil && result.Stream != nil {
+			_ = result.Stream.Close()
+		}
 		return nil, err
 	}
 	if err == nil && result != nil {

@@ -104,7 +104,7 @@ func (r *RequestReport) BeginAttempt(ctx context.Context, backend, model, key st
 	}
 	r.mu.Unlock()
 
-	r.registryOrDefault().UpstreamStart(r)
+	r.registryOrDefault().refreshUpstream(r)
 	if capture != nil {
 		capture.EnsureAttempt(record)
 	}
@@ -241,7 +241,7 @@ func (r *RequestReport) EndAttempt(ctx context.Context, record *AttemptRecord, e
 	r.mu.Unlock()
 
 	if idle {
-		r.registryOrDefault().UpstreamFinish(r)
+		r.registryOrDefault().refreshUpstream(r)
 	}
 	if capture != nil {
 		capture.FinishAttempt(record, err)

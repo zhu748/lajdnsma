@@ -102,44 +102,85 @@ func (m *Manager) Update(apiKey, model string, tokens int64) {
 	b.Tokens += tokens
 }
 
-// RecordOutbound 在上游请求发射时记录 RPM 窗口时间戳。
-func (m *Manager) RecordOutbound(apiKey, model string) {
-	now := float64(time.Now().UnixMilli()) / 1000
+// OutboundLimit describes why an outbound request could not be admitted.
+type OutboundLimit uint8
+
+const (
+	OutboundAllowed OutboundLimit = iota
+	OutboundMinuteLimit
+	OutboundDailyLimit
+	OutboundTrackingFull
+)
+
+// AdmitOutbound checks limits and records the admitted request under one lock.
+func (m *Manager) AdmitOutbound(apiKey string, rpmLimit, dailyLimit int) OutboundLimit {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	w, ok := m.rpm[apiKey]
-	if !ok && len(m.rpm) >= maxTrackedKeys {
-		return
+	now := float64(time.Now().UnixMilli()) / 1000
+	window := trimRPMWindow(m.rpm[apiKey], now-rpmWindowSeconds)
+	if len(window) >= rpmLimit {
+		return OutboundMinuteLimit
 	}
-	w = append(w, now)
-	cutoff := now - rpmWindowSeconds
+	if m.apiKeyCounts[apiKey] >= int64(dailyLimit) {
+		return OutboundDailyLimit
+	}
+	if !m.recordOutboundLocked(apiKey, window, now, rpmLimit) {
+		return OutboundTrackingFull
+	}
+	return OutboundAllowed
+}
+
+// RecordOutbound records an outbound request whose key was selected explicitly.
+func (m *Manager) RecordOutbound(apiKey, _ string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := float64(time.Now().UnixMilli()) / 1000
+	window := trimRPMWindow(m.rpm[apiKey], now-rpmWindowSeconds)
+	m.recordOutboundLocked(apiKey, window, now, max(rpmWindowMaxEntries, MaxOutboundRPM()))
+}
+
+func (m *Manager) recordOutboundLocked(apiKey string, window []float64, now float64, limit int) bool {
+	if _, known := m.rpm[apiKey]; !known && len(m.rpm) >= maxTrackedKeys {
+		m.cleanRPMWindowsLocked(now - rpmWindowSeconds)
+		if len(m.rpm) >= maxTrackedKeys {
+			return false
+		}
+	}
+	if len(window) >= limit {
+		window = window[len(window)-limit+1:]
+	}
+	m.rpm[apiKey] = append(window, now)
+	return true
+}
+
+func (m *Manager) cleanRPMWindowsLocked(cutoff float64) {
+	for key, window := range m.rpm {
+		if len(window) == 0 || window[len(window)-1] < cutoff {
+			delete(m.rpm, key)
+		}
+	}
+}
+
+func trimRPMWindow(window []float64, cutoff float64) []float64 {
 	i := 0
-	for i < len(w) && w[i] < cutoff {
+	for i < len(window) && window[i] < cutoff {
 		i++
 	}
-	if i > 0 {
-		w = w[i:]
-	}
-	if len(w) > rpmWindowMaxEntries {
-		w = w[len(w)-rpmWindowMaxEntries:]
-	}
-	m.rpm[apiKey] = w
+	return window[i:]
 }
 
 // CallsLastMinuteForKey 返回 key 最近 60 秒的发射次数。
 func (m *Manager) CallsLastMinuteForKey(apiKey string) int {
-	now := float64(time.Now().UnixMilli()) / 1000
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	w := m.rpm[apiKey]
-	cutoff := now - rpmWindowSeconds
-	i := 0
-	for i < len(w) && w[i] < cutoff {
-		i++
+	now := float64(time.Now().UnixMilli()) / 1000
+	window := trimRPMWindow(m.rpm[apiKey], now-rpmWindowSeconds)
+	if len(window) > 0 {
+		m.rpm[apiKey] = window
+	} else {
+		delete(m.rpm, apiKey)
 	}
-	w = w[i:]
-	m.rpm[apiKey] = w
-	return len(w)
+	return len(window)
 }
 
 // Usage 返回 key 自上次重置以来的调用次数（model 非空时为该模型的次数）。
@@ -292,13 +333,15 @@ func (m *Manager) APIKeyStats(keys []string, dailyLimit int) []KeyStat {
 func (m *Manager) Cleanup() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cutoff := minuteTS(time.Now().Add(-24 * time.Hour))
+	now := time.Now()
+	cutoff := minuteTS(now.Add(-24 * time.Hour))
 	for ts := range m.timeBuckets {
 		if ts < cutoff {
 			delete(m.timeBuckets, ts)
 		}
 	}
-	m.lastCleanup = time.Now()
+	m.cleanRPMWindowsLocked(float64(now.UnixMilli())/1000 - rpmWindowSeconds)
+	m.lastCleanup = now
 }
 
 // MaybeCleanup 每小时清理一次（force 强制）。

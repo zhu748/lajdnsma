@@ -155,44 +155,41 @@ func TestDayBucketIsPerHostNotPerPath(t *testing.T) {
 func TestSweepDropsExpiredEntries(t *testing.T) {
 	l := New()
 	now := time.Now()
-	// 构造两条过期条目：分钟键 TTL 90s，日键 TTL 86400+300s。
-	l.entries["9.9.9.9:/old:123456"] = &entry{count: 5, startedAt: now.Add(-2 * time.Minute)}
-	l.entries["9.9.9.9:2000-01-01"] = &entry{count: 5, startedAt: now.Add(-49 * time.Hour)}
-	l.entries["9.9.9.9:2026-01-01"] = &entry{count: 5, startedAt: now.Add(-time.Minute)} // 未过期的日键
+	minute := minuteScope{host: "9.9.9.9", path: "/old"}
+	l.minutes[minute] = entry{count: 5, startedAt: now.Add(-2 * time.Minute)}
+	l.days["9.9.9.9"] = entry{count: 5, startedAt: now.Add(-49 * time.Hour)}
+	l.days["8.8.8.8"] = entry{count: 5, startedAt: now.Add(-time.Minute)}
 	l.lastSweep = now.Add(-time.Hour)
 
 	if err := l.Check("1.1.1.1", "/x", 10, 10); err != nil {
 		t.Fatalf("Check 返回错误：%v", err)
 	}
-	if _, ok := l.entries["9.9.9.9:/old:123456"]; ok {
-		t.Fatal("过期的分钟键应被清理")
+	if _, ok := l.minutes[minute]; ok {
+		t.Fatal("过期的分钟桶应被清理")
 	}
-	if _, ok := l.entries["9.9.9.9:2000-01-01"]; ok {
-		t.Fatal("过期的日键应被清理")
+	if _, ok := l.days["9.9.9.9"]; ok {
+		t.Fatal("过期的日桶应被清理")
 	}
-	if _, ok := l.entries["9.9.9.9:2026-01-01"]; !ok {
-		t.Fatal("未过期的日键不应被清理")
-	}
-	if got := len(l.entries); got != 3 { // 1.1.1.1 的分钟键 + 日键 + 保留的日键
-		t.Fatalf("清理后条目数 = %d，期望 3", got)
+	if _, ok := l.days["8.8.8.8"]; !ok {
+		t.Fatal("未过期的日桶应保留")
 	}
 }
 
-func TestIsMinuteKey(t *testing.T) {
-	cases := []struct {
-		key  string
-		want bool
-	}{
-		{"1.2.3.4:/v1/chat:28812345", true},
-		{"1.2.3.4:/v1/chat:0", true},
-		{"1.2.3.4:2026-12-04", false},
-		{"host:path", false},
-		{"", false},
-		{":123", true},
+func TestFixedWindowsResetAtMinuteAndUTCDate(t *testing.T) {
+	l := New()
+	before := time.Date(2026, 12, 5, 23, 58, 59, 0, time.UTC)
+	const host = "2001:db8::1"
+	check := func(at time.Time) error { return l.checkLocked(at, host, "/v1/chat/completions", 1, 2) }
+
+	if err := check(before); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		if got := isMinuteKey(tc.key); got != tc.want {
-			t.Errorf("isMinuteKey(%q) = %v，期望 %v", tc.key, got, tc.want)
-		}
+	requireLimited(t, check(before), "Too many requests per minute")
+	requireLimited(t, check(before.Add(time.Second)), "Too many requests per day from this IP")
+	if err := check(before.Add(61 * time.Second)); err != nil {
+		t.Fatalf("UTC day rollover did not reset the daily limit: %v", err)
+	}
+	if len(l.minutes) != 1 || len(l.days) != 1 {
+		t.Fatalf("window rollover kept previous entries: %d minute, %d daily", len(l.minutes), len(l.days))
 	}
 }

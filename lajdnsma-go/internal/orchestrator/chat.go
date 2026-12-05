@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/messages"
 	"lajdnsma-go/internal/observability"
@@ -81,11 +83,14 @@ func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request) (*ChatRe
 	}
 	ctx = config.WithGenerationSettings(ctx)
 	generation := config.CurrentGenerationSettings(ctx)
-	cacheKey := buildRequestCacheKey(req, isGemini, generation)
-	observability.RecordRequestParams(ctx, map[string]any{"cache_key_prefix": cacheKeyPrefix(cacheKey)})
-	if invalid := rt.ensureModelAvailable(ctx, req.Model); invalid != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if invalid := rt.ensureModelAvailable(ctx, req.Model, generation.Settings.Search.SearchMode); invalid != nil {
 		return invalid, nil
 	}
+	cacheKey := buildRequestCacheKey(req, isGemini, generation)
+	observability.RecordRequestParams(ctx, map[string]any{"cache_key_prefix": cacheKeyPrefix(cacheKey)})
 	// Python 此处固定写 "non-stream"（即便请求是流式），保持一致。
 	logging.Infof(ctx, fmt.Sprintf("请求缓存键: %s...", cacheKeyPrefix(cacheKey)),
 		"request_type", "non-stream", "model", req.Model)
@@ -121,18 +126,22 @@ func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request) (*ChatRe
 
 // dispatchChat 按 ENABLE_VERTEX 选择后端（协议入口复用同一条 chat 链路）。
 func (rt *Runtime) dispatchChat(ctx context.Context, req *core.Request, httpReq *http.Request) (*ChatResult, error) {
-	if config.Get().EnableVertex {
+	if config.CurrentGenerationSettings(ctx).Settings.EnableVertex {
 		return rt.HandleVertexChat(ctx, req, httpReq)
 	}
 	return rt.HandleAistudioChat(ctx, req, httpReq)
 }
 
 // ensureModelAvailable 对应 request_helpers.ensure_model_available。
-func (rt *Runtime) ensureModelAvailable(ctx context.Context, model string) *ChatResult {
-	for _, available := range rt.models() {
-		if available == model {
-			return nil
-		}
+func (rt *Runtime) ensureModelAvailable(ctx context.Context, model string, search bool) *ChatResult {
+	var available bool
+	if rt.AvailableModels != nil {
+		available = slices.Contains(rt.AvailableModels(), model)
+	} else {
+		available = gemini.HasAvailableModel(model, search)
+	}
+	if available {
+		return nil
 	}
 	logging.Errorf(ctx, "无效的模型", "model", model, "status_code", http.StatusBadRequest)
 	return detailResult(http.StatusBadRequest, "无效的模型")

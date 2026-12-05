@@ -14,6 +14,7 @@ import (
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/messages"
 	"lajdnsma-go/internal/upstreamerr"
 )
@@ -662,6 +663,45 @@ func TestStreamChat(t *testing.T) {
 	}
 }
 
+func TestHTTPErrorRetainsStatusAndRetryAfterWhenBodyReadFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		size int
+		err  error
+	}{
+		{"oversized", strings.Repeat("x", (1<<20)+1), (1 << 20) + 1, httpx.ErrResponseTooLarge},
+		{"truncated", "partial", 128, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "83")
+				w.Header().Set("Content-Length", fmt.Sprint(tc.size))
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(srv.Close)
+			withBaseURL(t, srv)
+			client := NewClientForKey("synthetic-key")
+			ctx := t.Context()
+			request := core.NewGeminiRequest(map[string]any{
+				"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hello"}}}},
+			}, "gemini-2.5-flash", false, "v1beta")
+
+			_, completeErr := client.CompleteChat(ctx, request, "")
+			_, streamErr := client.StreamChat(ctx, request, "")
+			_, listErr := client.ListNativeModels(ctx, "", "", "")
+			for i, err := range []error{completeErr, streamErr, listErr} {
+				var upstream *upstreamerr.UpstreamError
+				if !errors.As(err, &upstream) || upstream.StatusCode != 429 ||
+					upstream.RetryAfter != "83" || !errors.Is(err, tc.err) {
+					t.Errorf("call %d lost HTTP status, retry hint, or read error: %#v", i, err)
+				}
+			}
+		})
+	}
+}
+
 func TestStreamChatEchoFilter(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -788,6 +828,52 @@ func TestRefreshModelsPaginatesAndPublishesAtomically(t *testing.T) {
 	want = "gemini-2.5-flash,gemini-2.5-flash-search,gemini-3-pro,gemini-3-pro-search,gemini-embedding-001,custom-model-x,legacy-y"
 	if got := strings.Join(GetAvailableModels(), ","); got != want {
 		t.Fatalf("live search catalog = %s, want %s", got, want)
+	}
+	if !HasAvailableModel("gemini-3-pro-search", true) || HasAvailableModel("gemini-3-pro-search", false) ||
+		!HasAvailableModel("legacy-y", false) || HasAvailableModel("missing", true) {
+		t.Fatal("model lookup index disagrees with catalog views")
+	}
+}
+
+func TestEmptyRefreshKeepsPublishedCatalog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Goog-Api-Key") {
+		case "empty":
+			_, _ = io.WriteString(w, `{"models":[]}`)
+		case "invalid":
+			_, _ = io.WriteString(w, `{"models":[{"name":" "},{"name":"models/ "},{}]}`)
+		default:
+			_, _ = io.WriteString(w, `{"models":[{"name":"models/gemini-3-pro"}]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	withBaseURL(t, srv)
+	oldExtra, oldCatalog := ExtraModels, availableModels.Load()
+	ExtraModels = nil
+	t.Cleanup(func() {
+		ExtraModels = oldExtra
+		availableModels.Store(oldCatalog)
+	})
+	withSettings(t, func(s *config.Settings) { s.Search.SearchMode = false })
+	client := NewClient()
+	if err := client.RefreshModels(t.Context(), "populated"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"empty", "invalid"} {
+		if err := client.RefreshModels(t.Context(), key); !errors.Is(err, ErrEmptyModelCatalog) {
+			t.Errorf("refresh with %s catalog = %v", key, err)
+		}
+		if got := strings.Join(GetAvailableModels(), ","); got != "gemini-3-pro" {
+			t.Errorf("failed refresh replaced catalog: %q", got)
+		}
+	}
+	native, err := client.ListNativeModels(t.Context(), "empty", "", "")
+	if models, ok := native["models"].([]any); err != nil || !ok || len(models) != 0 {
+		t.Fatalf("native empty catalog = %v, %v", native, err)
+	}
+	ExtraModels = []string{"models/custom-model"}
+	if err := client.RefreshModels(t.Context(), "empty"); err != nil || !HasAvailableModel("custom-model", false) {
+		t.Fatalf("configured extra models could not supply an empty upstream catalog: %v", err)
 	}
 }
 

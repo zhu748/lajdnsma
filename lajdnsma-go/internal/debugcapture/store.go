@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,11 +27,12 @@ var metaKeys = []string{
 
 // Store 对应 DebugCaptureStore：磁盘持久化 + 轻量元数据索引的调试抓包仓库。
 type Store struct {
-	mu        sync.Mutex
-	loadedDir string
-	activeDir string
-	records   []*Obj // 最新在前，仅存 _META_KEYS 元数据
-	byID      map[string]*Obj
+	mu         sync.Mutex
+	loadedDir  string
+	activeDir  string
+	records    []*Obj // 最新在前，仅存 _META_KEYS 元数据
+	byID       map[string]*Obj
+	totalBytes int64
 }
 
 // NewStore 创建一个空仓库；索引在首次访问时按当前配置的目录懒加载。
@@ -84,10 +86,11 @@ func (s *Store) resolveDirLocked(create bool) (string, error) {
 	desired := GetCaptureDir()
 	if s.loadedDir == "" || filepath.Clean(s.loadedDir) != filepath.Clean(desired) {
 		s.loadedDir = desired
-		s.activeDir = desired
-		s.records = nil
-		s.byID = map[string]*Obj{}
-		s.loadIndexLocked(desired)
+		target := desired
+		if info, err := os.Stat(desired); (err == nil && !info.IsDir()) || (err != nil && !os.IsNotExist(err)) {
+			target = FallbackCaptureDir()
+		}
+		s.loadDirectoryLocked(target)
 	}
 	target := s.activeDir
 	if target == "" {
@@ -99,11 +102,19 @@ func (s *Store) resolveDirLocked(create bool) (string, error) {
 			if err2 := os.MkdirAll(fallback, 0o700); err2 != nil {
 				return "", err2
 			}
-			s.activeDir = fallback
+			s.loadDirectoryLocked(fallback)
 			target = fallback
 		}
 	}
 	return target, nil
+}
+
+func (s *Store) loadDirectoryLocked(directory string) {
+	s.activeDir = directory
+	s.records = nil
+	s.byID = make(map[string]*Obj)
+	s.totalBytes = 0
+	s.loadIndexLocked(directory)
 }
 
 // sanitizeMeta 对应 _sanitize_meta：仅保留 _META_KEYS 中的字段（缺失为 None）。
@@ -150,6 +161,7 @@ func (s *Store) loadIndexLocked(directory string) {
 		clean := sanitizeMeta(obj)
 		loaded = append(loaded, clean)
 		byID[rid] = clean
+		s.totalBytes += sizeBytesOf(clean)
 	}
 	s.records = loaded
 	s.byID = byID
@@ -191,17 +203,17 @@ func sizeBytesOf(meta *Obj) int64 {
 func (s *Store) evictLocked(directory string) {
 	limitCount := MaxRecords()
 	limitBytes := MaxTotalBytes()
-	total := int64(0)
-	for _, r := range s.records {
-		total += sizeBytesOf(r)
-	}
-	for len(s.records) > 1 && (len(s.records) > limitCount || total > limitBytes) {
-		oldest := s.records[len(s.records)-1]
-		s.records = s.records[:len(s.records)-1]
+	for len(s.records) > 1 && (len(s.records) > limitCount || s.totalBytes > limitBytes) {
+		last := len(s.records) - 1
+		oldest := s.records[last]
 		rid, _ := get(oldest, "request_id").(string)
+		if err := os.Remove(recordPath(directory, rid)); err != nil && !os.IsNotExist(err) {
+			return
+		}
+		s.records[last] = nil
+		s.records = s.records[:last]
 		delete(s.byID, rid)
-		total -= sizeBytesOf(oldest)
-		_ = os.Remove(recordPath(directory, rid))
+		s.totalBytes -= sizeBytesOf(oldest)
 	}
 }
 
@@ -237,17 +249,13 @@ func (s *Store) Save(requestID string, document, meta any) bool {
 	if err := writeJSONAtomic(recordPath(directory, requestID), payloadBytes); err != nil {
 		return false
 	}
-	if _, exists := s.byID[requestID]; exists {
-		kept := make([]*Obj, 0, len(s.records))
-		for _, r := range s.records {
-			if rid, _ := get(r, "request_id").(string); rid != requestID {
-				kept = append(kept, r)
-			}
-		}
-		s.records = kept
+	if previous := s.byID[requestID]; previous != nil {
+		s.records = slices.DeleteFunc(s.records, func(item *Obj) bool { return item == previous })
+		s.totalBytes -= sizeBytesOf(previous)
 	}
-	s.records = append([]*Obj{cleanMeta}, s.records...)
+	s.records = slices.Insert(s.records, 0, cleanMeta)
 	s.byID[requestID] = cleanMeta
+	s.totalBytes += int64(len(payloadBytes))
 	s.evictLocked(directory)
 	s.persistIndexLocked(directory)
 	return true
@@ -273,24 +281,22 @@ func (s *Store) ApplyRetentionLimits() int {
 	return removed
 }
 
-// Count 对应 count。
 func (s *Store) Count() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, _ = s.resolveDirLocked(false)
-	return len(s.records)
+	count, _ := s.Usage()
+	return count
 }
 
-// TotalBytes 对应 total_bytes。
 func (s *Store) TotalBytes() int64 {
+	_, bytes := s.Usage()
+	return bytes
+}
+
+// Usage reads the record count and disk size from the same index snapshot.
+func (s *Store) Usage() (count int, bytes int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, _ = s.resolveDirLocked(false)
-	total := int64(0)
-	for _, r := range s.records {
-		total += sizeBytesOf(r)
-	}
-	return total
+	return len(s.records), s.totalBytes
 }
 
 // HasRecord 对应 has_record。
@@ -328,37 +334,27 @@ func (s *Store) ListMetadata() map[string]any {
 	if err != nil {
 		directory = ""
 	}
-	var alive []*Obj
-	for _, item := range s.records {
-		if rid, ok := get(item, "request_id").(string); ok && fileExists(recordPath(directory, rid)) {
-			alive = append(alive, item)
+	removed := false
+	s.records = slices.DeleteFunc(s.records, func(item *Obj) bool {
+		rid, _ := get(item, "request_id").(string)
+		if fileExists(recordPath(directory, rid)) {
+			return false
 		}
-	}
-	if len(alive) != len(s.records) {
-		s.records = make([]*Obj, 0, len(alive))
-		s.byID = map[string]*Obj{}
-		for _, item := range alive {
-			clean := sanitizeMeta(item)
-			s.records = append(s.records, clean)
-			if rid, ok := get(clean, "request_id").(string); ok {
-				s.byID[rid] = clean
-			}
-		}
-		if directory != "" && fileExists(directory) {
-			s.persistIndexLocked(directory)
-		}
-	}
-	total := int64(0)
-	for _, r := range s.records {
-		total += sizeBytesOf(r)
+		delete(s.byID, rid)
+		s.totalBytes -= sizeBytesOf(item)
+		removed = true
+		return true
+	})
+	if removed && directory != "" && fileExists(directory) {
+		s.persistIndexLocked(directory)
 	}
 	return map[string]any{
 		"enabled":      IsDebugModeEnabled(),
-		"count":        len(alive),
-		"total_bytes":  total,
+		"count":        len(s.records),
+		"total_bytes":  s.totalBytes,
 		"max_records":  MaxRecords(),
 		"max_total_mb": MaxTotalBytes() / (1024 * 1024),
-		"records":      recordsToPlain(alive),
+		"records":      recordsToPlain(s.records),
 	}
 }
 
@@ -398,46 +394,60 @@ func (s *Store) GetRecordFile(requestID string) (string, map[string]any, bool) {
 	return path, m, true
 }
 
-// DeleteRecord 对应 delete_record：删除单条记录并回写索引，返回记录是否存在过。
-func (s *Store) DeleteRecord(requestID string) bool {
-	if !IsValidRequestID(requestID) {
-		return false
+// DeleteRecord deletes one capture and updates the index.
+func (s *Store) DeleteRecord(requestID string) (bool, error) {
+	removed, err := s.deleteRecords([]string{requestID})
+	return removed > 0, err
+}
+
+// DeleteFromStore removes records and persists their updated index once.
+func (s *Store) DeleteFromStore(requestIDs []string) int {
+	removed, _ := s.deleteRecords(requestIDs)
+	return removed
+}
+
+func (s *Store) deleteRecords(requestIDs []string) (int, error) {
+	if len(requestIDs) == 0 {
+		return 0, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	directory, err := s.resolveDirLocked(false)
 	if err != nil {
-		return false
+		return 0, err
 	}
-	_, existed := s.byID[requestID]
-	delete(s.byID, requestID)
-	kept := make([]*Obj, 0, len(s.records))
-	for _, r := range s.records {
-		if rid, _ := get(r, "request_id").(string); rid != requestID {
-			kept = append(kept, r)
-		}
-	}
-	s.records = kept
-	path := recordPath(directory, requestID)
-	if fileExists(path) {
-		existed = true
-		_ = os.Remove(path)
-	}
-	if fileExists(directory) {
-		s.persistIndexLocked(directory)
-	}
-	return existed
-}
-
-// DeleteFromStore 逐条删除，返回删除成功的条数。
-func (s *Store) DeleteFromStore(requestIDs []string) int {
 	removed := 0
+	var deleteErr error
 	for _, rid := range requestIDs {
-		if s.DeleteRecord(rid) {
+		if !IsValidRequestID(rid) {
+			continue
+		}
+		err := os.Remove(recordPath(directory, rid))
+		if err != nil && !os.IsNotExist(err) {
+			if deleteErr == nil {
+				deleteErr = err
+			}
+			continue
+		}
+		previous := s.byID[rid]
+		if previous != nil {
+			delete(s.byID, rid)
+			s.totalBytes -= sizeBytesOf(previous)
+		}
+		if err == nil || previous != nil {
 			removed++
 		}
 	}
-	return removed
+	if removed > 0 {
+		s.records = slices.DeleteFunc(s.records, func(item *Obj) bool {
+			rid, _ := get(item, "request_id").(string)
+			return s.byID[rid] == nil
+		})
+		if fileExists(directory) {
+			s.persistIndexLocked(directory)
+		}
+	}
+	return removed, deleteErr
 }
 
 // Clear 对应 clear：清空索引并删除目录下全部 .json / .tmp 文件，返回清理的记录条数。
@@ -450,7 +460,8 @@ func (s *Store) Clear() int {
 	}
 	cleared := len(s.records)
 	s.records = nil
-	s.byID = map[string]*Obj{}
+	clear(s.byID)
+	s.totalBytes = 0
 	if !fileExists(directory) {
 		return cleared
 	}

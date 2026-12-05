@@ -1050,3 +1050,20 @@ func TestSelectSafetySettings(t *testing.T) {
 		t.Fatalf("caller list must be ignored: %v", got)
 	}
 }
+
+func TestIterSSEJSONEventsDrainsFrameAfterComment(t *testing.T) {
+	reads := 0
+	source := NextFunc(func() ([]byte, error) {
+		reads++
+		if reads > 1 {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return []byte(": keepalive\n\ndata: {\"id\":\"buffered\"}\n\n"), nil
+	})
+	iterator := IterSSEJSONEvents(source)
+	defer iterator.Close()
+	event, err := iterator.Next()
+	if err != nil || event["id"] != "buffered" || reads != 1 {
+		t.Fatalf("buffered event = %v, err = %v after %d reads", event, err, reads)
+	}
+}

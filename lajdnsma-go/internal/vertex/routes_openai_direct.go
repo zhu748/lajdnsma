@@ -10,8 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -166,7 +166,7 @@ func buildOpenAIDirectParams(request *core.ChatCompletionRequest, underlyingMode
 // BuildOpenAIRequest 对应 openai_direct 的请求体构造（build_vertex_openai_request）：
 // 把 OpenAI 兼容请求转成 Vertex openai 端点接受的 JSON，模型名加 "google/" 前缀。
 func BuildOpenAIRequest(req *core.ChatCompletionRequest) map[string]any {
-	baseModelName := parseModelRequest(req.Model).BaseModelName
+	baseModelName := ParseModelRequest(req.Model).BaseModelName
 	// 直接以 -openai 结尾但缺少 [PAY] / -exp- 标记时，parse_model_request 不会剥离后缀，
 	// 这里仍按 OpenAI 直连语义去掉，保证上游模型 id 是纯基础名。
 	if strings.HasSuffix(baseModelName, openAIDirectSuffix) {
@@ -187,32 +187,11 @@ func mergeOpenAIBody(params map[string]any, extraBody map[string]any) map[string
 	return body
 }
 
-// sortedHeaderKey 对应 `tuple(sorted(stealth_headers.items()))`。
-func sortedHeaderKey(headers map[string]string) string {
-	names := make([]string, 0, len(headers))
-	for name := range headers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var builder strings.Builder
-	for _, name := range names {
-		builder.WriteString(name)
-		builder.WriteString("=")
-		builder.WriteString(headers[name])
-		builder.WriteString(";")
-	}
-	return builder.String()
-}
-
-// getCachedOpenAIClient 对应 _get_cached_openai_client：按 endpoint/token/headers 复用。
-func (m *Manager) getCachedOpenAIClient(baseURL, gcpToken string, stealthHeaders map[string]string) *http.Client {
-	key := poolKey{
-		Kind:     "openai",
-		Endpoint: baseURL,
-		Token:    gcpToken,
-		Extra:    sortedHeaderKey(stealthHeaders),
-	}
-	return m.clients.get(key, newUpstreamHTTPClient, nil)
+// The transport is scoped to the endpoint and service account. Tokens and
+// request headers are set on each request and can change between calls.
+func (m *Manager) acquireOpenAIClient(baseURL string, credential *Credential) (*http.Client, func()) {
+	key := poolKey{Kind: "openai", Endpoint: baseURL, Identity: credential.identity()}
+	return m.clients.acquire(key, newUpstreamHTTPClient)
 }
 
 // openaiChatCompletionsURL 对应 SDK 的 base_url + "/chat/completions"。
@@ -220,28 +199,70 @@ func openaiChatCompletionsURL(baseURL string) string {
 	return strings.TrimRight(baseURL, "/") + "/chat/completions"
 }
 
-// callOpenAIChatCompletion 执行一次非流式 OpenAI 兼容调用。
-func (m *Manager) callOpenAIChatCompletion(ctx context.Context, httpClient *http.Client, url string, headers map[string]string, body map[string]any) (_ map[string]any, err error) {
-	ctx, attempt := observability.BeginUpstream(ctx, "Vertex AI", core.GetString(body, "model"), "", false)
-	defer func() { attempt.Finish(ctx, err) }()
-	observability.RecordUpstreamRequest(ctx, "POST", url, headers, body)
+type openAIDirectClient struct {
+	http       *http.Client
+	credential *Credential
+	url        string
+	headers    map[string]string
+	token      string
+}
 
-	request, err := httpx.NewJSONRequest(ctx, "POST", url, body, headers)
+// doRequest retries an explicit 401 once, before any response data is sent.
+// The caller observes and finishes the successful HTTP attempt.
+func (c openAIDirectClient) doRequest(ctx context.Context, body map[string]any, model string, streaming bool) (*http.Response, context.Context, *observability.Attempt, error) {
+	headers := c.headers
+	if streaming {
+		headers = maps.Clone(headers)
+		headers["Accept"] = "text/event-stream"
+	}
+	for retried := false; ; retried = true {
+		attemptCtx, attempt := observability.BeginUpstream(ctx, "Vertex AI", model, "", streaming)
+		observability.RecordUpstreamRequest(attemptCtx, "POST", c.url, headers, body)
+		request, err := httpx.NewJSONRequest(attemptCtx, "POST", c.url, body, headers)
+		if err != nil {
+			attempt.Finish(attemptCtx, err)
+			return nil, attemptCtx, nil, err
+		}
+		response, err := httpx.DoWithClient(attemptCtx, c.http, request, 0)
+		if err != nil {
+			attempt.Finish(attemptCtx, err)
+			return nil, attemptCtx, nil, err
+		}
+		observability.RecordHTTPResponseMeta(attemptCtx, response)
+		if response.StatusCode >= 200 && response.StatusCode < 300 {
+			return response, attemptCtx, attempt, nil
+		}
+		raw, _ := httpx.ReadAllLimit(response, 1<<20)
+		observability.RecordHTTPResponseError(attemptCtx, response, raw)
+		statusErr := &upstreamHTTPError{StatusCode: response.StatusCode, Body: truncateText(string(raw), 1024)}
+		attempt.Finish(attemptCtx, statusErr)
+		if retried || response.StatusCode != http.StatusUnauthorized {
+			return nil, attemptCtx, nil, statusErr
+		}
+		token, err := refreshAuthAfter(ctx, c.credential, c.token)
+		if ctx.Err() != nil {
+			return nil, attemptCtx, nil, ctx.Err()
+		}
+		if err != nil || token == "" {
+			return nil, attemptCtx, nil, statusErr
+		}
+		if !streaming {
+			headers = maps.Clone(headers)
+		}
+		headers["Authorization"] = "Bearer " + token
+	}
+}
+
+// chatCompletion executes a non-streaming OpenAI compatible call.
+func (c openAIDirectClient) chatCompletion(ctx context.Context, body map[string]any) (_ map[string]any, err error) {
+	response, ctx, attempt, err := c.doRequest(ctx, body, core.GetString(body, "model"), false)
 	if err != nil {
 		return nil, err
 	}
-	response, err := httpx.DoWithClient(ctx, httpClient, request, 0)
-	if err != nil {
-		return nil, err
-	}
-	observability.RecordHTTPResponseMeta(ctx, response)
+	defer func() { attempt.Finish(ctx, err) }()
 	raw, err := httpx.ReadAllLimit(response, maxUpstreamBodyBytes)
 	if err != nil {
 		return nil, err
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		observability.RecordHTTPResponseError(ctx, response, raw)
-		return nil, &upstreamHTTPError{StatusCode: response.StatusCode, Body: string(raw)}
 	}
 	parsed := map[string]any{}
 	if len(raw) > 0 {
@@ -313,7 +334,7 @@ func handleTrueStreamChunk(writer io.Writer, payload map[string]any, finished ma
 	return err
 }
 
-func (m *Manager) openaiTrueStreamGenerator(ctx context.Context, writer io.Writer, httpClient *http.Client, url string, headers map[string]string, params, extraBody map[string]any, modelName string) error {
+func openaiTrueStreamGenerator(ctx context.Context, writer io.Writer, client openAIDirectClient, params, extraBody map[string]any, modelName string) error {
 	paramsForTrueStream := make(map[string]any, len(params)+2)
 	for key, value := range params {
 		paramsForTrueStream[key] = value
@@ -328,41 +349,15 @@ func (m *Manager) openaiTrueStreamGenerator(ctx context.Context, writer io.Write
 	streamOptions["include_usage"] = true
 	paramsForTrueStream["stream_options"] = streamOptions
 
-	requestHeaders := make(map[string]string, len(headers)+1)
-	for key, value := range headers {
-		requestHeaders[key] = value
-	}
-	requestHeaders["Accept"] = "text/event-stream"
-
 	body := mergeOpenAIBody(paramsForTrueStream, extraBody)
-	ctx, attempt := observability.BeginUpstream(ctx, "Vertex AI", modelName, "", true)
+	response, ctx, attempt, err := client.doRequest(ctx, body, modelName, true)
+	if err != nil {
+		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(err.Error(), 1024)))
+		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
+		return nil
+	}
 	defer func() { attempt.Finish(ctx, ctx.Err()) }()
-	observability.RecordUpstreamRequest(ctx, "POST", url, requestHeaders, body)
-
-	request, err := httpx.NewJSONRequest(ctx, "POST", url, body, requestHeaders)
-	if err != nil {
-		attempt.Finish(ctx, err)
-		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(err.Error(), 1024)))
-		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
-		return nil
-	}
-	response, err := httpx.DoWithClient(ctx, httpClient, request, 0)
-	if err != nil {
-		attempt.Finish(ctx, err)
-		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(err.Error(), 1024)))
-		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
-		return nil
-	}
 	defer response.Body.Close()
-	observability.RecordHTTPResponseMeta(ctx, response)
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		raw, _ := httpx.ReadAllLimit(response, 1<<20)
-		observability.RecordHTTPResponseError(ctx, response, raw)
-		attempt.Finish(ctx, &upstreamHTTPError{StatusCode: response.StatusCode, Body: truncateText(string(raw), 1024)})
-		errorLog(ctx, fmt.Sprintf("模型 %s 的 OpenAI 流式调用失败：%s", modelName, truncateText(string(raw), 1024)))
-		writeSSEFrames(writer, sseErrorFrames(openaiStreamErrorResponse()))
-		return nil
-	}
 
 	reader := httpx.NewSSEReader(response.Body)
 	finished := map[int]struct{}{}
@@ -410,7 +405,7 @@ func (m *Manager) openaiTrueStreamGenerator(ctx context.Context, writer io.Write
 
 // openaiFakeStreamGenerator 对应 openai_fake_stream_generator：
 // 后台非流式调用 + keepalive 心跳 + 分块回放。
-func (m *Manager) openaiFakeStreamGenerator(ctx context.Context, writer io.Writer, httpClient *http.Client, url string, headers map[string]string, params, extraBody map[string]any, request *core.ChatCompletionRequest, isAutoAttempt bool) error {
+func (m *Manager) openaiFakeStreamGenerator(ctx context.Context, writer io.Writer, client openAIDirectClient, params, extraBody map[string]any, request *core.ChatCompletionRequest, isAutoAttempt bool) error {
 	apiModelName := "unknown-openai-model"
 	if value, ok := params["model"].(string); ok {
 		apiModelName = value
@@ -429,15 +424,14 @@ func (m *Manager) openaiFakeStreamGenerator(ctx context.Context, writer io.Write
 		ResponseID:      responseID,
 		CreatedTS:       createdTS,
 		Model:           request.Model,
-		IntervalSeconds: m.Config().FakeStreamingInterval,
+		IntervalSeconds: m.requestConfig(ctx).FakeStreamingInterval,
 	}, func() (openaiCallResult, error) {
-		callCtx := ctx
 		paramsForNonStream := make(map[string]any, len(params)+1)
 		for key, value := range params {
 			paramsForNonStream[key] = value
 		}
 		paramsForNonStream["stream"] = false
-		rawResponse, callErr := m.callOpenAIChatCompletion(callCtx, httpClient, url, headers, mergeOpenAIBody(paramsForNonStream, extraBody))
+		rawResponse, callErr := client.chatCompletion(ctx, mergeOpenAIBody(paramsForNonStream, extraBody))
 		if callErr != nil {
 			return openaiCallResult{}, callErr
 		}
@@ -545,10 +539,7 @@ func (m *Manager) handleOpenAIDirectRequest(ctx context.Context, request *core.C
 	if rotatedCredentials.QuotaProjectID != "" {
 		stealthHeaders["x-goog-user-project"] = rotatedCredentials.QuotaProjectID
 	}
-	httpClient := m.getCachedOpenAIClient(endpointURL, gcpToken, stealthHeaders)
-	url := openaiChatCompletionsURL(endpointURL)
-
-	safetySettings, _ := config.SafetySettings()
+	safetySettings, _ := config.SafetySettingsForMode(config.CurrentGenerationSettings(ctx).SafetyMode)
 	var extraBody map[string]any
 	if len(safetySettings) > 0 {
 		extraBody = map[string]any{"google": map[string]any{"safety_settings": safetySettings}}
@@ -557,32 +548,35 @@ func (m *Manager) handleOpenAIDirectRequest(ctx context.Context, request *core.C
 	openaiParams := buildOpenAIDirectParams(request, underlyingModelID)
 	observability.RecordRequestParams(ctx, requestparams.ExtractOpenAIDirectUpstreamParams(openaiParams))
 
-	m.clients.retain(httpClient)
-	release := func() { m.clients.release(httpClient) }
+	httpClient, release := m.acquireOpenAIClient(endpointURL, rotatedCredentials)
+	client := openAIDirectClient{
+		http: httpClient, credential: rotatedCredentials, url: openaiChatCompletionsURL(endpointURL),
+		headers: stealthHeaders, token: gcpToken,
+	}
 
 	if request.Stream {
-		fakeStreamingEnabled := m.Config().FakeStreaming
+		fakeStreamingEnabled := m.requestConfig(ctx).FakeStreaming
 		infoLog(ctx, fmt.Sprintf("OpenAI 模型 %s 的伪流式开关：%s", request.Model, pyBool(fakeStreamingEnabled)))
 		if fakeStreamingEnabled {
 			infoLog(ctx, fmt.Sprintf("模型 %s 已启用 OpenAI 伪流式响应", request.Model))
 			return m.streamResult(ctx, func(streamCtx context.Context, writer io.Writer) error {
-				return m.openaiFakeStreamGenerator(streamCtx, writer, httpClient, url, stealthHeaders, openaiParams, extraBody, request, false)
+				return m.openaiFakeStreamGenerator(streamCtx, writer, client, openaiParams, extraBody, request, false)
 			}, release), nil
 		}
 		infoLog(ctx, fmt.Sprintf("模型 %s 已启用 OpenAI 真流式响应", request.Model))
 		return m.streamResult(ctx, func(streamCtx context.Context, writer io.Writer) error {
-			return m.openaiTrueStreamGenerator(streamCtx, writer, httpClient, url, stealthHeaders, openaiParams, extraBody, request.Model)
+			return openaiTrueStreamGenerator(streamCtx, writer, client, openaiParams, extraBody, request.Model)
 		}, release), nil
 	}
 
+	defer release()
 	paramsForNonStream := make(map[string]any, len(openaiParams)+1)
 	for key, value := range openaiParams {
 		paramsForNonStream[key] = value
 	}
 	paramsForNonStream["stream"] = false
-	responseDict, callErr := m.callOpenAIChatCompletion(ctx, httpClient, url, stealthHeaders, mergeOpenAIBody(paramsForNonStream, extraBody))
+	responseDict, callErr := client.chatCompletion(ctx, mergeOpenAIBody(paramsForNonStream, extraBody))
 	if callErr != nil {
-		release()
 		errorLog(ctx, fmt.Sprintf("Error calling OpenAI client for %s: %v", request.Model, callErr))
 		return jsonResult(500, createOpenAIErrorResponse(500, "Upstream service error.", "server_error")), nil
 	}
@@ -598,6 +592,5 @@ func (m *Manager) handleOpenAIDirectRequest(ctx context.Context, request *core.C
 			}
 		}
 	}
-	release()
 	return jsonResult(200, responseDict), nil
 }

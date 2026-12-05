@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/logging"
 	"lajdnsma-go/internal/protocol/anthropic"
 	"lajdnsma-go/internal/protocol/openai"
@@ -22,6 +22,7 @@ import (
 
 // HandleResponsesRequest 对应 protocol_handlers.handle_responses_request。
 func (rt *Runtime) HandleResponsesRequest(ctx context.Context, payload map[string]any, httpReq *http.Request) (*ChatResult, error) {
+	ctx = config.WithGenerationSettings(ctx)
 	if payload == nil {
 		payload = map[string]any{}
 	}
@@ -39,6 +40,7 @@ func (rt *Runtime) HandleResponsesRequest(ctx context.Context, payload map[strin
 
 // HandleClaudeMessagesRequest 对应 protocol_handlers.handle_claude_messages_request。
 func (rt *Runtime) HandleClaudeMessagesRequest(ctx context.Context, payload map[string]any, httpReq *http.Request) (*ChatResult, error) {
+	ctx = config.WithGenerationSettings(ctx)
 	if payload == nil {
 		payload = map[string]any{}
 	}
@@ -47,7 +49,7 @@ func (rt *Runtime) HandleClaudeMessagesRequest(ctx context.Context, payload map[
 		status, body := anthropic.ErrorBody(err)
 		return jsonResult(status, body), nil
 	}
-	settings := config.Get()
+	settings := config.CurrentGenerationSettings(ctx).Settings
 	rt.mapToAvailableModel(ctx, request, settings.ClaudeModelAliases, settings.ClaudeModelAliasesOrder, settings.ClaudeDefaultModel, "Claude 模型名已映射到 Gemini 模型")
 	result, err := rt.protocolChat(ctx, request, httpReq)
 	if err != nil {
@@ -80,7 +82,7 @@ func claudeErrorBody(message string, status int) map[string]any {
 
 func (rt *Runtime) adaptResponsesResult(ctx context.Context, result *ChatResult, model string, payload map[string]any) *ChatResult {
 	if result != nil && result.Stream != nil && result.ContentType != "application/json" {
-		return rt.adaptStreamResult(result, func(encoder *streamEncoder) streamSink {
+		return rt.adaptStreamResult(ctx, result, func(encoder *streamEncoder) streamSink {
 			encoder.responses = responses.NewStreamEncoderContext(ctx, model)
 			return encoder.responsesSink()
 		})
@@ -92,7 +94,7 @@ func (rt *Runtime) adaptResponsesResult(ctx context.Context, result *ChatResult,
 
 func (rt *Runtime) adaptClaudeResult(ctx context.Context, result *ChatResult, model string) *ChatResult {
 	if result != nil && result.Stream != nil && result.ContentType != "application/json" {
-		return rt.adaptStreamResult(result, func(encoder *streamEncoder) streamSink {
+		return rt.adaptStreamResult(ctx, result, func(encoder *streamEncoder) streamSink {
 			encoder.anthropic = anthropic.NewStreamEncoder(model)
 			return encoder.anthropicSink()
 		})
@@ -111,8 +113,8 @@ func adaptProtocolJSON(ctx context.Context, result *ChatResult, convert func(map
 		return convert(data)
 	}
 	if result.Stream != nil {
-		return transformProtocolStream(result, func(dst io.Writer, src io.Reader) error {
-			return convertKeepaliveJSON(ctx, dst, src, convertResult)
+		return transformProtocolStream(ctx, result, func(streamCtx context.Context, dst io.Writer, src io.Reader) error {
+			return convertKeepaliveJSON(streamCtx, dst, src, convertResult)
 		})
 	}
 	if result.chatPayload != nil {
@@ -159,18 +161,12 @@ func convertKeepaliveJSON(ctx context.Context, dst io.Writer, src io.Reader, con
 
 // Closing the downstream stream also closes the upstream reader, including when
 // the converter is blocked waiting for the next chunk.
-func transformProtocolStream(result *ChatResult, transform func(io.Writer, io.Reader) error) *ChatResult {
-	reader, writer := io.Pipe()
+func transformProtocolStream(ctx context.Context, result *ChatResult, transform func(context.Context, io.Writer, io.Reader) error) *ChatResult {
 	source := result.Stream
-	closeSource := sync.OnceFunc(func() { _ = source.Close() })
-	go func() {
-		defer closeSource()
-		_ = writer.CloseWithError(transform(writer, source))
-	}()
-	return &ChatResult{
-		StatusCode: result.StatusCode, ContentType: result.ContentType,
-		Stream: newPipeStream(reader, closeSource),
-	}
+	stream := httpx.PipeStream(ctx, func(streamCtx context.Context, writer io.Writer) error {
+		return transform(streamCtx, writer, source)
+	}, func() { _ = source.Close() })
+	return &ChatResult{StatusCode: result.StatusCode, ContentType: result.ContentType, Stream: stream}
 }
 
 // streamEncoder 承载两种协议编码器，供 adaptStreamResult 使用。
@@ -180,11 +176,11 @@ type streamEncoder struct {
 }
 
 // streamSink 是流式适配的写出回调。
-type streamSink func(chunk *core.GeminiResponse, parsed map[string]any) (string, bool)
+type streamSink func(parsed map[string]any) (string, bool)
 
 // responsesSink 把 OpenAI chunk 转成 Responses 事件。
 func (e *streamEncoder) responsesSink() streamSink {
-	return func(chunk *core.GeminiResponse, parsed map[string]any) (string, bool) {
+	return func(parsed map[string]any) (string, bool) {
 		if parsed == nil {
 			return "", false
 		}
@@ -198,7 +194,7 @@ func (e *streamEncoder) responsesSink() streamSink {
 
 // anthropicSink 把 OpenAI chunk 转成 Claude 事件。
 func (e *streamEncoder) anthropicSink() streamSink {
-	return func(chunk *core.GeminiResponse, parsed map[string]any) (string, bool) {
+	return func(parsed map[string]any) (string, bool) {
 		if parsed == nil {
 			return "", false
 		}
@@ -210,10 +206,10 @@ func (e *streamEncoder) anthropicSink() streamSink {
 }
 
 // adaptStreamResult 读取上游 SSE 分片，经协议编码器重新写出。
-func (rt *Runtime) adaptStreamResult(result *ChatResult, makeSink func(*streamEncoder) streamSink) *ChatResult {
+func (rt *Runtime) adaptStreamResult(ctx context.Context, result *ChatResult, makeSink func(*streamEncoder) streamSink) *ChatResult {
 	encoder := &streamEncoder{}
 	sink := makeSink(encoder)
-	return transformProtocolStream(result, func(writer io.Writer, source io.Reader) error {
+	return transformProtocolStream(ctx, result, func(streamCtx context.Context, writer io.Writer, source io.Reader) error {
 		// 协议编码器的开场事件（Claude 的 message_start）先于任何分片写出。
 		if prologue := encoder.prologue(); prologue != "" {
 			if err := writeString(writer, prologue); err != nil {
@@ -222,30 +218,33 @@ func (rt *Runtime) adaptStreamResult(result *ChatResult, makeSink func(*streamEn
 		}
 		iterator := openai.IterSSEJSONEvents(openai.ReaderSource(source))
 		defer iterator.Close()
-		finished := false
 		for {
 			parsed, err := iterator.Next()
+			if errors.Is(err, io.EOF) {
+				return writeString(writer, encoder.finish())
+			}
 			if err != nil {
-				break
+				if streamCtx.Err() != nil {
+					return streamCtx.Err()
+				}
+				logging.Warnf(streamCtx, "读取上游事件流失败", "error", err.Error())
+				_, payload := errorChunk(false, "Upstream stream interrupted.", http.StatusBadGateway, "")
+				event, _ := sink(payload)
+				return writeString(writer, event)
 			}
 			if len(parsed) == 0 {
 				continue
 			}
-			event, done := sink(nil, parsed)
+			event, done := sink(parsed)
 			if event != "" {
 				if err := writeString(writer, event); err != nil {
 					return err
 				}
 			}
 			if done {
-				finished = true
-				break
+				return nil
 			}
 		}
-		if finished {
-			return nil
-		}
-		return writeString(writer, encoder.finish())
 	})
 }
 

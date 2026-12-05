@@ -40,11 +40,11 @@ type ModelRequestFlags struct {
 	BaseModelName         string
 }
 
-// parseModelRequest 对应 parse_model_request：判定全部标志位并剥离已知前缀/后缀。
+// ParseModelRequest 对应 parse_model_request：判定全部标志位并剥离已知前缀/后缀。
 //
 // 剥离顺序：先前缀（[EXPRESS] / [PAY]），再后缀（-openai 组合剥离 / -auto /
 // -search / -encrypt-full / -encrypt / -nothinking / -max）。
-func parseModelRequest(model string) ModelRequestFlags {
+func ParseModelRequest(model string) ModelRequestFlags {
 	isOpenAIDirectModel := false
 	if strings.HasSuffix(model, openAIDirectSuffix) {
 		tempNameForMarkerCheck := model[:len(model)-len(openAIDirectSuffix)]

@@ -68,10 +68,9 @@ func DecreaseConcurrency(current, decreaseBy int) int {
 	return v
 }
 
-// ReachedEmptyResponseLimit 对应 reached_empty_response_limit
-// （retry_state.py:102-103）：裸 >= 比较，无 count>0 守卫。
+// ReachedEmptyResponseLimit stops retries after the first empty reply when the limit is zero.
 func ReachedEmptyResponseLimit(emptyResponseCount, maxEmptyResponses int) bool {
-	return emptyResponseCount >= maxEmptyResponses
+	return emptyResponseCount > 0 && emptyResponseCount >= maxEmptyResponses
 }
 
 // LogConcurrencyIncrease 对应 log_concurrency_increase。
@@ -185,7 +184,7 @@ func (st *LoopState) NextBatchKeys(ctx context.Context) []string {
 		return nil
 	}
 	if st.pinnedKey != "" {
-		if !st.Pool.PinnedKeyAvailable(st.pinnedKey) {
+		if !st.Pool.AdmitPinnedOutbound(st.pinnedKey) {
 			return nil
 		}
 		st.CurrentTryNum++
@@ -217,13 +216,13 @@ func (st *LoopState) RecordBatchFailure(ctx context.Context, validKeys []string,
 	}
 	st.PreferredKeys = preferred // nil 当为空，与 Python `or None` 一致
 
-	if ReachedEmptyResponseLimit(st.EmptyResponseCount, config.Get().MaxEmptyResponses) {
-		LogEmptyResponseLimit(ctx, st.EmptyResponseCount, config.Get().MaxEmptyResponses, st.EmptyLogRequestType, st.Model)
+	s := config.Get()
+	if ReachedEmptyResponseLimit(st.EmptyResponseCount, s.MaxEmptyResponses) {
+		LogEmptyResponseLimit(ctx, st.EmptyResponseCount, s.MaxEmptyResponses, st.EmptyLogRequestType, st.Model)
 		return true
 	}
 
 	if st.AdjustConcurrencyOnFailure && len(validKeys) > 0 {
-		s := config.Get()
 		if s.IncreaseConcurrentOnFailure > 0 {
 			st.CurrentConcurrent = IncreaseConcurrency(st.CurrentConcurrent, s.IncreaseConcurrentOnFailure, s.MaxConcurrentRequests)
 		} else {

@@ -15,7 +15,6 @@
 package orchestrator
 
 import (
-	"context"
 	"errors"
 	"io"
 	"strings"
@@ -154,26 +153,4 @@ func (s *stringStream) Close() error {
 	defer s.mu.Unlock()
 	s.closed = true
 	return nil
-}
-
-// pipeStream 是真正的流式响应体：Read 从管道读，Close 取消上游请求（对应客户端断开）。
-type pipeStream struct {
-	reader *io.PipeReader
-	cancel context.CancelFunc
-	once   sync.Once
-}
-
-func newPipeStream(reader *io.PipeReader, cancel context.CancelFunc) *pipeStream {
-	return &pipeStream{reader: reader, cancel: cancel}
-}
-
-func (p *pipeStream) Read(b []byte) (int, error) { return p.reader.Read(b) }
-
-func (p *pipeStream) Close() error {
-	p.once.Do(func() {
-		if p.cancel != nil {
-			p.cancel()
-		}
-	})
-	return p.reader.Close()
 }

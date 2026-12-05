@@ -173,7 +173,11 @@ func (h *Handler) handleDebugDelete(w http.ResponseWriter, r *http.Request, body
 	}
 	deleted := false
 	if debugcapture.DefaultStore != nil {
-		deleted = debugcapture.DefaultStore.DeleteRecord(text)
+		var err error
+		deleted, err = debugcapture.DefaultStore.DeleteRecord(text)
+		if err != nil {
+			return httpError(http.StatusInternalServerError, "删除调试记录失败")
+		}
 	}
 	if !deleted {
 		return httpError(http.StatusNotFound, "未找到对应的调试记录")

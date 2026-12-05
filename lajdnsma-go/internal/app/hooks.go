@@ -10,7 +10,6 @@ import (
 	"lajdnsma-go/internal/observability"
 	"lajdnsma-go/internal/orchestrator"
 	"lajdnsma-go/internal/protocol/openai"
-	"lajdnsma-go/internal/protocol/responses"
 	"lajdnsma-go/internal/requestparams"
 )
 
@@ -44,9 +43,6 @@ func wireHooks() {
 
 	// 用量上报：响应里的 usageMetadata 计入请求日志与统计。
 	openai.RecordResponseUsage = observability.RecordResponseUsage
-
-	// 模型列表：Responses/Claude 协议复用 Gemini 可用模型缓存。
-	responses.AvailableModels = gemini.GetAvailableModels
 
 	// Vertex 后端（ENABLE_VERTEX=true 时生效）。
 	orchestrator.VertexRequestBuilder = buildVertexRequest

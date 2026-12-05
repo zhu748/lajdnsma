@@ -1,6 +1,8 @@
 package observability
 
 import (
+	"container/list"
+	"maps"
 	"os"
 	"sync"
 	"time"
@@ -50,8 +52,8 @@ type Registry struct {
 	mu              sync.Mutex
 	capacity        int
 	instanceID      string
-	active          map[string]*RequestReport
-	activeOrder     []string // 开始顺序，对应 Python dict 的插入顺序
+	active          map[string]*list.Element
+	activeOrder     list.List // oldest request first
 	upstreamReports map[string]*RequestReport
 	recent          []map[string]any
 	recentStart     int // index of the oldest retained record
@@ -72,7 +74,7 @@ func NewRegistry(capacity int) *Registry {
 	r := &Registry{
 		capacity:        capacity,
 		instanceID:      randomHex(12),
-		active:          map[string]*RequestReport{},
+		active:          make(map[string]*list.Element),
 		upstreamReports: map[string]*RequestReport{},
 	}
 	r.Reset()
@@ -128,30 +130,23 @@ func (r *Registry) Start(report *RequestReport) {
 	defer r.mu.Unlock()
 	report.registry = r
 	report.generation = r.generation
-	if _, exists := r.active[report.requestID]; !exists {
-		r.activeOrder = append(r.activeOrder, report.requestID)
+	if element := r.active[report.requestID]; element != nil {
+		element.Value = report
+	} else {
+		r.active[report.requestID] = r.activeOrder.PushBack(report)
 	}
-	r.active[report.requestID] = report
 	r.counts["received"]++
 }
 
-// UpstreamStart / UpstreamFinish 维护 upstream_reports（由 BeginAttempt / EndAttempt 调用）。
-func (r *Registry) UpstreamStart(report *RequestReport) {
-	if report == nil {
-		return
-	}
+// refreshUpstream tracks the current count even when attempt events overlap.
+func (r *Registry) refreshUpstream(report *RequestReport) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.upstreamReports[report.requestID] = report
-}
-
-func (r *Registry) UpstreamFinish(report *RequestReport) {
-	if report == nil {
-		return
+	if report.upstreamActiveCount() > 0 {
+		r.upstreamReports[report.requestID] = report
+	} else {
+		delete(r.upstreamReports, report.requestID)
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.upstreamReports, report.requestID)
 }
 
 // Finish 对应 finish(report, record)：登记结束记录并累计计数/时间序列。
@@ -162,14 +157,9 @@ func (r *Registry) Finish(report *RequestReport, record map[string]any) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, exists := r.active[report.requestID]; exists {
+	if element := r.active[report.requestID]; element != nil {
 		delete(r.active, report.requestID)
-		for i, id := range r.activeOrder {
-			if id == report.requestID {
-				r.activeOrder = append(r.activeOrder[:i], r.activeOrder[i+1:]...)
-				break
-			}
-		}
+		r.activeOrder.Remove(element)
 	}
 	r.sequence++
 	record["sequence"] = r.sequence
@@ -245,28 +235,16 @@ func recordUsage(v any) map[string]any {
 // Snapshot 对应 snapshot(after=0)：运行中的请求（后开始者在前）与 sequence > after 的历史记录。
 func (r *Registry) Snapshot(after int64) Snapshot {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if after > r.sequence {
 		after = 0
 	}
-	active := make([]*RequestReport, 0, len(r.activeOrder))
-	for _, id := range r.activeOrder {
-		if rep := r.active[id]; rep != nil {
-			active = append(active, rep)
-		}
+	active := make([]*RequestReport, 0, r.activeOrder.Len())
+	for element := r.activeOrder.Back(); element != nil; element = element.Prev() {
+		active = append(active, element.Value.(*RequestReport))
 	}
-	var waiting, streaming, retrying, coalesced int64
-	for _, rep := range active {
-		switch rep.stageLocked() {
-		case "等待上游":
-			waiting++
-		case "正在输出":
-			streaming++
-		case "重试等待":
-			retrying++
-		case "合并等待":
-			coalesced++
-		}
+	upstreams := make([]*RequestReport, 0, len(r.upstreamReports))
+	for _, rep := range r.upstreamReports {
+		upstreams = append(upstreams, rep)
 	}
 	minute := time.Now().Unix() / 60
 	points := make([]TimeSeriesPoint, 0, 31)
@@ -277,14 +255,7 @@ func (r *Registry) Snapshot(after int64) Snapshot {
 		}
 		points = append(points, p)
 	}
-	var upstreamActive int64
-	for _, rep := range r.upstreamReports {
-		upstreamActive += int64(rep.upstreamActiveCount())
-	}
-	requests := make([]map[string]any, 0, len(active)+len(r.recent))
-	for i := len(active) - 1; i >= 0; i-- {
-		requests = append(requests, active[i].Snapshot())
-	}
+	requests := make([]map[string]any, len(active), len(active)+len(r.recent))
 	for i := len(r.recent) - 1; i >= 0; i-- {
 		record := r.recent[(r.recentStart+i)%len(r.recent)]
 		seq, _ := isPyInt(record["sequence"])
@@ -298,27 +269,14 @@ func (r *Registry) Snapshot(after int64) Snapshot {
 		oldest, _ := isPyInt(r.recent[r.recentStart]["sequence"])
 		gap = after < int64(oldest)-1
 	}
-	counts := make(map[string]int64, len(r.counts))
-	for k, v := range r.counts {
-		counts[k] = v
-	}
-	tokens := make(map[string]int64, len(r.tokens))
-	for k, v := range r.tokens {
-		tokens[k] = v
-	}
-	return Snapshot{
+	snapshot := Snapshot{
 		InstanceID:      r.instanceID,
 		Scope:           "当前进程",
 		PID:             os.Getpid(),
 		PeriodStartedAt: r.periodStartedAt,
 		ActiveCount:     len(active),
-		WaitingCount:    waiting,
-		StreamingCount:  streaming,
-		RetryingCount:   retrying,
-		CoalescedCount:  coalesced,
-		UpstreamActive:  upstreamActive,
-		Counts:          counts,
-		Tokens:          tokens,
+		Counts:          maps.Clone(r.counts),
+		Tokens:          maps.Clone(r.tokens),
 		Requests:        requests,
 		Cursor:          r.sequence,
 		Gap:             gap,
@@ -326,6 +284,27 @@ func (r *Registry) Snapshot(after int64) Snapshot {
 		TimeSeries:      points,
 		Generation:      r.generation,
 	}
+	r.mu.Unlock()
+
+	// Copy request details without blocking registry updates from other requests.
+	for i, report := range active {
+		record := report.Snapshot()
+		requests[i] = record
+		switch record["stage"] {
+		case "等待上游":
+			snapshot.WaitingCount++
+		case "正在输出":
+			snapshot.StreamingCount++
+		case "重试等待":
+			snapshot.RetryingCount++
+		case "合并等待":
+			snapshot.CoalescedCount++
+		}
+	}
+	for _, report := range upstreams {
+		snapshot.UpstreamActive += int64(report.upstreamActiveCount())
+	}
+	return snapshot
 }
 
 // registryOrDefault 返回报告所属的注册表（未经 Start 登记时为 Default）。

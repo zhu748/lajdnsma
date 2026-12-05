@@ -2,24 +2,41 @@
 package ratelimit
 
 import (
-	"fmt"
 	"sync"
 	"time"
 )
 
 type entry struct {
 	count     int
+	period    int64
 	startedAt time.Time
+}
+
+func (e entry) increment(now time.Time, period int64, duration time.Duration) entry {
+	if e.period != period || e.count == 0 || now.Sub(e.startedAt) >= duration {
+		return entry{count: 1, period: period, startedAt: now}
+	}
+	e.count++
+	return e
+}
+
+type minuteScope struct {
+	host, path string
 }
 
 type Limiter struct {
 	mu        sync.Mutex
-	entries   map[string]*entry
+	minutes   map[minuteScope]entry
+	days      map[string]entry
 	lastSweep time.Time
 }
 
 func New() *Limiter {
-	return &Limiter{entries: map[string]*entry{}, lastSweep: time.Now()}
+	return &Limiter{
+		minutes:   make(map[minuteScope]entry),
+		days:      make(map[string]entry),
+		lastSweep: time.Now(),
+	}
 }
 
 // ErrLimited 表示触发限流；Message 对应 Python 的 detail。
@@ -31,61 +48,44 @@ func (e *ErrLimited) Error() string { return e.Message }
 
 // Check 返回 nil 或 *ErrLimited；host 为空时使用 "unknown"。
 func (l *Limiter) Check(host, path string, maxPerMinute, maxPerDay int) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.checkLocked(time.Now(), host, path, maxPerMinute, maxPerDay)
+}
+
+func (l *Limiter) checkLocked(now time.Time, host, path string, maxPerMinute, maxPerDay int) error {
 	if host == "" {
 		host = "unknown"
 	}
-	now := time.Now()
-	minuteKey := fmt.Sprintf("%s:%s:%d", host, path, now.Unix()/60)
-	dayKey := fmt.Sprintf("%s:%s", host, now.UTC().Format("2006-01-02"))
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if now.Sub(l.lastSweep) > 300*time.Second {
+	if now.Sub(l.lastSweep) > 5*time.Minute {
 		l.sweepLocked(now)
 	}
-	if e := l.entries[minuteKey]; e != nil {
-		if now.Sub(e.startedAt) >= 60*time.Second {
-			e.count, e.startedAt = 0, now
-		}
-	} else {
-		l.entries[minuteKey] = &entry{startedAt: now}
-	}
-	if e := l.entries[dayKey]; e != nil {
-		if now.Sub(e.startedAt) >= 86400*time.Second {
-			e.count, e.startedAt = 0, now
-		}
-	} else {
-		l.entries[dayKey] = &entry{startedAt: now}
-	}
-	l.entries[minuteKey].count++
-	l.entries[dayKey].count++
-	if l.entries[minuteKey].count > maxPerMinute {
+
+	unix := now.Unix()
+	scope := minuteScope{host: host, path: path}
+	minute := l.minutes[scope].increment(now, unix/60, time.Minute)
+	day := l.days[host].increment(now, unix/86400, 24*time.Hour)
+	l.minutes[scope] = minute
+	l.days[host] = day
+	if minute.count > maxPerMinute {
 		return &ErrLimited{Message: "Too many requests per minute"}
 	}
-	if l.entries[dayKey].count > maxPerDay {
+	if day.count > maxPerDay {
 		return &ErrLimited{Message: "Too many requests per day from this IP"}
 	}
 	return nil
 }
 
 func (l *Limiter) sweepLocked(now time.Time) {
-	for k, e := range l.entries {
-		ttl := 90 * time.Second
-		if len(k) > 0 && !isMinuteKey(k) {
-			ttl = 86400*time.Second + 300*time.Second
+	for scope, e := range l.minutes {
+		if now.Sub(e.startedAt) > 90*time.Second {
+			delete(l.minutes, scope)
 		}
-		if now.Sub(e.startedAt) > ttl {
-			delete(l.entries, k)
+	}
+	for host, e := range l.days {
+		if now.Sub(e.startedAt) > 24*time.Hour+5*time.Minute {
+			delete(l.days, host)
 		}
 	}
 	l.lastSweep = now
-}
-
-// isMinuteKey：分钟键形如 host:path:epoch，最后一段为纯数字。
-func isMinuteKey(k string) bool {
-	i := len(k)
-	for i > 0 && k[i-1] >= '0' && k[i-1] <= '9' {
-		i--
-	}
-	return i < len(k) && i > 0 && k[i-1] == ':'
 }

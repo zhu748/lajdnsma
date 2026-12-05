@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sync"
 
+	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/messages"
@@ -50,7 +51,8 @@ func (m *Manager) credentialManagerForRequest(ctx context.Context) *CredentialMa
 	}
 	warnLog(ctx, "应用状态中没有凭证管理器，正在新建")
 	// 潜伏错误修复：凭证目录是 CredentialsDir（= StorageDir/credentials），不是 StorageDir。
-	created := newCredentialManager(ctx, m.Config().CredentialsDir, "")
+	cfg := m.requestConfig(ctx)
+	created := newCredentialManager(ctx, cfg.CredentialsDir, cfg.CredentialsPath)
 	m.setCredentialManager(created)
 	return created
 }
@@ -68,7 +70,7 @@ func (m *Manager) nativeErrorResult(ctx context.Context, err error) *Result {
 // resolveExpressClient 对应 _resolve_express_client。
 func (m *Manager) resolveExpressClient(ctx context.Context, requestModel, baseModelName string) (*vertexClient, *Result) {
 	m.credentialManagerForRequest(ctx)
-	expressKeys := m.Config().ExpressAPIKeys
+	expressKeys := m.requestConfig(ctx).ExpressAPIKeys
 	if len(expressKeys) == 0 {
 		errorMessage := fmt.Sprintf("模型 %s 需要 Express 密钥，但当前未配置", requestModel)
 		errorLog(ctx, fmt.Sprintf("请求处理失败：%s", errorMessage))
@@ -116,9 +118,9 @@ func (m *Manager) buildExpressClient(ctx context.Context, apiKey string) (*verte
 	if apiKey == "" {
 		return nil, fmt.Errorf("empty express api key")
 	}
-	cfg := m.Config()
+	cfg := m.requestConfig(ctx)
 	client := newExpressClient(cfg, apiKey)
-	client.httpClient = m.clients.get(client.key, newUpstreamHTTPClient, nil)
+	client.httpClient, client.release = m.clients.acquire(client.key, newUpstreamHTTPClient)
 	return client, nil
 }
 
@@ -129,12 +131,7 @@ func (m *Manager) resolveSAClient(ctx context.Context, requestModel string) (*ve
 	manager := m.CredentialManager()
 	credential, projectID := manager.GetRandomCredentials(ctx)
 	if credential != nil && projectID != "" {
-		client := m.getClientFromPool(projectID, credential, vertexDefaultLocation)
-		if client == nil {
-			errorMessage := fmt.Sprintf("Gemini 模型 %s 的服务账号客户端初始化失败", requestModel)
-			errorLog(ctx, fmt.Sprintf("请求处理失败：%s", errorMessage))
-			return nil, jsonResult(500, createOpenAIErrorResponse(500, "Upstream service error.", "server_error"))
-		}
+		client := m.acquireServiceAccountClient(m.requestConfig(ctx), projectID, credential, vertexDefaultLocation)
 		infoLog(ctx, fmt.Sprintf("Gemini 模型 %s 使用服务账号凭证，项目=%s", requestModel, projectID))
 		return client, nil
 	}
@@ -256,15 +253,10 @@ func (m *Manager) ChatCompletions(ctx context.Context, httpReq *http.Request, re
 	if req == nil || req.OpenAI == nil {
 		return jsonResult(400, createOpenAIErrorResponse(400, "Unsupported request format", "invalid_request_error")), nil
 	}
+	ctx = config.WithGenerationSettings(ctx)
+	cfg := m.configView(config.CurrentGenerationSettings(ctx).Settings)
+	ctx = context.WithValue(ctx, requestConfigKey{}, cfg)
 	openaiReq := req.OpenAI
-
-	var retained *vertexClient
-	transferred := false
-	defer func() {
-		if retained != nil && !transferred {
-			m.clients.release(retained.httpClient)
-		}
-	}()
 
 	normalized, err := messages.NormalizeChatMessagesCopy(openaiReq.Messages)
 	if err != nil {
@@ -277,9 +269,9 @@ func (m *Manager) ChatCompletions(ctx context.Context, httpReq *http.Request, re
 	// 对应 get_credential_manager(request)：应用状态中的凭证管理器（Go 版挂在 Manager 上）。
 	m.credentialManagerForRequest(ctx)
 
-	flags := parseModelRequest(openaiReq.Model)
+	flags := ParseModelRequest(openaiReq.Model)
 	if flags.IsOpenAIDirectModel {
-		if openaiReq.Stream && m.Config().FakeStreaming && !nIsOne(openaiReq.N) {
+		if openaiReq.Stream && cfg.FakeStreaming && !nIsOne(openaiReq.N) {
 			return m.nativeErrorResult(ctx, nativeError("Vertex fake streaming currently supports n=1 only")), nil
 		}
 		return m.handleOpenAIDirectRequest(ctx, openaiReq, flags.BaseModelName)
@@ -305,7 +297,7 @@ func (m *Manager) ChatCompletions(ctx context.Context, httpReq *http.Request, re
 		return jsonResult(400, createOpenAIErrorResponse(400, variantErr.Error(), "invalid_request_error")), nil
 	}
 
-	generationConfig, err := createGenerationConfig(openaiReq)
+	generationConfig, err := createGenerationConfig(ctx, openaiReq)
 	if err != nil {
 		return m.nativeErrorResult(ctx, err), nil
 	}
@@ -321,28 +313,25 @@ func (m *Manager) ChatCompletions(ctx context.Context, httpReq *http.Request, re
 		return errorResult, nil
 	}
 
-	m.clients.retain(client.httpClient)
-	retained = client
+	transferred := false
+	defer func() {
+		if !transferred {
+			client.release()
+		}
+	}()
 
+	var result *Result
 	if flags.IsAutoModel {
-		result, err := m.handleAutoModel(ctx, client, flags.BaseModelName, generationConfig, openaiReq)
-		if err != nil {
-			return m.nativeErrorResult(ctx, err), nil
-		}
-		if result != nil && result.Stream != nil {
-			result.Stream = withRelease(result.Stream, func() { m.clients.release(client.httpClient) })
-			transferred = true
-		}
-		return result, nil
+		result, err = m.handleAutoModel(ctx, client, flags.BaseModelName, generationConfig, openaiReq)
+	} else {
+		currentPrompt := m.applyThinkingAndToolsOverrides(ctx, flags, flags.BaseModelName, generationConfig)
+		result, err = m.executeGeminiCall(ctx, client, flags.BaseModelName, currentPrompt, generationConfig, openaiReq, false)
 	}
-
-	currentPrompt := m.applyThinkingAndToolsOverrides(ctx, flags, flags.BaseModelName, generationConfig)
-	result, err := m.executeGeminiCall(ctx, client, flags.BaseModelName, currentPrompt, generationConfig, openaiReq, false)
 	if err != nil {
 		return m.nativeErrorResult(ctx, err), nil
 	}
 	if result != nil && result.Stream != nil {
-		result.Stream = withRelease(result.Stream, func() { m.clients.release(client.httpClient) })
+		result.Stream = withRelease(result.Stream, client.release)
 		transferred = true
 	}
 	return result, nil

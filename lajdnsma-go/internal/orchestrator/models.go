@@ -8,6 +8,7 @@ import (
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/logging"
+	"lajdnsma-go/internal/vertex"
 )
 
 // filterModelNames 对应 filter_model_names：白名单优先，否则排除黑名单。
@@ -39,26 +40,17 @@ func filterModelNames(available, whitelist, blocked []string) []string {
 	return filtered
 }
 
-// baseModelName 近似 parse_model_request(model).base_model_name：去掉 models/ 前缀与 @ 版本后缀。
-func baseModelName(model string) string {
-	name := strings.TrimPrefix(model, "models/")
-	if index := strings.IndexByte(name, '@'); index >= 0 {
-		name = name[:index]
-	}
-	return name
-}
-
 // mapToAvailableModel 对应 protocol_handlers._map_to_available_model：
 // 把客户端模型名映射到当前可用的 Gemini 模型（Claude 入口用；Responses 入口已在 ConvertRequest 内完成）。
 func (rt *Runtime) mapToAvailableModel(ctx context.Context, request *core.ChatCompletionRequest, aliases map[string]any, aliasOrder []string, defaultModel, logMessage string) {
 	if request == nil {
 		return
 	}
-	models := rt.models()
+	settings := config.CurrentGenerationSettings(ctx).Settings
 	originalModel := request.Model
-	if config.Get().EnableVertex {
+	if settings.EnableVertex {
 		mapped := gemini.SelectAliasModelOrdered(originalModel, aliases, aliasOrder)
-		if mapped == "" && !strings.HasPrefix(baseModelName(originalModel), "gemini-") {
+		if mapped == "" && !strings.HasPrefix(vertex.ParseModelRequest(originalModel).BaseModelName, "gemini-") {
 			mapped = defaultModel
 		}
 		if mapped != "" {
@@ -66,6 +58,7 @@ func (rt *Runtime) mapToAvailableModel(ctx context.Context, request *core.ChatCo
 		}
 		return
 	}
+	models := rt.models(settings.Search.SearchMode)
 	for _, model := range models {
 		if model == originalModel {
 			return
@@ -82,7 +75,7 @@ func (rt *Runtime) mapToAvailableModel(ctx context.Context, request *core.ChatCo
 		fallback = ""
 	}
 	if fallback == "" {
-		whitelisted := filterModelNames(models, config.Get().WhitelistModels, nil)
+		whitelisted := filterModelNames(models, settings.WhitelistModels, nil)
 		if len(whitelisted) > 0 {
 			fallback = whitelisted[0]
 		}

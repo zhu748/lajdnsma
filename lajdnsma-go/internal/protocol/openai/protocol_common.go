@@ -241,6 +241,7 @@ func (it *SSEEventIterator) Next() (map[string]any, error) {
 		if it.done {
 			return nil, io.EOF
 		}
+		buffered := len(it.buffer)
 		event, ok, err := it.nextFromBuffer()
 		if err != nil {
 			it.terminate()
@@ -248,6 +249,10 @@ func (it *SSEEventIterator) Next() (map[string]any, error) {
 		}
 		if ok {
 			return event, nil
+		}
+		if !it.finished && len(it.buffer) < buffered {
+			// Drain any events buffered after a comment before reading upstream.
+			continue
 		}
 		if it.finished || it.inputEnded {
 			// An unfinished event at EOF is discarded, as required by SSE framing.
