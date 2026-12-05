@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"lajdnsma-go/internal/config"
@@ -616,6 +617,18 @@ func TestIterSSEJSONEvents_Reference(t *testing.T) {
 			got = []any{}
 		}
 		assertJSONEq(t, name, c["events"], roundTrip(t, got))
+	}
+}
+
+func TestReaderSourceKeepsErrorReturnedWithFinalChunk(t *testing.T) {
+	failure := errors.New("upstream disconnected")
+	stream := io.MultiReader(strings.NewReader("data: {\"answer\":1}\n\n"), iotest.ErrReader(failure))
+	it := IterSSEJSONEvents(ReaderSource(iotest.DataErrReader(stream)))
+	if event, err := it.Next(); err != nil || event["answer"] != float64(1) {
+		t.Fatalf("final event = %v, error = %v", event, err)
+	}
+	if _, err := it.Next(); !errors.Is(err, failure) {
+		t.Fatalf("terminal error = %v, want %v", err, failure)
 	}
 }
 

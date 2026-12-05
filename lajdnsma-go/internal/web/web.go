@@ -70,10 +70,7 @@ func New(routes Routes, opts Options) http.Handler {
 		}
 	}
 
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
+	mux.HandleFunc("GET /health", Health)
 
 	register("POST /v1/chat/completions", routes.ChatCompletions)
 	register("POST /chat/completions", routes.ChatCompletions)
@@ -118,6 +115,7 @@ func New(routes Routes, opts Options) http.Handler {
 
 	// 控制台首页：仅 dashboard_path 精确匹配（Python main.py:290-296），自定义路径时 "/" 返回 404。
 	dashboardPath := "/" + strings.Trim(opts.DashboardURL, "/")
+	registerGatewayDocs(mux, dashboardPath)
 
 	// Go 1.22 ServeMux 不允许 "GET /" 与 "/api/" 等无方法前缀模式共存，
 	// 因此控制台首页通过“无匹配时回退”的方式挂载：仅当路径精确等于 dashboard_path 时返回 index.html。
@@ -127,8 +125,13 @@ func New(routes Routes, opts Options) http.Handler {
 			return
 		}
 		// Gemini 原生接口：两条路径形态在此统一分发（见上方说明）。
-		if r.Method == http.MethodPost && geminiGenerate != nil {
+		if geminiGenerate != nil {
 			if apiVersion, modelAndAction, ok := matchGeminiPath(r.URL.Path); ok {
+				if r.Method != http.MethodPost {
+					w.Header().Set("Allow", http.MethodPost)
+					writeMethodNotAllowed(w)
+					return
+				}
 				r.SetPathValue("api_version", apiVersion)
 				r.SetPathValue("model_and_responseType", modelAndAction)
 				geminiGenerate(w, r)
@@ -139,34 +142,76 @@ func New(routes Routes, opts Options) http.Handler {
 			serveDashboardIndex(static)(w, r)
 			return
 		}
+		if len(r.URL.Path) > 1 && strings.HasSuffix(r.URL.Path, "/") {
+			canonical := *r.URL
+			canonical.Path = strings.TrimSuffix(canonical.Path, "/")
+			canonical.RawPath = strings.TrimSuffix(canonical.RawPath, "/")
+			candidate := new(http.Request)
+			*candidate = *r
+			candidate.URL = &canonical
+			_, pattern := mux.Handler(candidate)
+			isDashboard := canonical.Path == dashboardPath && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+			if pattern != "" || isDashboard {
+				w.Header().Set("Location", canonical.RequestURI())
+				w.WriteHeader(http.StatusTemporaryRedirect)
+				return
+			}
+		}
 		// 其余路径交给 mux，以保留 Go 标准的 405 语义（Allow 头）；
 		// 404/405 的响应体改写为 FastAPI 的 JSON 形态。
-		rec := newNotFoundRecorder()
-		mux.ServeHTTP(rec, r)
-		switch rec.status {
-		case http.StatusNotFound:
-			writeNotFound(w)
-			return
-		case http.StatusMethodNotAllowed:
-			for k, vv := range rec.header {
-				w.Header()[k] = append([]string(nil), vv...)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			_, _ = w.Write([]byte(`{"detail":"Method Not Allowed"}`))
+		serveMuxError(w, r, mux)
+	})
+	return WithMiddleware(h, opts.AllowedOrigins, routes.ReportMiddleware)
+}
+
+// Health is the unauthenticated process health check used by the binary and container.
+func Health(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+// JSONMux serves method-aware routes and formats router errors as JSON.
+func JSONMux(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := mux.Handler(r); pattern != "" {
+			mux.ServeHTTP(w, r)
 			return
 		}
-		rec.flushTo(w)
+		serveMuxError(w, r, mux)
 	})
-	if routes.ReportMiddleware != nil {
-		h = routes.ReportMiddleware(h)
+}
+
+func serveMuxError(w http.ResponseWriter, r *http.Request, mux *http.ServeMux) {
+	rec := newNotFoundRecorder()
+	mux.ServeHTTP(rec, r)
+	switch rec.status {
+	case http.StatusNotFound:
+		writeNotFound(w)
+	case http.StatusMethodNotAllowed:
+		w.Header().Set("Allow", rec.header.Get("Allow"))
+		writeMethodNotAllowed(w)
+	default:
+		rec.flushTo(w)
 	}
-	if len(opts.AllowedOrigins) > 0 {
-		h = corsMiddleware(h, opts.AllowedOrigins)
+}
+
+// WithMiddleware applies the shared body limit, response headers, CORS and reporting.
+func WithMiddleware(h http.Handler, origins []string, report func(http.Handler) http.Handler) http.Handler {
+	if report != nil {
+		h = report(h)
+	}
+	if len(origins) > 0 {
+		h = corsMiddleware(h, origins)
 	}
 	h = responseHeadersMiddleware(h)
 	h = bodySizeLimitMiddleware(h, MaxRequestBodyBytes)
 	return recoveryMiddleware(h)
+}
+
+func writeMethodNotAllowed(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusMethodNotAllowed)
+	_, _ = w.Write([]byte(`{"detail":"Method Not Allowed"}`))
 }
 
 // notFoundRecorder 暂存 mux 产生的 404 响应，便于把 Go 的纯文本 404 改写为 FastAPI 的 JSON 形态。

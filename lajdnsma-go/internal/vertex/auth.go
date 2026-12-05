@@ -10,7 +10,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -23,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"lajdnsma-go/internal/auth"
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/httpx"
 )
@@ -43,11 +43,7 @@ const (
 // validateAPIKey 对应 auth.validate_api_key → password_matches(candidate, settings.PASSWORD)。
 // 任一侧为空都失败（fail closed），并使用常量时间比较。
 func validateAPIKey(candidate string) bool {
-	expected := config.Get().Password
-	if candidate == "" || expected == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(candidate), []byte(expected)) == 1
+	return auth.PasswordMatches(candidate, config.Get().Password)
 }
 
 // serviceAccountInfo 对应 google.oauth2.service_account 读取的服务账号 JSON 字段。

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -442,5 +443,26 @@ func TestUpdateConfigPreservesAliasOrder(t *testing.T) {
 		if saved.ClaudeModelAliasesOrder[i] != want[i] {
 			t.Fatalf("order = %v, want %v", saved.ClaudeModelAliasesOrder, want)
 		}
+	}
+}
+
+func TestUpdateConfigDoesNotPublishFailedSave(t *testing.T) {
+	old := config.Get()
+	t.Cleanup(func() { config.Set(old) })
+	settings := old.Clone()
+	settings.EnableStorage = true
+	settings.StorageDir = t.TempDir()
+	config.Set(settings)
+	if err := os.Mkdir(config.SettingsPath(settings), 0700); err != nil {
+		t.Fatal(err)
+	}
+	h := New(Deps{})
+	rec := callUpdateConfig(t, h, map[string]any{"key": "enable_thinking", "value": !settings.EnableThinking})
+	if rec.Code != http.StatusInternalServerError || config.Get().EnableThinking != settings.EnableThinking {
+		t.Fatalf("failed write changed live settings: status=%d", rec.Code)
+	}
+	rec = callUpdateConfig(t, h, map[string]any{"key": "vertex_express_api_key", "value": "test-key"})
+	if rec.Code != http.StatusOK || config.Get().VertexExpressAPIKey != "test-key" {
+		t.Fatalf("runtime setting depended on settings.json: status=%d body=%s", rec.Code, rec.Body)
 	}
 }

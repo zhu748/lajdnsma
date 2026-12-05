@@ -11,8 +11,9 @@ package handlers
 
 // pyJSONErr 描述一次 CPython 风格的解析失败。
 type pyJSONErr struct {
-	Msg string
-	Pos int // 字符（rune）偏移，对应 CPython JSONDecodeError.pos
+	Msg     string
+	Pos     int // 字符（rune）偏移，对应 CPython JSONDecodeError.pos
+	TooDeep bool
 }
 
 // pyJSONScan 按 CPython 的规则扫描 doc。
@@ -39,8 +40,9 @@ func pyJSONScan(doc []byte) (err *pyJSONErr, ok bool) {
 }
 
 type pyScanner struct {
-	s []rune
-	n int
+	s     []rune
+	n     int
+	depth int
 }
 
 func (p *pyScanner) skipWS(i int) int {
@@ -59,6 +61,14 @@ func (p *pyScanner) skipWS(i int) int {
 func (p *pyScanner) scanOnce(i int) (int, *pyJSONErr) {
 	if i >= p.n {
 		return 0, &pyJSONErr{Msg: "Expecting value", Pos: i}
+	}
+	if p.s[i] == '{' || p.s[i] == '[' {
+		const maxDepth = 1000
+		if p.depth >= maxDepth {
+			return 0, &pyJSONErr{Msg: "JSON nesting exceeds the parser limit", Pos: i, TooDeep: true}
+		}
+		p.depth++
+		defer func() { p.depth-- }()
 	}
 	switch c := p.s[i]; {
 	case c == '"':

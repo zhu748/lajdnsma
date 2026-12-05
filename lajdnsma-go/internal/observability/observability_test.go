@@ -266,3 +266,33 @@ func TestInspectResponsesIncompleteDetails(t *testing.T) {
 		t.Fatalf("incomplete_details.reason 未成为结束原因：%q", obs.FinishReason)
 	}
 }
+
+func TestRegistryHistoryWrapPreservesOrderAndCursor(t *testing.T) {
+	reg := NewRegistry(3)
+	finish := func() {
+		report := NewRequestReport("/v1/chat/completions", "")
+		reg.Start(report)
+		reg.Finish(report, map[string]any{"outcome": "成功"})
+	}
+	for range 6 {
+		finish()
+	}
+	snap := reg.Snapshot(1)
+	if !snap.Gap || snap.Cursor != 6 || len(snap.Requests) != 3 {
+		t.Fatalf("snapshot after wrap: cursor=%d gap=%v reports=%v", snap.Cursor, snap.Gap, snap.Requests)
+	}
+	for i, record := range snap.Requests {
+		if record["sequence"] != int64(6-i) {
+			t.Fatalf("history order = %v", snap.Requests)
+		}
+	}
+	snap = reg.Snapshot(4)
+	if snap.Gap || len(snap.Requests) != 2 {
+		t.Fatalf("snapshot after 4: gap=%v reports=%v", snap.Gap, snap.Requests)
+	}
+	reg.ClearHistory()
+	finish()
+	if snap := reg.Snapshot(6); snap.Gap || len(snap.Requests) != 1 || snap.Requests[0]["sequence"] != int64(7) {
+		t.Fatalf("snapshot after clear: gap=%v reports=%v", snap.Gap, snap.Requests)
+	}
+}

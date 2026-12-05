@@ -99,8 +99,7 @@ func TestPrepareRequestMessages(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			withConfig(t, tc.settings)
-			SetCurrentPrefillEcho("stale")
-			gotGemini, contents, system, err := PrepareRequestMessages(tc.req)
+			gotGemini, contents, system, echo, err := PrepareRequestMessagesCtx(t.Context(), tc.req)
 			if tc.wantErr != "" {
 				if err == nil {
 					t.Fatalf("expected error %q", tc.wantErr)
@@ -108,7 +107,7 @@ func TestPrepareRequestMessages(t *testing.T) {
 				if err.Error() != tc.wantErr {
 					t.Fatalf("error = %q, want %q", err.Error(), tc.wantErr)
 				}
-				if echo := CurrentPrefillEcho(); echo != "" {
+				if echo != "" {
 					t.Fatalf("echo must be cleared on error, got %q", echo)
 				}
 				return
@@ -125,7 +124,7 @@ func TestPrepareRequestMessages(t *testing.T) {
 			if !reflect.DeepEqual(system, tc.wantSystem) {
 				t.Fatalf("systemInstruction = %#v, want %#v", system, tc.wantSystem)
 			}
-			if echo := CurrentPrefillEcho(); echo != tc.wantEcho {
+			if echo != tc.wantEcho {
 				t.Fatalf("current echo = %q, want %q", echo, tc.wantEcho)
 			}
 		})

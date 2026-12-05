@@ -40,14 +40,14 @@ func (rt *Runtime) generateFakeStreamResponse(ctx context.Context, req *core.Req
 	loop.EmptyLogRequestType = "fake-stream"
 	loop.ConcurrencyRequestType = "stream"
 	loop.ConcurrencyLabel = "fake stream batch failed, adjusted concurrency"
-	interval := config.Get().FakeStreamingInterval
+	interval := config.CurrentGenerationSettings(ctx).Settings.FakeStreamingInterval
 	for loop.CanContinue() {
 		keys := loop.NextBatchKeys(ctx)
 		if len(keys) == 0 {
 			break
 		}
 		batch := rt.launchNonstreamBatch(ctx, req, keys, cacheKey, "fake-stream", true)
-		outcome := rt.runFakeStreamBatchUntilSuccess(ctx, batch, batch.tasks, req, isGemini, loop.EmptyResponseCount, interval, target)
+		outcome := rt.runFakeStreamBatchUntilSuccess(ctx, batch, len(batch.tasks), req, isGemini, loop.EmptyResponseCount, interval, target)
 		loop.EmptyResponseCount = outcome.emptyResponseCount
 		if outcome.aborted {
 			return
@@ -70,7 +70,7 @@ func (rt *Runtime) generateFakeStreamResponse(ctx context.Context, req *core.Req
 }
 
 // runFakeStreamBatchUntilSuccess 对应 fake_stream_batch_runner.run_fake_stream_batch_until_success。
-func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *keyedBatch, pending []*keyedTask, req *core.Request, isGemini bool, emptyCount int, interval float64, target streamTarget) batchOutcome {
+func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *keyedBatch, pending int, req *core.Request, isGemini bool, emptyCount int, interval float64, target streamTarget) batchOutcome {
 	outcome := batchOutcome{emptyResponseCount: emptyCount, remaining: pending}
 	// Python 每次发送都重新构造 keepalive chunk（新的随机 id/created，
 	// fake_stream_batch_runner.py:24-42），不复用同一帧。
@@ -84,13 +84,11 @@ func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *ke
 	if !sendKeepalive() {
 		return outcome
 	}
-	current := pending
-	for len(current) > 0 {
+	for outcome.remaining > 0 {
 		settled, timedOut, aborted := waitAny(ctx, batch, jitteredInterval(interval))
 		if aborted {
 			batch.cancelPending()
 			outcome.aborted = true
-			outcome.remaining = current
 			return outcome
 		}
 		if timedOut {
@@ -99,6 +97,7 @@ func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *ke
 			}
 			continue
 		}
+		outcome.remaining -= len(settled)
 		for _, task := range settled {
 			if task.cancelled.Load() {
 				continue
@@ -126,7 +125,6 @@ func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *ke
 				}
 				batch.cancelPending()
 				outcome.success = true
-				outcome.remaining = nil
 				return outcome
 			case "empty":
 				outcome.emptyResponseCount++
@@ -135,9 +133,8 @@ func (rt *Runtime) runFakeStreamBatchUntilSuccess(ctx context.Context, batch *ke
 					config.Get().MaxEmptyResponses, "")
 			}
 		}
-		current = removeCompleted(current)
 	}
-	outcome.remaining = nil
+	batch.cancelPending()
 	return outcome
 }
 

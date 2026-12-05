@@ -300,7 +300,8 @@ type ThinkingOverride struct {
 
 // ResolveThinkingOverrideWithSource 对应 resolve_thinking_override_with_source：返回 (override, source_label)。
 func ResolveThinkingOverrideWithSource(ctx context.Context, model string) (*ThinkingOverride, string) {
-	if !config.Get().EnableThinking {
+	settings := config.CurrentGenerationSettings(ctx).Settings
+	if !settings.EnableThinking {
 		return nil, "总闸关闭"
 	}
 
@@ -309,13 +310,13 @@ func ResolveThinkingOverrideWithSource(ctx context.Context, model string) (*Thin
 		return nil, ""
 	}
 
-	if spec := lookupModelSpec(config.Get().MaxThinkingModelLevels, modelLower); spec != nil {
+	if spec := lookupModelSpec(settings.MaxThinkingModelLevels, modelLower); spec != nil {
 		if cfg, ok := specToConfig(ctx, modelLower, spec); ok {
 			return &ThinkingOverride{Config: cfg}, "模型指定覆盖"
 		}
 	}
 
-	if config.Get().MaxThinking {
+	if settings.MaxThinking {
 		if modelFamily(modelLower) == "" {
 			return &ThinkingOverride{Config: map[string]any{}}, "不支持思考"
 		}
@@ -425,7 +426,7 @@ func ApplyThinkingOverride(ctx context.Context, model string, data map[string]an
 // SanitizeThinkingForModel 对应 sanitize_thinking_for_model：等级制模型（3.x/4.x）防呆净化，
 // thinkingBudget → thinkingLevel。返回 true 表示本次把 thinkingBudget 换算成了 thinkingLevel。
 func SanitizeThinkingForModel(ctx context.Context, model string, data map[string]any) bool {
-	if !config.Get().EnableThinking || data == nil {
+	if !config.CurrentGenerationSettings(ctx).Settings.EnableThinking || data == nil {
 		return false
 	}
 

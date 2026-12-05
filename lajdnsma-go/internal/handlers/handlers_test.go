@@ -140,7 +140,7 @@ func TestGeminiGeneratePathParsing(t *testing.T) {
 	}
 
 	// 版本非法
-	req = httptest.NewRequest(http.MethodPost, "/v2/models/m:generateContent", strings.NewReader(`{}`))
+	req = httptest.NewRequest(http.MethodPost, "/v2/models/m:generateContent", strings.NewReader(`{"contents":[]}`))
 	req.Header.Set("Authorization", "Bearer secret")
 	req.SetPathValue("api_version", "v2")
 	req.SetPathValue("model_and_responseType", "m:generateContent")
@@ -151,7 +151,7 @@ func TestGeminiGeneratePathParsing(t *testing.T) {
 	}
 
 	// 动作非法
-	req = httptest.NewRequest(http.MethodPost, "/v1beta/models/m:countTokens", strings.NewReader(`{}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1beta/models/m:countTokens", strings.NewReader(`{"contents":[]}`))
 	req.Header.Set("Authorization", "Bearer secret")
 	req.SetPathValue("api_version", "v1beta")
 	req.SetPathValue("model_and_responseType", "m:countTokens")
@@ -278,5 +278,36 @@ func TestBuildClaudeModelListOrderAndFallbacks(t *testing.T) {
 	empty := buildClaudeModelList(nil, nil, nil, nil, nil, "")
 	if empty["first_id"] != nil || empty["last_id"] != nil {
 		t.Fatalf("empty list must have nil first/last: %+v", empty)
+	}
+}
+
+func TestChatRequestCoercionAndValidation(t *testing.T) {
+	rt := &fakeRuntime{allowUA: true}
+	h := newTestHandler(t, rt)
+	path := "/v1/chat/completions"
+	auth := map[string]string{"Authorization": "Bearer secret"}
+	rec := doRequest(h.ChatCompletions, http.MethodPost, path,
+		`{"model":"m","messages":[],"temperature":"0.5","n":"1.0","stream":"false","max_tokens":"invalid","max_completion_tokens":"20"}`, auth)
+	if rec.Code != http.StatusOK || rt.got == nil {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	got := rt.got.OpenAI
+	if got.Stream || got.TemperatureOrDefault() != 0.5 || got.NOrDefault() != 1 || got.MaxTokens == nil || *got.MaxTokens != 20 {
+		t.Fatalf("incorrectly normalized request: %+v", got)
+	}
+	for _, tc := range []struct {
+		body string
+		want string
+	}{
+		{`{"model":"m","messages":[],"temperature":"bad"}`, `"type":"float_parsing"`},
+		{`{"model":"m","messages":[],"tools":[42]}`, `"loc":["body","tools",0]`},
+		{`{"model":"m","messages":[],"max_tokens":"0"}`, `"type":"greater_than"`},
+		{`{"model":"m","payload":{"contents":[]}}`, `"loc":["body","messages"]`},
+	} {
+		rt.got = nil
+		rec := doRequest(h.ChatCompletions, http.MethodPost, path, tc.body, auth)
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), tc.want) || rt.got != nil {
+			t.Fatalf("request %s: status=%d body=%s routed=%v", tc.body, rec.Code, rec.Body.String(), rt.got != nil)
+		}
 	}
 }

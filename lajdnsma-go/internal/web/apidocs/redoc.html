@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HAJIMI API reference</title>
+</head>
+<body>
+  <div id="redoc"><a href="./openapi.json">OpenAPI JSON</a></div>
+  <script src="https://cdn.jsdelivr.net/npm/redoc@2.5.0/bundles/redoc.standalone.js" integrity="sha384-4vOjrBu7SuDWXcAw1qFznVLA/sKL+0l4nn+J1HY8w7cpa6twQEYuh4b0Cwuo7CyX" crossorigin="anonymous"></script>
+  <script>
+    Redoc.init("./openapi.json", { disableSearch: false }, document.getElementById("redoc"));
+  </script>
+</body>
+</html>

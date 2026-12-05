@@ -30,9 +30,6 @@ func wireHooks() {
 		)
 	}
 
-	gemini.NewPrefillEchoFilter = func(echo string) gemini.PrefillEchoFilter {
-		return prefillEchoFilter{messages.NewEchoStreamFilter(echo)}
-	}
 	gemini.ObserveUpstream = geminiAttemptObserver{}
 	gemini.RecordUpstreamRequest = observability.RecordUpstreamRequest
 	gemini.RecordUpstreamResponseBody = observability.RecordUpstreamResponseBody
@@ -131,17 +128,4 @@ func (geminiAttemptObserver) Observe(ctx context.Context, attempt any, payload m
 
 func (geminiAttemptObserver) End(ctx context.Context, attempt any, err error) {
 	attempt.(*observability.Attempt).Finish(ctx, err)
-}
-
-type prefillEchoFilter struct {
-	*messages.EchoStreamFilter
-}
-
-func (f prefillEchoFilter) FinalizeGemini() []gemini.PrefillTail {
-	tails := f.EchoStreamFilter.FinalizeGemini()
-	output := make([]gemini.PrefillTail, len(tails))
-	for i, tail := range tails {
-		output[i] = gemini.PrefillTail(tail)
-	}
-	return output
 }

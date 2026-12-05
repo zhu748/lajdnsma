@@ -26,17 +26,8 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	payload, ok := ReadJSONObject(w, r, BodyModel)
+	req, ok := readChatRequest(w, r, BodyModel, parseOpenAIRequest)
 	if !ok {
-		return
-	}
-	req, err := ParseChatRequest(payload)
-	if err != nil {
-		if ve, isVE := err.(*ValidationErrors); isVE {
-			WriteValidation(w, ve)
-			return
-		}
-		WriteDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !h.allowGeneration(w, r) {
@@ -45,6 +36,7 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 	s := h.settings()
 	ctx := r.Context()
 	var res *Result
+	var err error
 	if s.EnableVertex {
 		res, err = h.deps.Runtime.HandleVertexChat(ctx, req, r)
 	} else {
@@ -58,17 +50,8 @@ func (h *Handler) AIStudioChat(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	payload, ok := ReadJSONObject(w, r, BodyModel)
+	req, ok := readChatRequest(w, r, BodyChatUnion, ParseChatRequest)
 	if !ok {
-		return
-	}
-	req, err := ParseChatRequest(payload)
-	if err != nil {
-		if ve, isVE := err.(*ValidationErrors); isVE {
-			WriteValidation(w, ve)
-			return
-		}
-		WriteDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !h.allowGeneration(w, r) {
@@ -83,17 +66,8 @@ func (h *Handler) VertexChat(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	payload, ok := ReadJSONObject(w, r, BodyModel)
+	req, ok := readChatRequest(w, r, BodyModel, parseOpenAIRequest)
 	if !ok {
-		return
-	}
-	req, err := ParseChatRequest(payload)
-	if err != nil {
-		if ve, isVE := err.(*ValidationErrors); isVE {
-			WriteValidation(w, ve)
-			return
-		}
-		WriteDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !h.allowGeneration(w, r) {
@@ -103,9 +77,39 @@ func (h *Handler) VertexChat(w http.ResponseWriter, r *http.Request) {
 	h.finish(w, res, err)
 }
 
+// ReadStandaloneVertexChat validates the dedicated Vertex request contract.
+func ReadStandaloneVertexChat(w http.ResponseWriter, r *http.Request) (*core.Request, bool) {
+	return readChatRequest(w, r, BodyModel, parseStandaloneVertexRequest)
+}
+
+func readChatRequest(w http.ResponseWriter, r *http.Request, shape BodyShape, parse func(map[string]any) (*core.Request, error)) (*core.Request, bool) {
+	payload, ok := ReadJSONObject(w, r, shape)
+	if !ok {
+		return nil, false
+	}
+	req, err := parse(payload)
+	if err == nil {
+		return req, true
+	}
+	if validation, ok := err.(*ValidationErrors); ok {
+		WriteValidation(w, validation)
+	} else {
+		WriteInternalError(w, err.Error())
+	}
+	return nil, false
+}
+
 // GeminiGenerate 处理 POST /{api_version}/models/{model}:{action} 与 /gemini/... 变体。
 func (h *Handler) GeminiGenerate(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
+		return
+	}
+	payload, ok := ReadJSONObject(w, r, BodyModel)
+	if !ok {
+		return
+	}
+	if errs := validateGeminiPayload(payload, []any{"body"}); len(errs) != 0 {
+		WriteValidation(w, &ValidationErrors{Detail: errs})
 		return
 	}
 	apiVersion := r.PathValue("api_version")
@@ -117,10 +121,6 @@ func (h *Handler) GeminiGenerate(w http.ResponseWriter, r *http.Request) {
 	model, action, ok := splitModelAction(raw)
 	if !ok {
 		WriteDetail(w, http.StatusBadRequest, "无效的请求路径")
-		return
-	}
-	payload, okBody := ReadJSONObject(w, r, BodyModel)
-	if !okBody {
 		return
 	}
 	if !h.allowGeneration(w, r) {
@@ -170,5 +170,5 @@ func (h *Handler) finish(w http.ResponseWriter, res *Result, err error) {
 		WriteDetail(w, http.StatusInternalServerError, "Internal Server Error. Please retry later.")
 		return
 	}
-	writeResult(w, res)
+	WriteResult(w, res)
 }

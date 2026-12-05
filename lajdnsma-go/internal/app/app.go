@@ -41,11 +41,7 @@ type App struct {
 // New 按 Python main.py 的模块级初始化顺序构造单例：
 // load_settings → APIKeyManager → ResponseCacheManager → ActiveRequestsManager。
 func New() *App {
-	settings, _, err := config.LoadAll()
-	if err != nil {
-		config.Set(settings)
-		logging.Warnf(context.Background(), fmt.Sprintf("加载持久化设置失败: %v", err))
-	}
+	settings := loadSettings()
 	a := &App{
 		Keys:         keypool.New(),
 		Cache:        cache.NewManager(settings.CacheExpiryTime, settings.MaxCacheEntries),
@@ -62,9 +58,19 @@ func New() *App {
 	return a
 }
 
+func loadSettings() *config.Settings {
+	settings, _, err := config.LoadAll()
+	if err != nil {
+		config.Set(settings)
+		logging.Warnf(context.Background(), fmt.Sprintf("加载持久化设置失败: %v", err))
+	}
+	return settings
+}
+
 // StartBackground 启动周期任务（对应 schedule_cache_cleanup + maintenance 的定时作业）。
 func (a *App) StartBackground(ctx context.Context) {
 	a.Sched = maintenance.New(maintenance.Jobs{
+		RecoverModelCatalog: a.recoverModelCatalog,
 		CleanExpiredCache: func(context.Context) {
 			a.Cache.CleanExpired()
 		},
@@ -101,6 +107,13 @@ func DailyReset() {
 	logging.Infof(context.Background(), "API调用统计数据已成功重置")
 	if err := config.Save(); err != nil {
 		logging.Warnf(context.Background(), fmt.Sprintf("保存设置失败: %v", err))
+	}
+}
+
+// recoverModelCatalog retries catalog discovery after transient startup failures.
+func (a *App) recoverModelCatalog(ctx context.Context) {
+	if len(gemini.GetAvailableModels()) == 0 {
+		a.loadModelsFor(ctx, a.Keys.Keys()...)
 	}
 }
 

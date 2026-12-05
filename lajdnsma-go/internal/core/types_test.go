@@ -71,7 +71,7 @@ func TestUnmarshal(t *testing.T) {
 		{name: "integer becomes float64", in: "1", want: float64(1)},
 		{name: "float", in: "1.5", want: 1.5},
 		{name: "exponent", in: "1e3", want: float64(1000)},
-		{name: "big integer keeps float64 precision", in: "9007199254740993", want: float64(9007199254740992)},
+		{name: "big integer preserves exact value", in: "9007199254740993", want: json.Number("9007199254740993")},
 		{name: "nested", in: `{"a":1,"b":[2,3.5],"c":"x","d":null,"e":true}`, want: map[string]any{
 			"a": float64(1),
 			"b": []any{float64(2), 3.5},
@@ -227,6 +227,8 @@ func TestChatCompletionRequestUnmarshalJSON(t *testing.T) {
 		{name: "max_completion_tokens alias", body: `{"max_completion_tokens":20}`, wantMax: 20, wantMaxSet: true},
 		// AliasChoices：max_completion_tokens 优先（pydantic 取第一个命中别名）。
 		{name: "max_completion_tokens wins", body: `{"max_tokens":10,"max_completion_tokens":20}`, wantMax: 20, wantMaxSet: true},
+		{name: "ignored alias can be malformed", body: `{"max_tokens":[],"max_completion_tokens":20}`, wantMax: 20, wantMaxSet: true},
+		{name: "explicit null wins", body: `{"max_tokens":10,"max_completion_tokens":null}`},
 		{name: "neither", body: `{}`},
 		{name: "expose true", body: `{"expose_reasoning":true}`, wantExpose: true, wantProvided: true},
 		{name: "expose false is provided", body: `{"expose_reasoning":false}`, wantExpose: false, wantProvided: true},

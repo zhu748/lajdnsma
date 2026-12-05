@@ -23,15 +23,18 @@ type modelsConfig struct {
 
 type modelCatalog struct {
 	sync.Mutex
-	url     string
-	models  *modelsConfig
-	loading *modelLoad
+	url        string
+	models     *modelsConfig
+	loading    *modelLoad
+	failedURL  string
+	retryAfter time.Time
 }
 
 type modelLoad struct {
-	url    string
-	done   chan struct{}
-	result *modelsConfig
+	url         string
+	done        chan struct{}
+	result      *modelsConfig
+	interrupted bool
 }
 
 // validateModelsPayload 对应 _validate_models_payload：
@@ -128,49 +131,58 @@ func fetchModelsConfig(ctx context.Context, address string) *modelsConfig {
 // loadModelsConfig avoids holding the catalog lock while waiting for the
 // upstream. Ordinary reads can still use the last valid catalog during refresh.
 func (m *Manager) loadModelsConfig(ctx context.Context, refresh bool) *modelsConfig {
-	address := m.Config().ModelsConfigURL
 	catalog := &m.models
-	catalog.Lock()
-	if !refresh && catalog.url == address && catalog.models != nil {
-		models := catalog.models
-		catalog.Unlock()
-		return models
-	}
-	firstLoad := catalog.models == nil
-	if !refresh && firstLoad {
-		// model_loader.py:84：get_models_config 首次访问且缓存为空。
-		infoLog(ctx, "模型缓存为空，正在获取配置")
-	}
-	if pending := catalog.loading; pending != nil && pending.url == address {
-		catalog.Unlock()
-		select {
-		case <-pending.done:
-			return pending.result
-		case <-ctx.Done():
+	for ctx.Err() == nil {
+		address := m.Config().ModelsConfigURL
+		catalog.Lock()
+		if !refresh && catalog.url == address && catalog.models != nil {
+			models := catalog.models
+			catalog.Unlock()
+			return models
+		}
+		if pending := catalog.loading; pending != nil && pending.url == address {
+			catalog.Unlock()
+			select {
+			case <-pending.done:
+				if pending.interrupted {
+					continue
+				}
+				return pending.result
+			case <-ctx.Done():
+				return nil
+			}
+		}
+		if !refresh && catalog.failedURL == address && time.Now().Before(catalog.retryAfter) {
+			catalog.Unlock()
 			return nil
 		}
-	}
-	load := &modelLoad{url: address, done: make(chan struct{})}
-	catalog.loading = load
-	catalog.Unlock()
+		load := &modelLoad{url: address, done: make(chan struct{})}
+		catalog.loading = load
+		catalog.Unlock()
 
-	load.result = fetchModelsConfig(ctx, address)
-
-	catalog.Lock()
-	if catalog.loading == load {
-		catalog.loading = nil
-		switch {
-		case load.result != nil:
-			catalog.url, catalog.models = address, load.result
-		case !refresh && firstLoad:
-			// model_loader.py:91-94：首次拉取失败也缓存空配置，避免每个请求重拉。
-			warnLog(ctx, "模型配置获取或解析失败，使用默认空配置")
-			catalog.url, catalog.models = address, &modelsConfig{}
+		if !refresh {
+			infoLog(ctx, "模型缓存为空，正在获取配置")
 		}
+		load.result = fetchModelsConfig(ctx, address)
+		load.interrupted = load.result == nil && ctx.Err() != nil
+
+		catalog.Lock()
+		if catalog.loading == load {
+			catalog.loading = nil
+			switch {
+			case load.result != nil:
+				catalog.url, catalog.models = address, load.result
+				catalog.retryAfter = time.Time{}
+			case !load.interrupted:
+				catalog.failedURL = address
+				catalog.retryAfter = time.Now().Add(30 * time.Second)
+			}
+		}
+		close(load.done)
+		catalog.Unlock()
+		return load.result
 	}
-	close(load.done)
-	catalog.Unlock()
-	return load.result
+	return nil
 }
 
 // RefreshModelsConfigCache refreshes the current source, preserving the last

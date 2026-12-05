@@ -26,7 +26,7 @@
 | `app/api/protocol_routes.py` | `protocol.go` | 入口签名（路由注册在 `internal/handlers` / `internal/web`） |
 | `app/api/protocol_handlers.py` | `protocol.go` | `_handle_protocol_request`、`_adapt_json_response`、`_adapt_json_keepalive`、`_map_to_available_model` |
 | `app/api/protocol_adapters.py` | `protocol.go` | 直接调用 `internal/protocol/{responses,anthropic,openai}` 的转换器 |
-| `app/api/vertex_request_adapter.py` | `chat.go` | `VertexRequestBuilder` 钩子（Go 侧无 `internal/vertex` 聊天后端） |
+| `app/api/vertex_request_adapter.py` | `chat.go` | `VertexRequestBuilder` 钩子，由 `internal/app` 接到 Go 的 `internal/vertex` 后端 |
 | `app/utils/response_loop_helpers.py` | `util.go` | 逐字日志文案（`请求开始，使用密钥：…`、`空响应次数: n/m`、`密钥轮换失败：所有可用密钥均已尝试` 等） |
 | `app/utils/sse.py` | `internal/core`（复用） | `SSEData / SSEText / SSEDone / SSEEvent` |
 

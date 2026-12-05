@@ -192,3 +192,23 @@ func TestBodySizeLimitExactlyAtLimitPasses(t *testing.T) {
 		t.Fatalf("code=%d readAll=%v readAfterEOF=%v", rec.Code, readAll, readAfterEOF)
 	}
 }
+
+func TestAPIRouteMethodAndTrailingSlash(t *testing.T) {
+	unexpected := func(http.ResponseWriter, *http.Request) {
+		t.Error("request reached the API handler")
+	}
+	h := New(Routes{ChatCompletions: unexpected, GeminiGenerate: unexpected}, Options{StaticDir: testFS()})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/gemini/v1beta/models/m:generateContent", nil))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost ||
+		rec.Body.String() != `{"detail":"Method Not Allowed"}` {
+		t.Fatalf("method response: %d %v %s", rec.Code, rec.Header(), rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions/?trace=1", nil))
+	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "/v1/chat/completions?trace=1" {
+		t.Fatalf("redirect response: %d %v", rec.Code, rec.Header())
+	}
+}

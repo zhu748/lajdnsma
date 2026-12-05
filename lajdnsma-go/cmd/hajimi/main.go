@@ -39,6 +39,7 @@ func main() {
 		healthcheck = flag.Bool("healthcheck", false, "探测本地 /health 后退出（用于容器 HEALTHCHECK）")
 		addr        = flag.String("addr", "", "健康检查目标地址，例如 http://127.0.0.1:7860/health")
 		port        = flag.String("port", "", "监听端口（默认取 PORT，缺省 7860）")
+		vertexOnly  = flag.Bool("vertex-only", false, "启动独立 Vertex API")
 	)
 	flag.Parse()
 
@@ -56,19 +57,24 @@ func main() {
 	// 未设置时使用官方地址。
 	applyUpstreamOverrides()
 
-	application := app.New()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	application.StartBackground(ctx)
-	app.InitVertex(ctx)
-
-	_, pending := application.ProbeKeys(ctx)
-	if len(pending) > 0 {
-		go application.CheckRemainingKeys(ctx, pending)
+	var handler http.Handler
+	var description string
+	if *vertexOnly {
+		handler = app.StartStandaloneVertex(ctx)
+		description = "独立 Vertex API"
+	} else {
+		application := app.New()
+		application.StartBackground(ctx)
+		app.InitVertex(ctx)
+		if _, pending := application.ProbeKeys(ctx); len(pending) > 0 {
+			go application.CheckRemainingKeys(ctx, pending)
+		}
+		handler = app.BuildHandler(application)
+		description = fmt.Sprintf("网关，AI Studio 密钥 %d 个", application.Keys.Len())
 	}
-
-	handler := app.BuildHandler(application)
 
 	settings := config.Get()
 	listenAddr := resolveAddr(*port)
@@ -86,8 +92,10 @@ func main() {
 		ErrorLog:    nil,
 	}
 
-	logging.Infof(ctx, fmt.Sprintf("启动服务：监听 %s（go %s，密钥 %d 个）", listenAddr, runtime.Version(), application.Keys.Len()))
-	go openBrowser(ctx, listener.Addr().String(), settings)
+	logging.Infof(ctx, fmt.Sprintf("启动服务：监听 %s（%s，%s）", listenAddr, runtime.Version(), description))
+	if !*vertexOnly {
+		go openBrowser(ctx, listener.Addr().String(), settings)
+	}
 
 	errCh := make(chan error, 1)
 	go func() {

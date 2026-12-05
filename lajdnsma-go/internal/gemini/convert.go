@@ -15,6 +15,7 @@ import (
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/logging"
+	"lajdnsma-go/internal/messages"
 	"lajdnsma-go/internal/redact"
 	"lajdnsma-go/internal/stealth"
 	"lajdnsma-go/internal/upstreamerr"
@@ -53,8 +54,8 @@ func geminiPayloadDump(payload map[string]any) map[string]any {
 
 // SelectSafetySettings 对应 select_safety_settings：按模型是否属于 Gemini 2.x 选择安全设置列表。
 // SAFETY_MODE=default 时恒为 nil（不发送 safetySettings，即使调用方传入了旧版列表也不回退）。
-func SelectSafetySettings(model string) []config.SafetySetting {
-	standard, g2 := config.SafetySettings()
+func selectSafetySettings(model, mode string) []config.SafetySetting {
+	standard, g2 := config.SafetySettingsForMode(mode)
 	if strings.Contains(model, "gemini-2") {
 		return g2
 	}
@@ -145,7 +146,7 @@ func buildToolConfig(choice any) map[string]any {
 
 // convertOpenAIRequest 对应 _convert_openAI_request：OpenAI 兼容请求 → Gemini payload（camelCase）。
 // 返回 (api_version, data)。
-func convertOpenAIRequest(req *core.Request, contents []map[string]any, safetySettings []config.SafetySetting, systemInstruction map[string]any) (string, map[string]any) {
+func convertOpenAIRequest(req *core.Request, contents []map[string]any, safetySettings []config.SafetySetting, systemInstruction map[string]any, enableThinking bool) (string, map[string]any) {
 	request := req.OpenAI
 	configParams := map[string]any{
 		"temperature":    request.TemperatureOrDefault(), // Python 默认 0.7，永远存在
@@ -170,7 +171,7 @@ func convertOpenAIRequest(req *core.Request, contents []map[string]any, safetySe
 	}
 
 	thinkingConfig := map[string]any{}
-	if config.Get().EnableThinking {
+	if enableThinking {
 		if request.ThinkingBudget == nil && request.ReasoningEffort != "" {
 			if budget, ok := ThinkingBudgetForEffort(request.ReasoningEffort); ok {
 				thinkingConfig["thinkingBudget"] = budget
@@ -315,6 +316,8 @@ func (c *Client) build(ctx context.Context, req *core.Request, apiKey string, st
 	if req == nil {
 		return nil, errors.New("gemini: req 为空")
 	}
+	generation := config.CurrentGenerationSettings(ctx)
+	settings := generation.Settings
 	key := c.key(apiKey)
 	model := req.Model
 	formatType := req.FormatType
@@ -357,33 +360,24 @@ func (c *Client) build(ctx context.Context, req *core.Request, apiKey string, st
 			return nil, errors.New("gemini: PrepareRequestMessages 钩子对 OpenAI 格式请求返回了 isGemini=true")
 		}
 		contents, systemInstruction, prefillEcho = convContents, convSystem, echo
-		apiVersion, data = convertOpenAIRequest(req, contents, SelectSafetySettings(req.Model), systemInstruction)
+		apiVersion, data = convertOpenAIRequest(req, contents, selectSafetySettings(req.Model, generation.SafetyMode), systemInstruction, settings.EnableThinking)
 	}
 
 	data = SanitizeGeminiPayload(data)
 
-	if config.Get().Search.SearchMode && strings.HasSuffix(req.Model, "-search") {
+	if settings.Search.SearchMode && strings.HasSuffix(req.Model, "-search") {
 		logging.Default.Log(ctx, logging.Info, "开启联网搜索模式", "key", redact.KeyID(key), "model", req.Model)
 		tools, _ := data["tools"].([]any)
 		data["tools"] = append(tools, map[string]any{"google_search": map[string]any{}})
 		model = strings.TrimSuffix(req.Model, "-search")
 	}
 
-	// Prefill 补丁（原生 Gemini 路径；OpenAI 路径已在 convert_messages 完成，prefillEcho 由钩子带回）
+	// OpenAI conversion already applies prefill handling while building its turns.
 	if isGemini {
-		// Python: set_current_prefill_echo(prefill_echo) —— 原生路径总是重置本次请求的 echo
-		prefillEcho = ""
-		settings := config.Get()
-		if settings.PrefillFix && model != "" && NeedsModelTurnFix(model, settings.PrefillFixModels, settings.PrefillFixExcludeModels) {
-			// _apply_prefill_fix：读取 PREFILL_FIX_PROMPT 并委托至 apply_prefill_fix
-			contentsAny, _ := data["contents"].([]any)
-			newContents, echo, changed := applyPrefillFixAny(contentsAny, model, settings.PrefillFixPrompt, func(level, msg string) {
+		if settings.PrefillFix && messages.NeedsModelTurnFix(model, settings.PrefillFixModels, settings.PrefillFixExcludeModels) {
+			prefillEcho = applyNativePrefill(data, model, settings.PrefillFixPrompt, func(level, msg string) {
 				logging.LogByLevel(ctx, level, msg)
 			})
-			if changed {
-				data["contents"] = newContents
-			}
-			prefillEcho = echo
 		}
 	}
 
@@ -423,7 +417,7 @@ func recordRequestParams(ctx context.Context, built *BuiltRequest) (source strin
 	source = DetermineThinkingSource(ctx, built.Model, finalTC, built.SanitizedBudget, false)
 
 	if ExtractGeminiUpstreamParams != nil && RecordRequestParams != nil {
-		prefillFixed := built.PrefillEcho != "" || PrefillEchoFromContext(ctx) != ""
+		prefillFixed := built.PrefillEcho != ""
 		RecordRequestParams(ctx, ExtractGeminiUpstreamParams(built.Body, built.Model, built.APIVersion, source, prefillFixed))
 	}
 	return source

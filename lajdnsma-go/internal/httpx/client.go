@@ -68,6 +68,9 @@ type idleBody struct {
 	timer    *time.Timer
 	cancel   context.CancelFunc
 	timeout  time.Duration
+	mu       sync.Mutex
+	deadline time.Time
+	closed   bool
 	timedOut atomic.Bool
 	once     sync.Once
 	closeErr error
@@ -75,18 +78,37 @@ type idleBody struct {
 
 func (b *idleBody) Read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
+	if n > 0 && err == nil {
+		b.mu.Lock()
+		b.deadline = time.Now().Add(b.timeout)
+		b.mu.Unlock()
+	}
 	if b.timedOut.Load() {
 		return n, ErrIdleTimeout
-	}
-	if n > 0 && err == nil {
-		b.timer.Reset(b.timeout)
 	}
 	return n, err
 }
 
+func (b *idleBody) checkIdle() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	if remaining := time.Until(b.deadline); remaining > 0 {
+		b.timer.Reset(remaining)
+		return
+	}
+	b.timedOut.Store(true)
+	b.cancel()
+}
+
 func (b *idleBody) Close() error {
 	b.once.Do(func() {
+		b.mu.Lock()
+		b.closed = true
 		b.timer.Stop()
+		b.mu.Unlock()
 		b.cancel()
 		b.closeErr = b.rc.Close()
 	})
@@ -109,11 +131,10 @@ func DoWithClient(ctx context.Context, client *http.Client, req *http.Request, i
 	if idleTimeout <= 0 {
 		idleTimeout = ReadTimeout
 	}
-	ib := &idleBody{rc: resp.Body, cancel: cancel, timeout: idleTimeout}
-	ib.timer = time.AfterFunc(idleTimeout, func() {
-		ib.timedOut.Store(true)
-		cancel()
-	})
+	ib := &idleBody{rc: resp.Body, cancel: cancel, timeout: idleTimeout, deadline: time.Now().Add(idleTimeout)}
+	ib.mu.Lock()
+	ib.timer = time.AfterFunc(idleTimeout, ib.checkIdle)
+	ib.mu.Unlock()
 	resp.Body = ib
 	// Requests that set Accept-Encoding explicitly need manual decompression.
 	var decoder io.ReadCloser
@@ -152,18 +173,24 @@ func newDeflateReader(r io.Reader) (io.ReadCloser, error) {
 
 type decodedBody struct {
 	decoder  io.ReadCloser
+	readMu   sync.Mutex
 	idle     *idleBody
 	once     sync.Once
 	closeErr error
 }
 
 func (b *decodedBody) Read(buf []byte) (int, error) {
+	b.readMu.Lock()
+	defer b.readMu.Unlock()
 	return b.decoder.Read(buf)
 }
 
 func (b *decodedBody) Close() error {
 	b.once.Do(func() {
-		b.closeErr = errors.Join(b.idle.Close(), b.decoder.Close())
+		idleErr := b.idle.Close()
+		b.readMu.Lock()
+		defer b.readMu.Unlock()
+		b.closeErr = errors.Join(idleErr, b.decoder.Close())
 	})
 	return b.closeErr
 }

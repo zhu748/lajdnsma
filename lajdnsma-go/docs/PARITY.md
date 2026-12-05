@@ -4,7 +4,7 @@
 
 切换前用同一假上游比较了 **107 个 HTTP 场景**，全部一致。检查包括状态码、归一化的 JSON 和 SSE、以及实际发出的上游请求，并增加了有效的 Gemini 原生鉴权和 Vertex 参数校验。Python 基线执行了 669 个测试与 119 个子用例。Go 侧保留固定的 JSON/SSE 样本和端到端测试，持续覆盖协议行为。
 
-切换时补齐了密钥启动探测与禁用登记恢复、配置写入并发、Vertex 连接池和流式配置热更新。Go 端使用模拟 REST 传输验证了 Vertex Express 的鉴权、真流式和伪流式，真实 Vertex 服务账号仍需使用实际环境验证。旧版 FastAPI 自动生成的 OpenAPI、Swagger UI 和 ReDoc 由历史版本保留。
+切换时补齐了密钥启动探测与禁用登记恢复、配置写入并发、Vertex 连接池和流式配置热更新。Go 端使用模拟 REST 传输验证了 Vertex Express 的鉴权、真流式和伪流式，真实 Vertex 服务账号仍需使用实际环境验证。第 6 节记录了 API 文档和独立 Vertex 入口的后续恢复。
 
 ## 1. 路由覆盖
 
@@ -188,3 +188,58 @@ go test -race ./...
 ```
 
 如需复核迁移前的 Python 行为，可在独立 Git 工作树检出上述基线提交。旧差分工具及样本生成脚本随该提交保留，Go 测试继续读取已提交的固定样本。
+
+## 5. 对 `66be6de` 的复审与优化
+
+对照 `bfe2ebb` 的 Python 后端与 `66be6de` 的 Go 主分支。当前生产入口、容器和 Windows 启动脚本均运行 Go，Vue 原始源码仍由 Node 构建，生产资源随二进制发布。核对了生产路由及配置入口，Python 基线 `settings.py` 中的环境变量均有对应读取。主应用的 Chat Completions、Responses、Messages、Gemini 原生、模型列表、向量接口与管理面板都有 Go 实现。
+
+| 范围 | 发现与处理 |
+| --- | --- |
+| Gemini 原生 | 缺失或类型错误的 `contents`、`generationConfig` 等字段曾进入上游，可能触发多次重试。恢复请求体校验与 422 字段路径。对已识别的原生路由恢复错误方法的 405。 |
+| Chat Completions | 恢复常用数字和布尔值的兼容转换，让类型错误返回 422。明确 `max_completion_tokens` 优先级，显式 `null` 也覆盖 `max_tokens`。带 `payload` 的 Gemini 包装请求使用 `/aistudio/chat/completions`。 |
+| Claude 与 Responses | Claude 缓存和 Vertex 非流式结果复用同一 Chat 转换路径，保留文本、工具与用量。协议适配逐段下发 JSON 保活空白，转换最后的 JSON。客户端断开时关闭被包装的上游流。错误状态保留各协议的错误结构。 |
+| 并发批次 | 按已收到的完成通知计数，避免扫描完成标记时略过尚未读取的成功任务。普通非流式、JSON 保活和假流式共享此规则。 |
+| Prefill | AI Studio、Gemini 原生和 Vertex 共用模型适配规则。请求自身携带回显文本，移除了进程级回显变量及重复的检测和回显类型。 |
+| Vertex 启动 | 配置了凭证时在后台预热模型目录，Express 单独启用也能正常初始化。外部模型目录延迟不会阻塞进程监听。 |
+| SSE 读取 | 每条协议适配流复用读取缓冲。读取同时返回数据和终止错误时，先消费数据，再交给解析器处理终止错误。 |
+
+### 本次验证
+
+- 历史差分 103 项在修改前后均一致。追加 16 项覆盖 Gemini 字段和方法、Chat 参数与尾斜杠、协议结果和保活，修改前发现 13 项差异，修改后 16 项一致。比较使用本地假上游，并核对响应与上游请求。并发批次、Claude 缓存和启动预热另有 Go 回归用例。
+- 锁定依赖下的 Python 基线为 669 个测试、119 个子用例通过。Go 1.24.12 的格式、`go vet`、`go test -race -count=1 ./...`、Windows amd64 交叉编译均通过。前端 81 个测试、生产资源构建、Chromium 面板回归及 Docker 健康检查通过。
+- 用相同的 2 MiB 内存流测量 SSE 读取适配器，单次从约 2.13 MB、67 次分配降至约 41 KB、2 次分配。测量范围为读取适配器。
+
+### 仍有差异的范围
+
+- FastAPI 自动生成的 OpenAPI、Swagger UI 和 ReDoc 由历史版本保留。Go 有独立 Vertex HTTP handler，当前发行版没有独立 Vertex 启动入口。主应用提供 `/vertex/models`、`/vertex/chat/completions` 和通用 `/health`。
+- Python 的非标准 JSON、任意精度整数、部分 FastAPI 校验及错误文案边界仍有差异。Go 使用完整请求作为缓存键，同类 API 别名共用分钟限额。迁移记录中的历史行为以对应提交为准。
+- 本次上游验证使用模拟服务器和传输层。真实 Vertex 服务账号的 OAuth 和真实 AI Studio 配额仍需用部署凭证验证。
+
+## 6. API 文档、独立 Vertex 入口与请求兼容
+
+- 网关和独立 Vertex 分别提供 `/openapi.json`、`/docs`、`/redoc` 及 Swagger OAuth 回调页。OpenAPI 3.1 契约来自 Python 基线 `bfe2ebb`，补充了实际接受的鉴权方式。网关文档会根据 `DASHBOARD_URL` 调整首页路径。JSON 契约内嵌于 Go 二进制，文档页面加载固定版本的 Swagger UI 和 ReDoc 资源。 [Swagger UI 5.27.1](https://github.com/swagger-api/swagger-ui/tree/v5.27.1) · [ReDoc 2.5.0](https://github.com/Redocly/redoc/tree/v2.5.0)
+- 发行版的 `-vertex-only` 恢复独立启动入口。生成和模型列表需要有效的 Bearer 密码，诊断接口区分缺失凭据和错误密码。独立模式使用旧版的采样默认值，并提供容器统一探测的 `/health`。
+- HTTP 层识别旧版支持的 UTF-8 BOM、UTF-16 和 UTF-32，按媒体类型判断 JSON 请求体。保留大整数在校验回显、Gemini 原生请求和工具参数中的精度，并补齐 AI Studio 双请求模型的校验、分支选择及流式布尔值转换。
+- 新增 30 个 HTTP 对照场景，修改前 9 项一致，修改后 29 项一致。当时唯一对照差异是旧版对有效的非流式 AI Studio 原生包装请求发出上游请求后返回 500，详见第 8 节。真实 Vertex 服务账号和 AI Studio 配额仍需用实际部署凭证验证。
+- 复跑上轮 119 个场景全部一致。新增的独立 Vertex 测试对照了 13 个 HTTP 场景，覆盖 Bearer 鉴权、根路由、状态、请求校验和 CORS，全部一致。Chromium 验证了两种模式的 Swagger UI 和 ReDoc，Docker 验证了独立模式的状态和健康检查。
+- Go 的强类型整数字段仍受目标平台的整数范围约束。非有限浮点数以及部分 Python 专有 JSON 序列化细节仍有差异。
+
+## 7. 配置热更新、故障恢复与请求热路径
+
+| 范围 | 本轮修复 |
+| --- | --- |
+| 面板配置 | 启用存储时，先把可持久化配置写入 `settings.json`，再发布到运行中的服务。写入失败会返回 500，并保留原配置及对应的留存上限。只在内存生效的密钥和凭证走各自的更新流程。API 密钥探测继续由密钥池独立保存禁用状态。 |
+| AI Studio 请求缓存 | 相同请求的缓存及并发合并使用同一份生成配置快照。联网搜索、思考档位、prefill 和安全设置变化后采用新的键。调试开关不影响缓存命中。 |
+| AI Studio 模型目录 | 启动后目录为空时，每分钟尝试恢复一次。更新成功后停止访问上游。较早发起的刷新即使完成得更晚，也不能覆盖较新发布的目录。 |
+| Vertex 模型目录 | 初始化失败后等待 30 秒再接受常规重试，面板显式刷新可以立即尝试。并发等待中的请求可以在首次加载者取消后继续获取目录。刷新期间继续返回最近成功的目录。 |
+| 上游响应体 | 空闲检测按最近收到数据的时间判断。关闭压缩响应体时先取消底层读取，再关闭解压器。 |
+| 响应缓存与请求统计 | 响应缓存按全局与单键 FIFO 队列维护，过期清理在首个未过期项处结束。请求历史用定长环保存，时间桶最多每分钟清理一次。 |
+
+- 用同一台 Linux amd64 环境、Go 1.24.12 和每组 3 次测量的中位数对照 `66be6de`。缓存保有 2,048 项时，单次存取从 383 ns、3 次分配降至 225 ns、1 次分配。清理 2,048 项均未过期的缓存从约 76 µs 降至 55 ns。累计 1,440 个时间桶时，请求结束登记从约 9.4 µs 降至 0.43 µs。以上数据衡量对应函数。
+- 与 Python 基线复跑主应用 149 个 HTTP 场景，148 项一致。当时唯一差异是旧版 AI Studio 包装请求返回 500，详见第 8 节。独立 Vertex 的 13 个 HTTP 场景全部一致。
+- Linux 原生构建、Windows amd64 交叉构建、Docker 镜像构建与网关和独立 Vertex 的健康检查均通过。上游故障由本地模拟服务复现，真实 Google 凭证和配额未参与验证。
+
+## 8. AI Studio 原生包装响应
+
+- 旧版 FastAPI 在 `POST /aistudio/chat/completions` 只声明了 OpenAI 成功响应，收到 Gemini 原生 JSON 后会在响应校验阶段报 500。当前 Go 网关按请求格式返回相应的 JSON。
+- Go 网关的 OpenAPI 现在同时声明 OpenAI 和 Gemini 的 JSON 响应，以及流式 SSE。新增端到端用例覆盖纯 Gemini 包装、同时携带 `messages` 和 `payload` 的请求，以及两种请求的缓存命中。模拟上游验证了原生响应返回 200，并保留 `candidates` 和 `usageMetadata`。

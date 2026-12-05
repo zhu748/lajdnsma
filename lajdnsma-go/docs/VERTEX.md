@@ -17,14 +17,14 @@
 | `config.py` | `config.go` | 配置视图（project / location / 凭证 / express key / 伪流式开关） |
 | `credentials_manager.py` | `credentials_manager.go` | 文件凭证 + `GOOGLE_CREDENTIALS_JSON` 多凭证加载、随机选取、令牌缓存 |
 | `fake_stream.py` | `fake_stream.go` | `build_openai_chunk`、keepalive 心跳、分块回放 |
-| `main.py` | `main.go` | 独立子应用入口：`/v1/chat/completions`、`/v1/models`、`/vertex/health`、`/vertex/status` |
+| `main.py` | `main.go` | `-vertex-only` 的独立 HTTP handler，提供生成、模型列表和 Vertex 状态接口 |
 | `message_processing.py` | `message_processing.go` | OpenAI 消息 → Gemini `contents`（含 system / 工具结果） |
 | `model_loader.py` | `model_loader.go` | 远程 `vertexModels.json` 拉取、校验、full-jitter 重试、缓存 |
 | `model_names.py` | `model_names.go` | `parse_model_request` 前缀/后缀解析、变体白名单校验 |
 | `models.py` | —（复用 `internal/core`） | Pydantic 请求模型由 `core.ChatCompletionRequest` 取代 |
 | `native_tools.py` | `native_tools.go` | 原生工具映射（functionDeclarations / toolConfig / thinking / response_format） |
 | `obfuscation.py` | `obfuscation.go` + `obfuscation_prompts.go` | 文本混淆、加密 prompt 模板（`// Protocol Instructions Placeholder //`） |
-| `vertex_ai_init.py` | `vertex.go`（`Manager.Init`） | 凭证初始化 + 模型缓存预热 + 一次可用性检查 |
+| `vertex_ai_init.py` | `vertex.go`（`Manager.Init`） | 加载本地凭证并检查客户端设置，凭证就绪时在后台预热模型缓存 |
 | `routes/chat_api.py` (435) | `routes_chat.go` | OpenAI 兼容入口：express / SA / auto / openai-direct 分流 |
 | `routes/models_api.py` (138) | `routes_models.go` | `ListModels`：`[PAY]` / `[EXPRESS] ` 前缀 + 后缀变体 |
 | `routes/openai_direct.py` (526) | `routes_openai_direct.go` | Vertex OpenAI 兼容端点（`google/{model}`），真流 + 伪流 |
@@ -117,3 +117,19 @@ func (m *Manager) CredentialManager() *CredentialManager
   连续同角色合并、未知角色报错）。
 - `TestParseCredentialsJSON`：空输入、`NaN`/`Infinity` 拒绝、单对象/数组/逗号分隔、末尾逗号、
   非对象等错误文本。
+
+
+## 独立部署
+
+```bash
+./bin/hajimi -vertex-only
+```
+
+可使用 `HOST`、`PORT` 或 `-port` 指定监听地址和端口。容器可在镜像名后传入 `/app/hajimi -vertex-only`。认证和上游凭证继续使用同一份部署配置。
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `POST /v1/chat/completions`、`GET /v1/models` | 需要 `Authorization: Bearer <PASSWORD>` |
+| `GET /vertex/health` | 验证 Bearer 密码后返回健康状态 |
+| `GET /vertex/status`、`GET /`、`GET /health` | 返回公开的进程状态。容器使用 `/health` |
+| `GET /openapi.json`、`GET /docs`、`GET /redoc` | 提供独立 Vertex 契约和文档 |

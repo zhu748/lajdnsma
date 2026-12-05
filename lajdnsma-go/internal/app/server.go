@@ -13,6 +13,13 @@ import (
 	"lajdnsma-go/internal/web"
 )
 
+// StartStandaloneVertex loads settings and initializes the standalone service.
+func StartStandaloneVertex(ctx context.Context) http.Handler {
+	loadSettings()
+	InitVertex(ctx)
+	return vertexManager.Handler()
+}
+
 // BuildHandler 组装完整 HTTP 处理器（业务路由 + 控制台 API + 中间件）。
 // main 与端到端测试共用同一套装配，避免测试路径与生产路径分叉。
 func BuildHandler(application *App) http.Handler {

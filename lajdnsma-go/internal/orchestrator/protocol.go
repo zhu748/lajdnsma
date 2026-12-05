@@ -1,12 +1,15 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
@@ -29,9 +32,7 @@ func (rt *Runtime) HandleResponsesRequest(ctx context.Context, payload map[strin
 	}
 	result, err := rt.protocolChat(ctx, request, httpReq)
 	if err != nil {
-		return protocolErrorResult(err, func(message string, status int) map[string]any {
-			return upstreamerr.ResponsesErrorResponse(message, status, strconv.Itoa(status))
-		})
+		return protocolErrorResult(err, responsesErrorBody)
 	}
 	return rt.adaptResponsesResult(ctx, result, request.Model, payload), nil
 }
@@ -50,12 +51,9 @@ func (rt *Runtime) HandleClaudeMessagesRequest(ctx context.Context, payload map[
 	rt.mapToAvailableModel(ctx, request, settings.ClaudeModelAliases, settings.ClaudeModelAliasesOrder, settings.ClaudeDefaultModel, "Claude 模型名已映射到 Gemini 模型")
 	result, err := rt.protocolChat(ctx, request, httpReq)
 	if err != nil {
-		return protocolErrorResult(err, func(message string, status int) map[string]any {
-			return anthropic.ErrorResponse(message, "", status)
-		})
+		return protocolErrorResult(err, claudeErrorBody)
 	}
-	includeReasoning := openai.IncludeReasoningForRequest(request)
-	return rt.adaptClaudeResult(ctx, result, request.Model, includeReasoning), nil
+	return rt.adaptClaudeResult(ctx, result, request.Model), nil
 }
 
 // protocolChat 把协议请求转成 OpenAI 请求后复用同一条 chat 链路。
@@ -72,92 +70,107 @@ func protocolErrorResult(err error, build func(message string, status int) map[s
 	return nil, err
 }
 
-// adaptResponsesResult 对应 _adapt_json_response / 流式分支（Responses 协议）。
+func responsesErrorBody(message string, status int) map[string]any {
+	return upstreamerr.ResponsesErrorResponse(message, status, strconv.Itoa(status))
+}
+
+func claudeErrorBody(message string, status int) map[string]any {
+	return anthropic.ErrorResponse(message, "", status)
+}
+
 func (rt *Runtime) adaptResponsesResult(ctx context.Context, result *ChatResult, model string, payload map[string]any) *ChatResult {
-	if result == nil {
-		return nil
-	}
-	if result.Stream != nil {
-		if result.ContentType == "application/json" {
-			return rt.adaptKeepaliveResult(ctx, result, func(data map[string]any) map[string]any {
-				return responses.FromChatResponse(data, payload)
-			})
-		}
-		return rt.adaptStreamResult(ctx, result, func(encoder *streamEncoder) streamSink {
+	if result != nil && result.Stream != nil && result.ContentType != "application/json" {
+		return rt.adaptStreamResult(result, func(encoder *streamEncoder) streamSink {
 			encoder.responses = responses.NewStreamEncoderContext(ctx, model)
 			return encoder.responsesSink()
 		})
 	}
-	parsed, err := core.Unmarshal(result.Body)
-	if err != nil {
-		return result
-	}
-	data := core.AsMap(parsed)
-	if bodyHasError(result.Body) {
-		if errMap := core.GetMap(data, "error"); errMap != nil {
-			errMap["code"] = result.StatusCode
-		}
-	}
-	return jsonResult(result.StatusCode, responses.FromChatResponse(data, payload))
+	return adaptProtocolJSON(ctx, result, func(data map[string]any) map[string]any {
+		return responses.FromChatResponse(data, payload)
+	}, responsesErrorBody)
 }
 
-// adaptClaudeResult 对应 Claude 协议的非流式/保活/流式适配。
-// includeReasoning 对应 chat 层是否输出 reasoning_content（include_reasoning_for_request）：
-// Python 的 openai_chat_to_claude_response 只把 reasoning_content 转成 thinking 块。
-func (rt *Runtime) adaptClaudeResult(ctx context.Context, result *ChatResult, model string, includeReasoning bool) *ChatResult {
-	if result == nil {
-		return nil
-	}
-	if result.Stream != nil {
-		if result.ContentType == "application/json" {
-			return rt.adaptKeepaliveResult(ctx, result, func(data map[string]any) map[string]any {
-				if bodyHasError([]byte(marshalString(data))) {
-					status := errorStatusFromMap(data)
-					return anthropic.ErrorResponse(errorMessageFromMap(data), "", status)
-				}
-				// 保活管道里是 chat.completion（而非 Gemini 响应）：
-				// 对应 Python _adapt_json_keepalive → openai_chat_to_claude_response。
-				return openai.OpenAIChatToClaudeResponse(data)
-			})
-		}
-		return rt.adaptStreamResult(ctx, result, func(encoder *streamEncoder) streamSink {
+func (rt *Runtime) adaptClaudeResult(ctx context.Context, result *ChatResult, model string) *ChatResult {
+	if result != nil && result.Stream != nil && result.ContentType != "application/json" {
+		return rt.adaptStreamResult(result, func(encoder *streamEncoder) streamSink {
 			encoder.anthropic = anthropic.NewStreamEncoder(model)
 			return encoder.anthropicSink()
 		})
 	}
-	if bodyHasError(result.Body) {
-		status := result.StatusCode
-		message := errorMessageFromBody(result.Body)
-		return jsonResult(status, anthropic.ErrorResponse(message, "", status))
-	}
-	response := result.gemini
-	if response == nil {
-		if parsed, err := core.Unmarshal(result.Body); err == nil {
-			response = core.WrapGemini(core.AsMap(parsed))
-		}
-	}
-	if response == nil {
-		return result
-	}
-	return jsonResult(result.StatusCode, anthropic.FromGeminiWithOptions(response, model, includeReasoning))
+	return adaptProtocolJSON(ctx, result, openai.OpenAIChatToClaudeResponse, claudeErrorBody)
 }
 
-// adaptKeepaliveResult 缓冲保活流（application/json + "\n"）后转换成协议 JSON。
-func (rt *Runtime) adaptKeepaliveResult(ctx context.Context, result *ChatResult, convert func(map[string]any) map[string]any) *ChatResult {
-	body, err := io.ReadAll(result.Stream)
-	_ = result.Stream.Close()
-	if err != nil {
+func adaptProtocolJSON(ctx context.Context, result *ChatResult, convert func(map[string]any) map[string]any, errorBody func(string, int) map[string]any) *ChatResult {
+	if result == nil {
+		return nil
+	}
+	convertResult := func(data map[string]any) map[string]any {
+		if result.StatusCode >= http.StatusBadRequest {
+			return errorBody(errorMessageFromMap(data), result.StatusCode)
+		}
+		return convert(data)
+	}
+	if result.Stream != nil {
+		return transformProtocolStream(result, func(dst io.Writer, src io.Reader) error {
+			return convertKeepaliveJSON(ctx, dst, src, convertResult)
+		})
+	}
+	if result.chatPayload != nil {
+		return jsonResult(result.StatusCode, convertResult(result.chatPayload))
+	}
+	var data map[string]any
+	if err := json.Unmarshal(result.Body, &data); err != nil || data == nil {
 		return result
 	}
-	trimmed := string(body)
-	if len(trimmed) > 0 {
-		parsed, parseErr := core.Unmarshal([]byte(trimmed))
-		if parseErr == nil {
-			return jsonResult(result.StatusCode, convert(core.AsMap(parsed)))
+	return jsonResult(result.StatusCode, convertResult(data))
+}
+
+// Forward leading JSON whitespace as it arrives, then convert the complete object.
+func convertKeepaliveJSON(ctx context.Context, dst io.Writer, src io.Reader, convert func(map[string]any) map[string]any) error {
+	var body bytes.Buffer
+	var buf [4096]byte
+	for {
+		n, err := src.Read(buf[:])
+		chunk := buf[:n]
+		if body.Len() == 0 {
+			payload := bytes.TrimLeft(chunk, " \t\r\n")
+			if whitespace := len(chunk) - len(payload); whitespace > 0 {
+				if err := writeBytes(dst, chunk[:whitespace]); err != nil {
+					return err
+				}
+			}
+			chunk = payload
+		}
+		_, _ = body.Write(chunk)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
 		}
 	}
-	logging.Warnf(ctx, "保活响应解析失败，返回原始响应")
-	return jsonBodyResult(result.StatusCode, result.ContentType, body)
+	var payload map[string]any
+	if err := json.Unmarshal(body.Bytes(), &payload); err != nil || payload == nil {
+		logging.Warnf(ctx, "保活响应解析失败，返回原始响应")
+		return writeBytes(dst, body.Bytes())
+	}
+	return writeString(dst, marshalString(convert(payload)))
+}
+
+// Closing the downstream stream also closes the upstream reader, including when
+// the converter is blocked waiting for the next chunk.
+func transformProtocolStream(result *ChatResult, transform func(io.Writer, io.Reader) error) *ChatResult {
+	reader, writer := io.Pipe()
+	source := result.Stream
+	closeSource := sync.OnceFunc(func() { _ = source.Close() })
+	go func() {
+		defer closeSource()
+		_ = writer.CloseWithError(transform(writer, source))
+	}()
+	return &ChatResult{
+		StatusCode: result.StatusCode, ContentType: result.ContentType,
+		Stream: newPipeStream(reader, closeSource),
+	}
 }
 
 // streamEncoder 承载两种协议编码器，供 adaptStreamResult 使用。
@@ -197,20 +210,14 @@ func (e *streamEncoder) anthropicSink() streamSink {
 }
 
 // adaptStreamResult 读取上游 SSE 分片，经协议编码器重新写出。
-func (rt *Runtime) adaptStreamResult(ctx context.Context, result *ChatResult, makeSink func(*streamEncoder) streamSink) *ChatResult {
+func (rt *Runtime) adaptStreamResult(result *ChatResult, makeSink func(*streamEncoder) streamSink) *ChatResult {
 	encoder := &streamEncoder{}
 	sink := makeSink(encoder)
-	_, cancel := context.WithCancel(ctx)
-	reader, writer := io.Pipe()
-	source := result.Stream
-	go func() {
-		defer writer.Close()
-		defer source.Close()
-		defer cancel()
+	return transformProtocolStream(result, func(writer io.Writer, source io.Reader) error {
 		// 协议编码器的开场事件（Claude 的 message_start）先于任何分片写出。
 		if prologue := encoder.prologue(); prologue != "" {
-			if writeErr := writeString(writer, prologue); writeErr != nil {
-				return
+			if err := writeString(writer, prologue); err != nil {
+				return err
 			}
 		}
 		iterator := openai.IterSSEJSONEvents(openai.ReaderSource(source))
@@ -226,8 +233,8 @@ func (rt *Runtime) adaptStreamResult(ctx context.Context, result *ChatResult, ma
 			}
 			event, done := sink(nil, parsed)
 			if event != "" {
-				if writeErr := writeString(writer, event); writeErr != nil {
-					return
+				if err := writeString(writer, event); err != nil {
+					return err
 				}
 			}
 			if done {
@@ -236,11 +243,10 @@ func (rt *Runtime) adaptStreamResult(ctx context.Context, result *ChatResult, ma
 			}
 		}
 		if finished {
-			return
+			return nil
 		}
-		_ = writeString(writer, encoder.finish())
-	}()
-	return &ChatResult{StatusCode: result.StatusCode, ContentType: "text/event-stream", Stream: newPipeStream(reader, cancel)}
+		return writeString(writer, encoder.finish())
+	})
 }
 
 // finish 收尾：Responses 发 response.completed，Claude 发 message_stop。
@@ -272,15 +278,13 @@ func (e *streamEncoder) prologue() string {
 
 // errorMessageFromMap 取 {"error": {"message": ...}} 里的 message。
 func errorMessageFromMap(data map[string]any) string {
-	errMap := core.GetMap(data, "error")
-	if errMap == nil {
-		return "Upstream service error"
+	if message := core.GetString(core.GetMap(data, "error"), "message"); message != "" {
+		return message
 	}
-	message := core.GetString(errMap, "message")
-	if message == "" {
-		return "Upstream service error"
+	if detail := core.GetString(data, "detail"); detail != "" {
+		return detail
 	}
-	return message
+	return "Upstream service error"
 }
 
 // errorStatusFromMap 对应 _error_status（protocol_nonstream.py:22-26）：

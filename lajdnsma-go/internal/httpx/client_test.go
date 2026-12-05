@@ -466,3 +466,70 @@ func TestReadAllLimitCountsDecodedBytes(t *testing.T) {
 		t.Fatalf("body = %q, err = %v", body, err)
 	}
 }
+
+type notifyReadBody struct {
+	io.ReadCloser
+	started chan struct{}
+}
+
+func (b notifyReadBody) Read(buf []byte) (int, error) {
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	return b.ReadCloser.Read(buf)
+}
+
+func TestCloseUnblocksCompressedResponseRead(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		zw := gzip.NewWriter(w)
+		_, _ = io.WriteString(zw, "first")
+		_ = zw.Flush()
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := Do(ctx, req, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(resp.Body, make([]byte, len("first"))); err != nil {
+		t.Fatal(err)
+	}
+	idle := findIdleBody(resp.Body)
+	started := make(chan struct{}, 1)
+	idle.rc = notifyReadBody{ReadCloser: idle.rc, started: started}
+	finished := make(chan error, 1)
+	go func() {
+		var buf [1]byte
+		_, err := resp.Body.Read(buf[:])
+		finished <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("reader did not reach the stalled connection")
+	}
+	// The decoder may return the error that interrupted this concurrent read.
+	closeErr := resp.Body.Close()
+	if ctx.Err() != nil {
+		t.Fatalf("close waited for the request deadline: %v", closeErr)
+	}
+	select {
+	case err := <-finished:
+		if err == nil {
+			t.Fatal("read unexpectedly succeeded after close")
+		}
+	case <-ctx.Done():
+		t.Fatal("closing the body did not unblock its reader")
+	}
+}

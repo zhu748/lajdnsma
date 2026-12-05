@@ -66,7 +66,7 @@ type batchOutcome struct {
 	body               string
 	emptyResponseCount int
 	hasEmpty           bool
-	remaining          []*keyedTask
+	remaining          int
 }
 
 // startLabel 对应各调用点传入的「请求开始」标签。
@@ -154,14 +154,10 @@ func (rt *Runtime) handleNonstreamTaskStatus(ctx context.Context, task *keyedTas
 			// 序列化，因此不补缺省 null 字段（Python nonstream_status_handlers.py:41-55）。
 			return "success", nil, marshalString(payload), emptyCount
 		}
-		if !isGemini {
-			// 直连非流式：路由声明了 response_model=ChatCompletionResponse，
-			// 缺省字段以 null 形式出现在响应里。
-			payload = openai.ApplyChatCompletionResponseModel(payload)
+		if isGemini {
+			return "success", jsonResult(200, payload), "", emptyCount
 		}
-		result := jsonResult(200, payload)
-		result.gemini = task.response
-		return "success", result, "", emptyCount
+		return "success", chatCompletionResult(payload), "", emptyCount
 	case "empty":
 		nextCount := emptyCount + 1
 		logEmptyResponseCount(ctx, task.apiKey, "non-stream", req.Model, nextCount, config.Get().MaxEmptyResponses, "")
@@ -197,34 +193,21 @@ func waitAny(ctx context.Context, batch *keyedBatch, timeout time.Duration) (set
 	}
 }
 
-// removeCompleted 对应 remove_completed_tasks。
-func removeCompleted(pending []*keyedTask) []*keyedTask {
-	remaining := make([]*keyedTask, 0, len(pending))
-	for _, task := range pending {
-		if !task.isDone() {
-			remaining = append(remaining, task)
-		}
-	}
-	return remaining
-}
-
 // runNonstreamBatchUntilSuccess 对应 run_nonstream_batch_until_success。
-func (rt *Runtime) runNonstreamBatchUntilSuccess(ctx context.Context, batch *keyedBatch, pending []*keyedTask, req *core.Request, isGemini bool, emptyCount int, timeout time.Duration, serializeJSON bool) batchOutcome {
+func (rt *Runtime) runNonstreamBatchUntilSuccess(ctx context.Context, batch *keyedBatch, pending int, req *core.Request, isGemini bool, emptyCount int, timeout time.Duration, serializeJSON bool) batchOutcome {
 	outcome := batchOutcome{emptyResponseCount: emptyCount, remaining: pending}
-	current := pending
-	for len(current) > 0 {
+	for outcome.remaining > 0 {
 		settled, timedOut, aborted := waitAny(ctx, batch, timeout)
 		if aborted {
 			batch.cancelPending()
 			outcome.aborted = true
-			outcome.remaining = current
 			return outcome
 		}
 		if timedOut {
 			outcome.pending = true
-			outcome.remaining = current
 			return outcome
 		}
+		outcome.remaining -= len(settled)
 		for _, task := range settled {
 			status, result, body, nextCount := rt.handleNonstreamTaskStatus(ctx, task, req, isGemini, serializeJSON, outcome.emptyResponseCount)
 			switch status {
@@ -240,9 +223,8 @@ func (rt *Runtime) runNonstreamBatchUntilSuccess(ctx context.Context, batch *key
 				outcome.hasEmpty = true
 			}
 		}
-		current = removeCompleted(current)
 	}
-	outcome.remaining = nil
+	batch.cancelPending()
 	return outcome
 }
 
@@ -258,7 +240,7 @@ func (rt *Runtime) processNonstreamRequest(ctx context.Context, req *core.Reques
 			break
 		}
 		batch := rt.launchNonstreamBatch(ctx, req, keys, cacheKey, "non-stream", false)
-		outcome := rt.runNonstreamBatchUntilSuccess(ctx, batch, batch.tasks, req, isGemini, loop.EmptyResponseCount, 0, false)
+		outcome := rt.runNonstreamBatchUntilSuccess(ctx, batch, len(batch.tasks), req, isGemini, loop.EmptyResponseCount, 0, false)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -310,7 +292,7 @@ func (rt *Runtime) runKeepaliveGenerator(ctx context.Context, req *core.Request,
 			break
 		}
 		batch = rt.launchNonstreamBatch(ctx, req, keys, cacheKey, "non-stream", false)
-		outcome := rt.runNonstreamBatchUntilSuccess(ctx, batch, batch.tasks, req, isGemini, loop.EmptyResponseCount, interval, true)
+		outcome := rt.runNonstreamBatchUntilSuccess(ctx, batch, len(batch.tasks), req, isGemini, loop.EmptyResponseCount, interval, true)
 		loop.EmptyResponseCount = outcome.emptyResponseCount
 		for outcome.pending {
 			if err := writeString(w, "\n"); err != nil {

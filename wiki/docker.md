@@ -260,8 +260,8 @@ services:
 # --- 🌟 基础安全配置 ---
 # 访问密码，用于访问服务的身份验证 (必填，请修改为强密码)
 PASSWORD=123
-# Web UI修改设置密码，如果留空，则默认值为 PASSWORD 的值
-WEB_PASSWORD=
+# 可选的 Web UI 密码。省略时使用 PASSWORD。
+# WEB_PASSWORD=
 
 # --- ⏰ 时区配置 ---
 # (此项通常在 docker-compose.yaml 中配置，此处列出供参考，但 .env 文件中的 TZ 不会被 Hajimi 应用直接使用)

@@ -24,6 +24,8 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 
 管理面板保存配置时会校验输入。Google 凭证更新失败时保留原凭证，同项目可以配置多个服务账号。通过面板修改的凭证在当前进程生效，重启时从环境变量或挂载文件重新加载。
 
+运行后可访问 `/openapi.json`、`/docs`（Swagger UI）和 `/redoc`。仅部署 Vertex API 时，为同一个 Go 二进制传入 `-vertex-only`。独立模式保留 `/v1/chat/completions` 和 `/v1/models`。
+
 后端架构及迁移验证见 [Go 后端文档](lajdnsma-go/README.md) 和 [兼容性报告](lajdnsma-go/docs/PARITY.md)。
 
 ## 项目采用动态更新，随时会有一些小更新同步到主仓库且会自动构建镜像，如果反馈的bug开发者说修了但是版本号没变是正常现象，~~记得勤更新镜像哦~~
@@ -75,10 +77,9 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 *   支持的输入内容: 文本、文件、图像
 *   自动将 OpenAI 格式的请求转换为 Gemini 格式。
 
-### 🔒 密码保护（可选）：
+### 🔒 密码保护
 
-*   通过 `PASSWORD` 环境变量设置密码。
-*   通过 `PASSWORD` 设置访问密码。`WEB_PASSWORD` 留空时复用该密码。
+*   使用 `PASSWORD` 设置 API 访问密码。需要独立的面板密码时设置 `WEB_PASSWORD`，省略该变量时继承 `PASSWORD`。
 
 ### 🧩 服务兼容
 
@@ -113,19 +114,9 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 
 ### ⚡ 并发与缓存
 
-*   **作用：** 允许您为用户的单次提问同时向 Gemini 发送多个请求，并将额外的成功响应缓存起来，用于后续重新生成回复。
-
-*   **注意：** 此功能**默认关闭** 。只有当您将并发数设置为 2 或以上时，缓存才会生效。缓存匹配要求提问的上下文与被缓存的问题**完全一致**（包括标点符号）。此外，该模式目前仅支持非流式及假流式传输
-    
-    **Q: 新版本增加的并发缓存功能会增加 gemini 配额的使用量吗？**
-   
-    **A: 不会**。因为默认情况下该功能是关闭的。只有当你主动将并发数 `CONCURRENT_REQUESTS` 设置为大于 1 的数值时，才会实际发起并发请求，这才会消耗更多配额。
-   
-    **Q: 如何使用并发缓存功能？**
-   
-    **A:** 修改并发请求数，使其等于你想在一次用户提问中同时向 Gemini 发送的请求数量（例如设置为 `3`）。
-    
-    这样设置后，如果一次并发请求中收到了多个成功的响应，除了第一个返回给用户外，其他的就会被缓存起来。
+*   非流式和假流式的成功上游响应可按完整请求缓存。匹配时取出并消费一条响应。设置 `MAX_CACHE_ENTRIES=0` 可关闭响应缓存。
+*   `CONCURRENT_REQUESTS` 默认是 1。提高并发数会为单次生成同时发起多个上游请求，可能使用更多配额。返回首个成功结果后会取消尚未完成的请求，已完成的响应可进入缓存。
+*   非流式 JSON 保活默认关闭。启用 `NONSTREAM_KEEPALIVE_ENABLED` 后，Chat Completions、Responses、Messages 和 Gemini 原生的 AI Studio 非流式响应会在等待期间发送 JSON 空白，最终返回完整的协议响应。
 
 ### 🎭 伪装信息
 
@@ -176,10 +167,10 @@ Chat、Responses、Messages 和 Vertex 入口会校验消息与工具调用。�
 
 ### 基础配置
 
-- `PASSWORD` - API访问密码，默认为"123"
-- `WEB_PASSWORD` - 网页配置密码，默认与PASSWORD相同
+- `PASSWORD` - API 访问密码。默认空值，API 请求会被拒绝。
+- `WEB_PASSWORD` - 管理面板密码。省略时继承 `PASSWORD`，显式设为空值会禁用密码登录。
 - `GEMINI_API_KEYS` - Gemini API密钥，多个密钥用逗号分隔（同时支持 `AIzaSy…` 经典格式与 `AQ.…` 新格式密钥）
-- `FAKE_STREAMING` - 是否启用假流式传输，默认为true
+- `FAKE_STREAMING` - 是否启用假流式传输，默认关闭。
 - `STORAGE_DIR` - 配置持久化存储目录
 - `ENABLE_STORAGE` - 是否启用配置持久化存储，默认为false
 

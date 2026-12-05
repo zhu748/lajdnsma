@@ -404,7 +404,7 @@ func (m *Manager) applyVertexPrefillFix(ctx context.Context, prompt promptResult
 	} else {
 		promptList = nil
 	}
-	if len(promptList) == 0 || !gemini.NeedsModelTurnFix(modelToCall, cfg.PrefillFixModels, cfg.PrefillFixExcludeModels) {
+	if len(promptList) == 0 || !messages.NeedsModelTurnFix(modelToCall, cfg.PrefillFixModels, cfg.PrefillFixExcludeModels) {
 		return prompt, "", false
 	}
 
@@ -414,7 +414,7 @@ func (m *Manager) applyVertexPrefillFix(ctx context.Context, prompt promptResult
 	}
 	fixPrompt := cfg.PrefillFixPrompt
 	if fixPrompt == "" {
-		fixPrompt = gemini.DefaultPrefillFixPrompt
+		fixPrompt = messages.DefaultPrefillFixPrompt
 	}
 	if precedingRole == "user" || precedingRole == "function" {
 		promptList = append(promptList, map[string]any{
@@ -427,7 +427,7 @@ func (m *Manager) applyVertexPrefillFix(ctx context.Context, prompt promptResult
 		))
 	} else {
 		promptList = promptList[:len(promptList)-1]
-		instructionPart := map[string]any{"text": gemini.BuildPrefillFallbackInstruction(prefillText)}
+		instructionPart := map[string]any{"text": messages.BuildPrefillFallbackInstruction(prefillText)}
 		if len(promptList) > 0 && core.GetString(promptList[len(promptList)-1], "role") == "user" {
 			previous := promptList[len(promptList)-1]
 			parts := core.GetSlice(previous, "parts")

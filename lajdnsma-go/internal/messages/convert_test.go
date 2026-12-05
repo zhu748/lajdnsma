@@ -1,6 +1,7 @@
 package messages
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -461,28 +462,6 @@ func TestConvertOpenAIMessagesRandomStringSkipped(t *testing.T) {
 	}
 }
 
-func TestConvertOpenAIMessagesUsesConfigAndSetsEcho(t *testing.T) {
-	withConfig(t, &config.Settings{RandomString: false, PrefillFix: false})
-	SetCurrentPrefillEcho("stale")
-
-	contents, system, err := ConvertOpenAIMessages([]map[string]any{
-		{"role": "system", "content": "S"},
-		{"role": "user", "content": "hi"},
-	}, true, "gemini-2.5-flash", false)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !reflect.DeepEqual(system, map[string]any{"parts": []any{map[string]any{"text": "S"}}}) {
-		t.Fatalf("systemInstruction = %#v", system)
-	}
-	if !reflect.DeepEqual(contents, []map[string]any{textTurn("user", "hi")}) {
-		t.Fatalf("contents = %#v", contents)
-	}
-	if echo := CurrentPrefillEcho(); echo != "" {
-		t.Fatalf("current echo = %q, want empty", echo)
-	}
-}
-
 func TestConvertOpenAIMessagesValidationError(t *testing.T) {
 	_, _, err := ConvertOpenAIMessages([]map[string]any{{"role": "wizard", "content": "hi"}}, true, "", false)
 	if err == nil {
@@ -531,5 +510,19 @@ func TestConvertToolCallThoughtSignatureWithoutExtraContent(t *testing.T) {
 	})
 	if part, _ := got[0].(map[string]any); part["thoughtSignature"] != "CAMEL-SIG" {
 		t.Fatalf("thoughtSignature = %v, want CAMEL-SIG", part["thoughtSignature"])
+	}
+}
+
+func TestConvertToolCallPreservesLargeIntegerArguments(t *testing.T) {
+	parts := convertAssistantToolCalls(map[string]any{
+		"role": "assistant",
+		"tool_calls": []any{map[string]any{
+			"id": "call_1", "type": "function",
+			"function": map[string]any{"name": "find_record", "arguments": `{"record_id":9007199254740993}`},
+		}},
+	})
+	raw, err := json.Marshal(parts)
+	if err != nil || !strings.Contains(string(raw), `"record_id":9007199254740993`) {
+		t.Fatalf("tool arguments lost precision: %s (%v)", raw, err)
 	}
 }

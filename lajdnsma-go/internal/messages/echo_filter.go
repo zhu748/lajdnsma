@@ -3,7 +3,6 @@ package messages
 // echo_filter.go 移植自 Python 项目的 app/features/prefill/echo_filter.py：
 //   - PrefillEchoStreamFilter（filter_text / filter_gemini_chunk / filter_complete_response / finalize_text /
 //     finalize_gemini / build_tail_chunk / _candidate_filter_index / _append_ordinary_text）
-//   - set_current_prefill_echo / get_current_prefill_echo（contextvar；见 prefill.go）
 // app/utils/prefill_echo.py 只是对该模块的再导出，没有额外逻辑。
 //
 // 过滤器对首个候选（index 0）与其它候选分别维护状态；流式场景下先把与 prefill 前缀匹配的文本暂扣，
@@ -13,6 +12,7 @@ import (
 	"encoding/json"
 	"math"
 
+	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
 )
 
@@ -289,7 +289,7 @@ func (f *EchoStreamFilter) Tail() *core.GeminiResponse {
 //
 // 回显为空或关闭了 PREFILL_FIX_STRIP_ECHO 时原样返回；否则原地过滤并刷新缓存后返回同一个对象。
 func StripEchoFromResponse(resp *core.GeminiResponse, echo string) *core.GeminiResponse {
-	if resp == nil || echo == "" || !PrefillStripEchoEnabled() {
+	if resp == nil || echo == "" || !config.Get().PrefillFixStripEcho {
 		return resp
 	}
 	model := resp.Model()

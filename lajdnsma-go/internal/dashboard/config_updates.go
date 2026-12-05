@@ -153,7 +153,9 @@ func (h *Handler) intConfigHandler(field intField) configHandler {
 		if err != nil {
 			return nil, err
 		}
-		config.Update(func(s *config.Settings) { field.set(s, parsed) })
+		if err := config.UpdateAndSave(func(s *config.Settings) { field.set(s, parsed) }); err != nil {
+			return nil, err
+		}
 		logging.Infof(ctx, fmt.Sprintf("%s已更新为：%d", field.label, parsed))
 		return nil, nil
 	}
@@ -166,7 +168,9 @@ func (h *Handler) boolConfigHandler(field boolField) configHandler {
 		if err != nil {
 			return nil, err
 		}
-		config.Update(func(s *config.Settings) { field.set(s, parsed) })
+		if err := config.UpdateAndSave(func(s *config.Settings) { field.set(s, parsed) }); err != nil {
+			return nil, err
+		}
 		logging.Infof(ctx, fmt.Sprintf("%s已更新为：%s", field.label, pyBool(parsed)))
 		return nil, nil
 	}
@@ -220,7 +224,9 @@ func (h *Handler) updateFakeStreaming(ctx context.Context, value any) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	config.Update(func(s *config.Settings) { s.FakeStreaming = parsed })
+	if err := config.UpdateAndSave(func(s *config.Settings) { s.FakeStreaming = parsed }); err != nil {
+		return nil, err
+	}
 	logging.Infof(ctx, fmt.Sprintf("假流式请求已更新为：%s", pyBool(parsed)))
 	// Python 会额外同步到 Vertex 的 app_config；Go 侧 config 是唯一真源。
 	logging.Infof(ctx, fmt.Sprintf("已同步更新Vertex中的假流式设置为：%s", pyBool(parsed)))
@@ -233,7 +239,9 @@ func (h *Handler) updateFakeStreamingInterval(ctx context.Context, value any) (m
 	if err != nil {
 		return nil, err
 	}
-	config.Update(func(s *config.Settings) { s.FakeStreamingInterval = parsed })
+	if err := config.UpdateAndSave(func(s *config.Settings) { s.FakeStreamingInterval = parsed }); err != nil {
+		return nil, err
+	}
 	logging.Infof(ctx, fmt.Sprintf("假流式间隔已更新为：%s", pyFloat(parsed)))
 	logging.Infof(ctx, fmt.Sprintf("已同步更新Vertex中的假流式间隔设置为：%s", pyFloat(parsed)))
 	return nil, nil
@@ -245,7 +253,9 @@ func (h *Handler) updateSearchMode(ctx context.Context, value any) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	config.Update(func(s *config.Settings) { s.Search.SearchMode = parsed })
+	if err := config.UpdateAndSave(func(s *config.Settings) { s.Search.SearchMode = parsed }); err != nil {
+		return nil, err
+	}
 	logging.Infof(ctx, fmt.Sprintf("联网搜索模式已更新为：%s", pyBool(parsed)))
 	// 搜索模式影响可用的生成模型集合：重置密钥栈并刷新模型列表
 	// （config_updates.py:154-167）。
@@ -264,7 +274,9 @@ func (h *Handler) updateSearchPrompt(ctx context.Context, value any) (map[string
 	if err != nil {
 		return nil, err
 	}
-	config.Update(func(s *config.Settings) { s.Search.SearchPrompt = parsed })
+	if err := config.UpdateAndSave(func(s *config.Settings) { s.Search.SearchPrompt = parsed }); err != nil {
+		return nil, err
+	}
 	logging.Infof(ctx, fmt.Sprintf("联网搜索提示已更新为：%s", parsed))
 	return nil, nil
 }
@@ -371,7 +383,9 @@ func (h *Handler) updateMaxThinkingModelLevels(ctx context.Context, value any) (
 				fmt.Sprintf("模型 %s 的思考等级值无效：应为 minimal/low/medium/high、off、dynamic 或数字", key))
 		}
 	}
-	config.Update(func(s *config.Settings) { s.MaxThinkingModelLevels = cleaned })
+	if err := config.UpdateAndSave(func(s *config.Settings) { s.MaxThinkingModelLevels = cleaned }); err != nil {
+		return nil, err
+	}
 	logging.Infof(ctx, fmt.Sprintf("按模型思考等级已更新，共 %d 项", len(cleaned)))
 	return nil, nil
 }
@@ -419,7 +433,9 @@ func (h *Handler) updateKeyRotationStrategy(ctx context.Context, value any) (map
 		return nil, httpError(http.StatusUnprocessableEntity,
 			fmt.Sprintf("不支持的 key_rotation_strategy 值：%s（仅支持 'fill' 或 'polling'）", raw))
 	}
-	config.Update(func(s *config.Settings) { s.KeyRotationStrategy = normalized })
+	if err := config.UpdateAndSave(func(s *config.Settings) { s.KeyRotationStrategy = normalized }); err != nil {
+		return nil, err
+	}
 	h.resetKeyStack()
 	desc := "固定使用一个密钥直到额度耗尽"
 	if normalized != "fill" {
@@ -435,7 +451,9 @@ func (h *Handler) updatePvpMode(ctx context.Context, value any) (map[string]any,
 	if !ok {
 		return nil, httpError(http.StatusUnprocessableEntity, "参数类型错误：pvp_mode 应为布尔值")
 	}
-	config.Update(func(s *config.Settings) { s.PvpMode = parsed })
+	if err := config.UpdateAndSave(func(s *config.Settings) { s.PvpMode = parsed }); err != nil {
+		return nil, err
+	}
 	logging.Infof(ctx, fmt.Sprintf("PVP 模式已更新为：%s", pyBool(parsed)))
 	if parsed && strings.TrimSpace(config.Get().PvpKey) == "" {
 		logging.Warnf(ctx, "PVP 模式已开启但未指定 Key（pvp_key 为空），本次开启不会生效；请在面板填写指定 Key")
@@ -450,7 +468,9 @@ func (h *Handler) updatePvpKey(ctx context.Context, value any) (map[string]any, 
 		return nil, httpError(http.StatusUnprocessableEntity, "参数类型错误：pvp_key 应为字符串")
 	}
 	selector := keypool.SanitizePVPSelector(raw)
-	config.Update(func(s *config.Settings) { s.PvpKey = selector })
+	if err := config.UpdateAndSave(func(s *config.Settings) { s.PvpKey = selector }); err != nil {
+		return nil, err
+	}
 	if selector == "" {
 		logging.Infof(ctx, "PVP 指定密钥已清空（PVP 模式将不再生效）")
 		return nil, nil
@@ -491,12 +511,14 @@ func (h *Handler) modelMappingConfigHandler(validate mappingValidator, fields ma
 					_, order = config.DecodeOrderedDict(frag)
 				}
 			}
-			config.Update(func(s *config.Settings) {
+			if err := config.UpdateAndSave(func(s *config.Settings) {
 				fields.setAliases(s, aliases)
 				if fields.setAliasesOrder != nil {
 					fields.setAliasesOrder(s, order)
 				}
-			})
+			}); err != nil {
+				return nil, err
+			}
 			logging.Infof(ctx, fmt.Sprintf("%s 模型别名已更新，共 %d 条", fields.label, len(aliases)))
 			return nil, nil
 		}
@@ -505,7 +527,9 @@ func (h *Handler) modelMappingConfigHandler(validate mappingValidator, fields ma
 		if err != nil {
 			return nil, err
 		}
-		config.Update(func(s *config.Settings) { fields.setDefault(s, defaultModel) })
+		if err := config.UpdateAndSave(func(s *config.Settings) { fields.setDefault(s, defaultModel) }); err != nil {
+			return nil, err
+		}
 		label := defaultModel
 		if label == "" {
 			label = "自动选择"
@@ -521,7 +545,9 @@ func (h *Handler) updateDebugMode(ctx context.Context, value any) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	config.Update(func(s *config.Settings) { s.DebugMode = parsed })
+	if err := config.UpdateAndSave(func(s *config.Settings) { s.DebugMode = parsed }); err != nil {
+		return nil, err
+	}
 	if parsed {
 		logging.Infof(ctx, "调试模式已开启：将完整记录上游请求与模型回复（仅支持下载导出）")
 	} else {
@@ -540,7 +566,9 @@ func (h *Handler) debugLimitConfigHandler(field debugLimitField) configHandler {
 		if parsed > field.max {
 			return nil, httpError(http.StatusUnprocessableEntity, field.maxErr)
 		}
-		config.Update(func(s *config.Settings) { field.set(s, parsed) })
+		if err := config.UpdateAndSave(func(s *config.Settings) { field.set(s, parsed) }); err != nil {
+			return nil, err
+		}
 		removed := 0
 		if debugcapture.DefaultStore != nil {
 			removed = debugcapture.DefaultStore.ApplyRetentionLimits()
@@ -745,7 +773,7 @@ func (h *Handler) handleUpdateConfig(w http.ResponseWriter, r *http.Request, bod
 	if !ok || configKey == "" {
 		return httpError(http.StatusBadRequest, "配置项键名必须为非空字符串")
 	}
-	handler, found := h.configHandlers()[configKey]
+	handler, found := h.updates[configKey]
 	if !found {
 		return httpError(http.StatusBadRequest, fmt.Sprintf("不支持的配置项：%s", configKey))
 	}
@@ -761,10 +789,6 @@ func (h *Handler) handleUpdateConfig(w http.ResponseWriter, r *http.Request, bod
 	if payload != nil {
 		writeJSON(w, http.StatusOK, payload)
 		return nil
-	}
-	if err := config.Save(); err != nil {
-		logging.Errorf(r.Context(), fmt.Sprintf("保存配置项 %s 失败: %v", configKey, err))
-		return httpError(http.StatusInternalServerError, "更新配置失败，请查看服务端日志")
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "success",

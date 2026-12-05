@@ -75,6 +75,7 @@ type Handler struct {
 	deps               Deps
 	progress           *testProgress
 	deploy             *deployInfo
+	updates            map[string]configHandler
 }
 
 // New 创建面板 Handler。Keys 为 nil 时创建一个空池，避免端点 panic。
@@ -82,7 +83,9 @@ func New(deps Deps) *Handler {
 	if deps.Keys == nil {
 		deps.Keys = keypool.New()
 	}
-	return &Handler{deps: deps, progress: newTestProgress(), deploy: defaultDeploy}
+	h := &Handler{deps: deps, progress: newTestProgress(), deploy: defaultDeploy}
+	h.updates = h.configHandlers()
+	return h
 }
 
 // Register 把全部面板路由挂到 mux 上（方法 + 路径与 Python 完全一致）。

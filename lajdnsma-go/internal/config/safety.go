@@ -44,7 +44,11 @@ var offAllG2 = []SafetySetting{
 
 // SafetySettings 返回 (标准模型设置, G2 模型设置)；default 模式下均为 nil。
 func SafetySettings() (standard, g2 []SafetySetting) {
-	switch SafetyMode() {
+	return SafetySettingsForMode(SafetyMode())
+}
+
+func SafetySettingsForMode(mode string) (standard, g2 []SafetySetting) {
+	switch mode {
 	case "default":
 		return nil, nil
 	case "permissive":

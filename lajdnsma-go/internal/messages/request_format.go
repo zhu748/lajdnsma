@@ -17,13 +17,8 @@ func PrepareRequestMessages(req *core.Request) (isGemini bool, contents []map[st
 	return isGemini, contents, systemInstruction, err
 }
 
-// PrepareRequestMessagesCtx 与 PrepareRequestMessages 相同，但把本次请求的 prefill 回显显式返回
-// （Python 中由 contextvar 隐式传递），日志也带 ctx。与 Python 一致，它同样会更新包级的 current echo
-// （SetCurrentPrefillEcho）以兼容仍读取 CurrentPrefillEcho 的调用方。
+// PrepareRequestMessagesCtx returns the prefill echo with the converted request.
 func PrepareRequestMessagesCtx(ctx context.Context, req *core.Request) (isGemini bool, contents []map[string]any, systemInstruction map[string]any, prefillEcho string, err error) {
-	// Python 的 prefill 回显存放在 contextvar 里，天然按请求隔离；Go 侧是包级状态，
-	// 因此每次进入本函数先清空，避免 gemini 格式请求或校验失败时复用上一次请求的回显。
-	SetCurrentPrefillEcho("")
 	if req == nil {
 		return false, nil, nil, "", &ValidationError{Status: 400, Msg: "Invalid request messages: request is required"}
 	}
@@ -44,13 +39,10 @@ func PrepareRequestMessagesCtx(ctx context.Context, req *core.Request) (isGemini
 	skipRandomString := sourceProtocol == "claude" || sourceProtocol == "responses"
 	contents, systemInstruction, prefillEcho, convErr := convertOpenAIMessages(messages, SettingsConvertOptions(ctx, true, model, skipRandomString))
 	if convErr != nil {
-		// 失败时清除残留的 prefill 回显，避免下一次流式响应误用上一次请求的值。
-		SetCurrentPrefillEcho("")
 		if ve, ok := convErr.(*ValidationError); ok {
 			return false, nil, nil, "", &ValidationError{Status: 400, Msg: "Invalid request messages: " + ve.Msg}
 		}
 		return false, nil, nil, "", convErr
 	}
-	SetCurrentPrefillEcho(prefillEcho)
 	return false, contents, systemInstruction, prefillEcho, nil
 }

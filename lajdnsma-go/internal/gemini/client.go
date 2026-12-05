@@ -21,6 +21,7 @@ import (
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/httpx"
 	"lajdnsma-go/internal/logging"
+	"lajdnsma-go/internal/messages"
 	"lajdnsma-go/internal/redact"
 	"lajdnsma-go/internal/stealth"
 	"lajdnsma-go/internal/upstreamerr"
@@ -46,11 +47,13 @@ func ParseExtraModels(raw string) []string {
 }
 
 type modelCatalog struct {
-	base   []string
-	search []string
+	revision uint64
+	base     []string
+	search   []string
 }
 
 var availableModels atomic.Pointer[modelCatalog]
+var modelCatalogRevision atomic.Uint64
 
 // GetAvailableModels 返回只读的模型目录快照。联网搜索开关立即影响别名。
 func GetAvailableModels() []string {
@@ -66,15 +69,24 @@ func GetAvailableModels() []string {
 
 // SetAvailableModels 发布完整目录，并预先生成两个模式下的视图。
 func SetAvailableModels(models []string) {
-	if models == nil {
-		availableModels.Store(nil)
-		return
+	publishModelCatalog(modelCatalogRevision.Add(1), models)
+}
+
+func publishModelCatalog(revision uint64, models []string) {
+	catalog := &modelCatalog{revision: revision}
+	if models != nil {
+		catalog.base = modelNamesWithAliases(models, false)
+		catalog.search = modelNamesWithAliases(models, true)
 	}
-	catalog := &modelCatalog{
-		base:   modelNamesWithAliases(models, false),
-		search: modelNamesWithAliases(models, true),
+	for {
+		current := availableModels.Load()
+		if current != nil && revision <= current.revision {
+			return
+		}
+		if availableModels.CompareAndSwap(current, catalog) {
+			return
+		}
 	}
-	availableModels.Store(catalog)
 }
 
 func modelNamesWithAliases(models []string, search bool) []string {
@@ -88,6 +100,7 @@ func modelNamesWithAliases(models []string, search bool) []string {
 		}
 	}
 	for _, name := range models {
+		name = strings.TrimPrefix(name, "models/")
 		add(name)
 		if search && hasAnyPrefix(name, searchSupportedPrefixes) && !strings.HasSuffix(name, "-search") {
 			add(name + "-search")
@@ -135,9 +148,6 @@ var (
 
 	// ConvertMessagesFull 对应 convert_openai_messages 的完整形态（第三个返回值为 prefill 原文）。
 	ConvertMessagesFull func(msgs []map[string]any, useSystemPrompt bool, model string, skipRandomString bool) (contents []map[string]any, systemInstruction map[string]any, prefillEcho string, err error)
-
-	// NewPrefillEchoFilter 对应 PrefillEchoStreamFilter(prefill) 的构造，由 internal/messages 实现。
-	NewPrefillEchoFilter func(prefill string) PrefillEchoFilter
 )
 
 // ---------------------------------------------------------------------------
@@ -175,34 +185,15 @@ func safeCall(fn func()) {
 	fn()
 }
 
-// prefillEchoCtxKey 是 WithPrefillEcho 使用的 ctx 键。
-type prefillEchoCtxKey struct{}
-
-// WithPrefillEcho 对应 set_current_prefill_echo 的 Go 等价物：把本次请求的 prefill 原文放进 ctx。
-// 本包的构建结果已经直接携带 echo（BuiltRequest.PrefillEcho），这里主要供观测层与兼容层使用。
-func WithPrefillEcho(ctx context.Context, echo string) context.Context {
-	return context.WithValue(ctx, prefillEchoCtxKey{}, echo)
+var newPrefillEchoFilter = func(echo string) prefillEchoFilter {
+	return messages.NewEchoStreamFilter(echo)
 }
 
-// PrefillEchoFromContext 对应 get_current_prefill_echo。
-func PrefillEchoFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	echo, _ := ctx.Value(prefillEchoCtxKey{}).(string)
-	return echo
-}
-
-// ---------------------------------------------------------------------------
-// prefill 回显过滤
-// ---------------------------------------------------------------------------
-
-// newEchoFilter 对应 PrefillEchoStreamFilter(echo)：echo 为空或未接入钩子时无需过滤（空 prefill 的过滤器是空操作）。
-func newEchoFilter(prefill string) PrefillEchoFilter {
-	if prefill == "" || NewPrefillEchoFilter == nil {
+func newEchoFilter(prefill string) prefillEchoFilter {
+	if prefill == "" {
 		return nil
 	}
-	return NewPrefillEchoFilter(prefill)
+	return newPrefillEchoFilter(prefill)
 }
 
 // ---------------------------------------------------------------------------
@@ -279,7 +270,7 @@ type Stream struct {
 	ctx      context.Context
 	resp     *http.Response
 	reader   *httpx.SSEReader
-	filter   PrefillEchoFilter
+	filter   prefillEchoFilter
 	attempt  any
 	tail     map[string]any
 	done     bool
@@ -323,12 +314,12 @@ func (s *Stream) Next() (*core.GeminiResponse, error) {
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			s.done = true
-			var tails []PrefillTail
+			var tails []messages.PrefillTail
 			if s.filter != nil {
 				tails = s.filter.FinalizeGemini()
 			}
 			s.finish(nil)
-			if tail := BuildTailChunk(tails); tail != nil {
+			if tail := messages.BuildTailChunk(tails); tail != nil {
 				observePayload(s.ctx, s.attempt, tail)
 				return core.WrapGemini(tail), nil
 			}
@@ -377,7 +368,7 @@ func (c *Client) StreamChat(ctx context.Context, req *core.Request, apiKey strin
 
 	// PrefillEchoStreamFilter(get_current_prefill_echo() if PREFILL_FIX_STRIP_ECHO else "")
 	echo := ""
-	if config.Get().PrefillFixStripEcho {
+	if config.CurrentGenerationSettings(attemptCtx).Settings.PrefillFixStripEcho {
 		echo = built.PrefillEcho
 	}
 	s.filter = newEchoFilter(echo)
@@ -485,7 +476,7 @@ func (c *Client) completeChat(ctx context.Context, req *core.Request, key string
 	if RecordUpstreamResponseBody != nil {
 		safeCall(func() { RecordUpstreamResponseBody(ctx, payload, false) })
 	}
-	if config.Get().PrefillFixStripEcho {
+	if config.CurrentGenerationSettings(ctx).Settings.PrefillFixStripEcho {
 		if filter := newEchoFilter(built.PrefillEcho); filter != nil {
 			filter.FilterCompleteResponse(payload)
 		}
@@ -562,6 +553,7 @@ func (c *Client) ListNativeModels(ctx context.Context, apiKey, pageSize, pageTok
 // RefreshModels fetches the complete catalog and only publishes it once the
 // last page arrives. A failed refresh leaves the previous catalog available.
 func (c *Client) RefreshModels(ctx context.Context, apiKey string) error {
+	revision := modelCatalogRevision.Add(1)
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
@@ -595,7 +587,7 @@ func (c *Client) RefreshModels(ctx context.Context, apiKey string) error {
 			if len(models) == 0 && len(ExtraModels) == 0 {
 				logging.Warnf(ctx, "上游未返回可用模型（模型目录为空）")
 			}
-			SetAvailableModels(models)
+			publishModelCatalog(revision, models)
 			return nil
 		}
 		if seenTokens[pageToken] {

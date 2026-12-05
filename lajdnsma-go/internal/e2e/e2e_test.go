@@ -233,6 +233,19 @@ func TestChatNonStreamAndCache(t *testing.T) {
 	if got := core.AsMap(core.GetSlice(decode(t, body), "choices")[0].(map[string]any)["message"])["content"]; got != "你好，世界" {
 		t.Fatalf("cached content = %v", got)
 	}
+
+	// Store a fresh response, change policy, then verify the cached result is bypassed.
+	status, _, body = e.do(t, http.MethodPost, "/v1/chat/completions", payload, e.authed())
+	if status != http.StatusOK {
+		t.Fatalf("refill status = %d body = %s", status, body)
+	}
+	before = len(e.upstream.Requests())
+	config.Update(func(s *config.Settings) { s.EnableThinking = !s.EnableThinking })
+	status, _, body = e.do(t, http.MethodPost, "/v1/chat/completions", payload, e.authed())
+	if status != http.StatusOK || len(e.upstream.Requests()) != before+1 {
+		t.Fatalf("policy update reused stale response: status=%d upstream requests=%d, want %d", status, len(e.upstream.Requests()), before+1)
+	}
+
 }
 
 func TestChatStream(t *testing.T) {
@@ -308,14 +321,79 @@ func TestGeminiNativeGenerateContent(t *testing.T) {
 	}
 }
 
+func TestAIStudioWrappedGeminiNonStream(t *testing.T) {
+	e := newEnv(t)
+	for _, name := range []string{"native", "mixed"} {
+		t.Run(name, func(t *testing.T) {
+			request := map[string]any{
+				"model": "gemini-2.5-flash",
+				"payload": map[string]any{
+					"contents": []any{map[string]any{
+						"role":  "user",
+						"parts": []any{map[string]any{"text": name}},
+					}},
+				},
+			}
+			if name == "mixed" {
+				request["messages"] = []any{map[string]any{"role": "user", "content": "OpenAI input"}}
+			}
+
+			before := len(e.upstream.Requests())
+			for range 2 {
+				status, header, body := e.do(t, http.MethodPost, "/aistudio/chat/completions", request, e.authed())
+				if status != http.StatusOK || !strings.HasPrefix(header.Get("Content-Type"), "application/json") {
+					t.Fatalf("status = %d, type = %s, body = %s", status, header.Get("Content-Type"), body)
+				}
+				resp := decode(t, body)
+				if len(core.GetSlice(resp, "candidates")) == 0 || core.GetMap(resp, "usageMetadata") == nil || resp["choices"] != nil {
+					t.Fatalf("invalid Gemini response: %s", body)
+				}
+			}
+			requests := e.upstream.Requests()[before:]
+			if len(requests) != 1 {
+				t.Fatalf("expected one upstream request followed by a cache hit, got %d upstream calls", len(requests))
+			}
+			contents := core.GetSlice(requests[0].Body, "contents")
+			if len(contents) == 0 {
+				t.Fatal("missing upstream contents")
+			}
+			parts := core.GetSlice(core.AsMap(contents[0]), "parts")
+			if len(parts) == 0 || core.GetString(core.AsMap(parts[0]), "text") != name {
+				t.Fatalf("upstream parts = %v, want Gemini payload text %q", parts, name)
+			}
+		})
+	}
+}
+
 func TestGeminiNativeInvalidVersion(t *testing.T) {
 	e := newEnv(t)
-	status, _, body := e.do(t, http.MethodPost, "/v2/models/gemini-2.5-flash:generateContent", map[string]any{}, e.authed())
+	status, _, body := e.do(t, http.MethodPost, "/v2/models/gemini-2.5-flash:generateContent", map[string]any{"contents": []any{}}, e.authed())
 	if status != http.StatusBadRequest {
 		t.Fatalf("status = %d body = %s", status, body)
 	}
 	if decode(t, body)["detail"] != "无效的 Gemini API 版本" {
 		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestGeminiRejectsInvalidRequestBeforeUpstream(t *testing.T) {
+	e := newEnv(t)
+	before := len(e.upstream.Requests())
+	for _, tc := range []struct {
+		body map[string]any
+		loc  string
+	}{
+		{map[string]any{}, `["body","contents"]`},
+		{map[string]any{"contents": []any{"invalid"}}, `["body","contents",0]`},
+		{map[string]any{"contents": []any{}, "generationConfig": []any{}}, `["body","generationConfig"]`},
+	} {
+		status, _, body := e.do(t, http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", tc.body, e.authed())
+		if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), tc.loc) {
+			t.Fatalf("status=%d body=%s, want 422 at %s", status, body, tc.loc)
+		}
+	}
+	if after := len(e.upstream.Requests()); after != before {
+		t.Fatalf("invalid requests reached Gemini: %d → %d", before, after)
 	}
 }
 
@@ -343,6 +421,16 @@ func TestClaudeMessages(t *testing.T) {
 	content := core.GetSlice(resp, "content")
 	if len(content) == 0 || core.AsMap(content[0])["text"] != "你好，世界" {
 		t.Fatalf("content = %v", content)
+	}
+	upstreamCalls := len(e.upstream.Requests())
+	status, _, body = e.do(t, http.MethodPost, "/v1/messages", payload, e.authed())
+	cached := decode(t, body)
+	content = core.GetSlice(cached, "content")
+	if status != http.StatusOK || len(content) != 1 || core.GetString(core.AsMap(content[0]), "text") != "你好，世界" {
+		t.Fatalf("cached Claude content: status=%d body=%s", status, body)
+	}
+	if len(e.upstream.Requests()) != upstreamCalls {
+		t.Fatal("second Claude request should use the cached generation")
 	}
 }
 

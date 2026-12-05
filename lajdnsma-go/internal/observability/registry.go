@@ -53,13 +53,15 @@ type Registry struct {
 	active          map[string]*RequestReport
 	activeOrder     []string // 开始顺序，对应 Python dict 的插入顺序
 	upstreamReports map[string]*RequestReport
-	recent          []map[string]any // 最旧在前；对应 deque(maxlen=capacity) + appendleft
+	recent          []map[string]any
+	recentStart     int // index of the oldest retained record
 	sequence        int64
 	periodStartedAt string
 	generation      int64
 	counts          map[string]int64
 	tokens          map[string]int64
 	series          map[int64]*seriesBucket
+	seriesMinute    int64
 }
 
 // NewRegistry 对应 RequestRegistry(capacity=300)。
@@ -106,6 +108,7 @@ func (r *Registry) Reset() {
 	r.counts = map[string]int64{}
 	r.tokens = map[string]int64{}
 	r.series = map[int64]*seriesBucket{}
+	r.seriesMinute = 0
 }
 
 // ClearHistory 对应 clear_history：清空已结束请求的历史记录（运行中的请求保留）。
@@ -113,6 +116,7 @@ func (r *Registry) ClearHistory() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.recent = nil
+	r.recentStart = 0
 }
 
 // Start 对应 start(report)：登记运行中的请求，received 计数加一。
@@ -169,13 +173,11 @@ func (r *Registry) Finish(report *RequestReport, record map[string]any) {
 	}
 	r.sequence++
 	record["sequence"] = r.sequence
-	if r.capacity == 0 {
-		// deque(maxlen=0)：不保留任何历史。
-	} else if len(r.recent) >= r.capacity {
-		copy(r.recent, r.recent[1:])
-		r.recent[len(r.recent)-1] = record
-	} else {
+	if len(r.recent) < r.capacity {
 		r.recent = append(r.recent, record)
+	} else if r.capacity > 0 {
+		r.recent[r.recentStart] = record
+		r.recentStart = (r.recentStart + 1) % r.capacity
 	}
 	if report.generation != r.generation {
 		return
@@ -215,9 +217,12 @@ func (r *Registry) Finish(report *RequestReport, record map[string]any) {
 			bucket.tokens += int64(iv)
 		}
 	}
-	for key := range r.series {
-		if key < minute-1440 {
-			delete(r.series, key)
+	if minute != r.seriesMinute {
+		r.seriesMinute = minute
+		for key := range r.series {
+			if key < minute-1440 {
+				delete(r.series, key)
+			}
 		}
 	}
 }
@@ -281,13 +286,16 @@ func (r *Registry) Snapshot(after int64) Snapshot {
 		requests = append(requests, active[i].Snapshot())
 	}
 	for i := len(r.recent) - 1; i >= 0; i-- {
-		if seq, ok := isPyInt(r.recent[i]["sequence"]); ok && int64(seq) > after {
-			requests = append(requests, r.recent[i])
+		record := r.recent[(r.recentStart+i)%len(r.recent)]
+		seq, _ := isPyInt(record["sequence"])
+		if int64(seq) <= after {
+			break
 		}
+		requests = append(requests, record)
 	}
 	gap := false
 	if after != 0 && len(r.recent) > 0 {
-		oldest, _ := isPyInt(r.recent[0]["sequence"])
+		oldest, _ := isPyInt(r.recent[r.recentStart]["sequence"])
 		gap = after < int64(oldest)-1
 	}
 	counts := make(map[string]int64, len(r.counts))

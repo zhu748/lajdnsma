@@ -1,23 +1,7 @@
 package handlers
 
-// CPython 与 encoding/json 对“合法 JSON”的边界并不重合：CPython 默认接受
-// NaN / Infinity / -Infinity 字面量，1e999 解析为 inf、1e-999 解析为 0.0，
-// 任意长的整数字面量都是精确 int；Go 的 json.Unmarshal 会拒绝前两者、
-// 把溢出报成错误。FastAPI 走的是 CPython 语义，因此这些请求在 Python 侧
-// 能进入 pydantic 字段校验（例如 {"model": NaN} → 422 string_type, input=NaN），
-// 而 Go 侧会在 ReadJSONObject 里把空指针当位置用（见 parse.go）。
-//
-// pyParseJSON 为这些文档提供 lenient 解析：文档先经 pyJSONScan 确认
-// CPython 合法，再在这里取值。取值策略与 encoding/json 的行为对齐：
-//   - 普通数字（含整数字面量）→ float64（调用方现有类型断言不变）；
-//   - NaN / ±Infinity / 1e999 溢出 → PyFloat（序列化时输出 Python 风格字面量）；
-//   - 超出 float64 范围的整数字面量 → PyInt（保留原文回显）；
-//   - 1e-999 下溢 → 0.0。
-//
-// 已知的剩余差异（与 PARITY.md 记录一致）：float64 回显格式（Go 输出 1，
-// Python 输出 1.0）、大整数精度、孤立代理项字符（Python 保留、Go 归一为
-// U+FFFD）、NaN 进入已接受的数值字段后 Go 报 500 而 Python 放行。
-
+// The fallback value parser preserves CPython JSON inputs that need special
+// treatment when they appear in validation errors.
 import (
 	"encoding/json"
 	"math"
@@ -133,8 +117,7 @@ func (p *pyScanner) parseString(i int) (string, int) {
 		case 'u':
 			r := hex4Val(p.s[i+2 : i+6])
 			i += 6
-			// 代理项对：\uD83D\uDE00 → 一个码点。孤立代理项由
-			// WriteRune 归一为 U+FFFD（与 Python 的差异见文件头注释）。
+			// A surrogate pair becomes one Unicode code point.
 			if r >= 0xD800 && r <= 0xDBFF && i+1 < p.n &&
 				p.s[i] == '\\' && p.s[i+1] == 'u' {
 				if lo := hex4Val(p.s[i+2 : i+6]); lo >= 0xDC00 && lo <= 0xDFFF {
@@ -142,7 +125,14 @@ func (p *pyScanner) parseString(i int) (string, int) {
 					i += 6
 				}
 			}
-			b.WriteRune(r)
+			if r >= 0xD800 && r <= 0xDFFF {
+				// Preserve the distinction until validation serialization.
+				b.WriteByte(byte(0xE0 | r>>12))
+				b.WriteByte(byte(0x80 | (r>>6)&63))
+				b.WriteByte(byte(0x80 | r&63))
+			} else {
+				b.WriteRune(r)
+			}
 		}
 	}
 	return b.String(), i + 1
@@ -197,6 +187,12 @@ func (p *pyScanner) parseNumber(i int) (any, int) {
 
 	isInt := !strings.ContainsAny(raw, ".eE")
 	if f, err := strconv.ParseFloat(raw, 64); err == nil {
+		if isInt && (f <= -(1<<53) || f >= 1<<53) {
+			return json.Number(raw), next
+		}
+		if isInt && f == 0 {
+			return float64(0), next
+		}
 		return f, next
 	} else if math.IsInf(f, 0) {
 		if isInt {

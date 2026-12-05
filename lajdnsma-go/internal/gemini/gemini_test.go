@@ -3,15 +3,18 @@ package gemini
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"lajdnsma-go/internal/config"
 	"lajdnsma-go/internal/core"
+	"lajdnsma-go/internal/messages"
 	"lajdnsma-go/internal/upstreamerr"
 )
 
@@ -456,7 +459,7 @@ func TestGeminiFormatPrefillFix(t *testing.T) {
 		t.Fatalf("contents length = %d, want 3 (prefill fix appends a user turn)", len(got))
 	}
 	assertJSONEq(t, "appended turn", got[2], map[string]any{
-		"role": "user", "parts": []any{map[string]any{"text": DefaultPrefillFixPrompt}},
+		"role": "user", "parts": []any{map[string]any{"text": messages.DefaultPrefillFixPrompt}},
 	})
 	// 原始 payload 未被改动
 	if len(payloadContents(req)) != 2 {
@@ -573,8 +576,8 @@ func (f *fakeEchoFilter) FilterGeminiChunk(chunk map[string]any) {
 }
 
 func (f *fakeEchoFilter) FilterCompleteResponse(map[string]any) {}
-func (f *fakeEchoFilter) FinalizeGemini() []PrefillTail {
-	return []PrefillTail{{Index: 0, Text: f.prefill}}
+func (f *fakeEchoFilter) FinalizeGemini() []messages.PrefillTail {
+	return []messages.PrefillTail{{Index: 0, Text: f.prefill}}
 }
 
 func TestStreamChat(t *testing.T) {
@@ -669,14 +672,14 @@ func TestStreamChatEchoFilter(t *testing.T) {
 	withSettings(t, func(s *config.Settings) { s.EnableThinking = true; s.MaxThinking = false; s.PrefillFixStripEcho = true })
 
 	filter := &fakeEchoFilter{prefill: "Hello"}
-	oldFactory := NewPrefillEchoFilter
-	NewPrefillEchoFilter = func(prefill string) PrefillEchoFilter {
+	oldFactory := newPrefillEchoFilter
+	newPrefillEchoFilter = func(prefill string) prefillEchoFilter {
 		if prefill != "Hello" {
 			t.Errorf("prefill = %q, want Hello", prefill)
 		}
 		return filter
 	}
-	t.Cleanup(func() { NewPrefillEchoFilter = oldFactory })
+	t.Cleanup(func() { newPrefillEchoFilter = oldFactory })
 	withHooks(t, nil, nil,
 		func([]map[string]any, bool, string, bool) ([]map[string]any, map[string]any, string, error) {
 			return []map[string]any{{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}}, nil, "Hello", nil
@@ -709,7 +712,7 @@ func TestStreamChatEchoFilter(t *testing.T) {
 
 	// PREFILL_FIX_STRIP_ECHO=false → 不过滤
 	withSettings(t, func(s *config.Settings) { s.PrefillFixStripEcho = false })
-	NewPrefillEchoFilter = func(string) PrefillEchoFilter {
+	newPrefillEchoFilter = func(string) prefillEchoFilter {
 		t.Errorf("filter must not be constructed when PREFILL_FIX_STRIP_ECHO=false")
 		return filter
 	}
@@ -1058,100 +1061,6 @@ func TestModelFamily(t *testing.T) {
 
 // ---- prefill detector / apply_prefill_fix ----
 
-func TestNeedsModelTurnFix(t *testing.T) {
-	for model, want := range map[string]bool{
-		"gemini-3.5-flash-lite":          true,
-		"gemini-3.5-flash":               false,
-		"gemini-3.6-flash":               true,
-		"gemini-4-argon":                 true,
-		"gemini-2.5-flash":               false,
-		"gemma-4-it":                     true,
-		"gemma-3-27b-it":                 false,
-		"some-model-latest":              true,
-		"models/gemini-3.6-flash-search": true,
-		"":                               false,
-	} {
-		if got := NeedsModelTurnFix(model, nil, nil); got != want {
-			t.Errorf("NeedsModelTurnFix(%q) = %v, want %v", model, got, want)
-		}
-	}
-	if NeedsModelTurnFix("gemini-3.6-flash", nil, []string{"gemini-3.6*"}) {
-		t.Errorf("exclude list must win")
-	}
-	if !NeedsModelTurnFix("custom-model", []string{"custom-*"}, nil) {
-		t.Errorf("extra_include list must apply")
-	}
-	if NeedsModelTurnFix("custom-model", nil, []string{"custom"}) {
-		t.Errorf("exclude prefix match must apply")
-	}
-}
-
-func TestApplyPrefillFix(t *testing.T) {
-	user := func(text string) map[string]any {
-		return map[string]any{"role": "user", "parts": []any{map[string]any{"text": text}}}
-	}
-	model := func(text string) map[string]any {
-		return map[string]any{"role": "model", "parts": []any{map[string]any{"text": text}}}
-	}
-	var logs []string
-	logFn := func(level, msg string) { logs = append(logs, level+" "+msg) }
-
-	// 前一轮是 user → 追加续写 user turn
-	contents := []map[string]any{user("q"), model("abc")}
-	out, prefill, ok := ApplyPrefillFix(contents, "gemini-3.6-flash", "", logFn)
-	if !ok || prefill != "abc" || len(out) != 3 || len(contents) != 2 {
-		t.Fatalf("got ok=%v prefill=%q out=%d contents=%d", ok, prefill, len(out), len(contents))
-	}
-	assertJSONEq(t, "appended", out[2], map[string]any{"role": "user", "parts": []any{map[string]any{"text": DefaultPrefillFixPrompt}}})
-	if len(logs) != 1 || !strings.Contains(logs[0], "INFO 已追加 user turn 修复 prefill 兼容（gemini-3.6-flash）") {
-		t.Errorf("logs = %v", logs)
-	}
-
-	// model-only 历史 → 删除 model turn，prefill 以 JSON 内嵌为新 user 指令
-	logs = nil
-	out, prefill, ok = ApplyPrefillFix([]map[string]any{model("a\"b")}, "gemini-3.6-flash", "CUSTOM PROMPT", logFn)
-	if !ok || prefill != `a"b` || len(out) != 1 {
-		t.Fatalf("got ok=%v prefill=%q out=%d", ok, prefill, len(out))
-	}
-	assertJSONEq(t, "fallback", out[0], map[string]any{"role": "user", "parts": []any{map[string]any{"text": PrefillFallbackInstructionPrefix + `"a\"b"`}}})
-	if len(logs) != 1 || !strings.Contains(logs[0], "INFO 检测到畸形历史（model-only/连续 model），已按 JSON 兑底改写 prefill（gemini-3.6-flash）") {
-		t.Errorf("logs = %v", logs)
-	}
-
-	// 连续 model（前一轮不是 user）→ 兜底：删除末尾 model turn，追加 JSON 兑底 user turn
-	out, _, ok = ApplyPrefillFix([]map[string]any{user("q"), model("x"), model("y")}, "m", "", nil)
-	if !ok || len(out) != 3 {
-		t.Fatalf("ok=%v out=%d", ok, len(out))
-	}
-	assertJSONEq(t, "fallback", out[2], map[string]any{"role": "user", "parts": []any{
-		map[string]any{"text": PrefillFallbackInstructionPrefix + `"y"`},
-	}})
-	assertJSONEq(t, "kept", out[1], model("x"))
-
-	// 末尾是 user / model turn 含函数调用 / 末尾 model turn 为空 → 不处理
-	for _, c := range [][]map[string]any{
-		{user("q")},
-		{user("q"), map[string]any{"role": "model", "parts": []any{map[string]any{"functionCall": map[string]any{"name": "f"}}}}},
-		{model("y"), user("q"), map[string]any{"role": "model", "parts": []any{}}},
-		{},
-	} {
-		if out, prefill, ok := ApplyPrefillFix(c, "gemini-3.6-flash", "", nil); ok || prefill != "" || len(out) != len(c) {
-			t.Errorf("contents %v should be untouched, got ok=%v prefill=%q", c, ok, prefill)
-		}
-	}
-	// 末尾的空 model turn 不算数：最后的非空 turn 是 model("y") 且其前是 user → 追加修复 turn（空 turn 原样保留）
-	out, prefill, ok = ApplyPrefillFix([]map[string]any{user("q"), model("y"), map[string]any{"role": "model", "parts": []any{}}}, "m", "", nil)
-	if !ok || prefill != "y" || len(out) != 4 {
-		t.Errorf("empty trailing turn must be ignored: ok=%v prefill=%q out=%d", ok, prefill, len(out))
-	}
-	if BuildTailChunk(nil) != nil {
-		t.Errorf("BuildTailChunk(nil) must be nil")
-	}
-	assertJSONEq(t, "tail", BuildTailChunk([]PrefillTail{{Index: 2, Text: "x"}}), map[string]any{
-		"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{map[string]any{"text": "x"}}}, "index": 2}},
-	})
-}
-
 // ---- 别名选择 / fnmatch / schema 清洗 ----
 
 func TestSelectAliasModelAndFnmatch(t *testing.T) {
@@ -1304,5 +1213,47 @@ func TestSelectAliasModelOrderedFirstMatchWins(t *testing.T) {
 	// 精确别名优先于任何通配模式。
 	if got := SelectAliasModelOrdered("abc", map[string]any{"abc": "exact", "a*": "wild"}, []string{"a*"}); got != "exact" {
 		t.Errorf("精确别名 = %q, want exact", got)
+	}
+}
+
+func TestOlderModelRefreshCannotReplaceNewerCatalog(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		model := "gemini-current"
+		if r.Header.Get("X-Goog-Api-Key") == "old" {
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			model = "gemini-old"
+		}
+		_, _ = fmt.Fprintf(w, `{"models":[{"name":%q}]}`, model)
+	}))
+	t.Cleanup(srv.Close)
+	withBaseURL(t, srv)
+	oldCatalog := availableModels.Load()
+	t.Cleanup(func() { availableModels.Store(oldCatalog) })
+	finished := make(chan error, 1)
+	client := NewClient()
+	go func() { finished <- client.RefreshModels(ctx, "old") }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("older refresh did not start")
+	}
+	if err := client.RefreshModels(ctx, "new"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	if got := GetAvailableModels(); len(got) == 0 || got[0] != "gemini-current" {
+		t.Fatalf("late earlier result replaced current catalog: %v", got)
 	}
 }

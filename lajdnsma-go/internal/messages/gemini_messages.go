@@ -12,12 +12,12 @@ package messages
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"math/big"
 	"net/url"
 	"strings"
 
 	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/logging"
 )
 
@@ -61,7 +61,7 @@ type ConvertOptions struct {
 // SettingsConvertOptions 对应 app/services/gemini.py GeminiClient.convert_messages 的参数装配：
 // search_config=settings.search、random_string_*、prefill_fix_* 全部取自全局配置。
 func SettingsConvertOptions(ctx context.Context, useSystemPrompt bool, model string, skipRandomString bool) ConvertOptions {
-	s := config.Get()
+	s := config.CurrentGenerationSettings(ctx).Settings
 	return ConvertOptions{
 		UseSystemPrompt:         useSystemPrompt,
 		Model:                   model,
@@ -80,23 +80,10 @@ func SettingsConvertOptions(ctx context.Context, useSystemPrompt bool, model str
 	}
 }
 
-// ConvertOpenAIMessages 对应 GeminiClient.convert_messages(messages, use_system_prompt=..., model=..., skip_random_string=...)：
-// 把 OpenAI 消息转换为 Gemini contents / systemInstruction，并把本次请求的 prefill 回显写入包级状态
-// （Python 的 contextvar，见 SetCurrentPrefillEcho）。返回的 contents 永远是非 nil 切片（Python 的 []）。
+// ConvertOpenAIMessages converts OpenAI messages using the active settings.
 func ConvertOpenAIMessages(messages []map[string]any, useSystemPrompt bool, model string, skipRandomString bool) ([]map[string]any, map[string]any, error) {
-	contents, systemInstruction, _, err := ConvertOpenAIMessagesCtx(context.Background(), messages, useSystemPrompt, model, skipRandomString)
+	contents, systemInstruction, _, err := convertOpenAIMessages(messages, SettingsConvertOptions(context.Background(), useSystemPrompt, model, skipRandomString))
 	return contents, systemInstruction, err
-}
-
-// ConvertOpenAIMessagesCtx 与 ConvertOpenAIMessages 相同，但把 prefill 回显显式返回给调用方，
-// 不依赖包级状态（推荐的请求作用域用法：把 echo 交给 NewPrefillState / NewEchoStreamFilter）。
-func ConvertOpenAIMessagesCtx(ctx context.Context, messages []map[string]any, useSystemPrompt bool, model string, skipRandomString bool) (contents []map[string]any, systemInstruction map[string]any, prefillEcho string, err error) {
-	contents, systemInstruction, prefillEcho, err = ConvertOpenAIMessagesWithOptions(messages, SettingsConvertOptions(ctx, useSystemPrompt, model, skipRandomString))
-	if err == nil {
-		// Python：convert_messages 末尾 set_current_prefill_echo(prefill_echo)
-		SetCurrentPrefillEcho(prefillEcho)
-	}
-	return contents, systemInstruction, prefillEcho, err
 }
 
 // ConvertOpenAIMessagesWithOptions 是 convert_openai_messages 的纯函数版本：所有开关由 opt 显式给出，
@@ -279,8 +266,7 @@ func convertAssistantToolCalls(message map[string]any) []any {
 		arguments := getDefault(functionData, "arguments", map[string]any{})
 		if s, isString := arguments.(string); isString {
 			if s != "" {
-				var parsed any
-				if err := json.Unmarshal([]byte(s), &parsed); err != nil {
+				if parsed, err := core.Unmarshal([]byte(s)); err != nil {
 					argsMap = map[string]any{"raw_arguments": s}
 				} else if m, isMap := asMap(parsed); isMap {
 					argsMap = m

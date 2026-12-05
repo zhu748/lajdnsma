@@ -106,8 +106,8 @@ func (h *Handler) authorizeAgentFirst(w http.ResponseWriter, r *http.Request) bo
 	return true
 }
 
-// writeResult 输出 Result：流式直接复制，非流式写完整响应体。
-func writeResult(w http.ResponseWriter, res *Result) {
+// WriteResult copies streaming responses with a flush after each chunk.
+func WriteResult(w http.ResponseWriter, res *Result) {
 	if res == nil {
 		WriteDetail(w, http.StatusInternalServerError, "Internal Server Error. Please retry later.")
 		return

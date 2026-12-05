@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"lajdnsma-go/internal/embedding"
@@ -122,8 +121,13 @@ func readVectorBody(w http.ResponseWriter, r *http.Request) (map[string]any, boo
 	if !ok {
 		return nil, false
 	}
-	var value any
-	if err := json.Unmarshal(body, &value); err != nil {
+	decoded, ok := normalizeJSONEncoding(body)
+	if !ok {
+		WriteDetail(w, http.StatusBadRequest, "请求正文必须是有效的 JSON 对象")
+		return nil, false
+	}
+	value, parseError := parseWireJSON(decoded)
+	if parseError != nil {
 		WriteDetail(w, http.StatusBadRequest, "请求正文必须是有效的 JSON 对象")
 		return nil, false
 	}

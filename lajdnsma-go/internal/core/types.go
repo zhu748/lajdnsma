@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"lajdnsma-go/internal/stealth"
@@ -92,7 +93,8 @@ func unescapeLineSeparators(b []byte) []byte {
 	return out
 }
 
-// Unmarshal 把 JSON 解析为通用 any 结构（数字统一为 float64）。
+// Unmarshal decodes one JSON document and preserves integers that would lose
+// precision as float64.
 func Unmarshal(b []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
@@ -100,13 +102,21 @@ func Unmarshal(b []byte) (any, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
+	if len(bytes.Trim(b[dec.InputOffset():], " \t\r\n")) != 0 {
+		return nil, fmt.Errorf("extra data after JSON value")
+	}
 	return normalizeNumbers(v), nil
 }
 
 func normalizeNumbers(v any) any {
 	switch t := v.(type) {
 	case json.Number:
-		if i, err := t.Int64(); err == nil {
+		if !strings.ContainsAny(t.String(), ".eE") {
+			const safeInteger = 1 << 53
+			i, err := t.Int64()
+			if err != nil || i < -safeInteger || i > safeInteger {
+				return t
+			}
 			return float64(i)
 		}
 		f, _ := t.Float64()
@@ -165,8 +175,18 @@ func AsFloat(v any) (float64, bool) {
 
 // AsInt 安全取整数（float 向下取整）。
 func AsInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), int64(int(n)) == n
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i), int64(int(i)) == i
+		}
+	}
 	f, ok := AsFloat(v)
-	if !ok {
+	if !ok || math.IsNaN(f) || f < float64(math.MinInt) || f >= -float64(math.MinInt) {
 		return 0, false
 	}
 	return int(f), true
@@ -258,27 +278,45 @@ type ChatCompletionRequest struct {
 
 type chatCompletionAlias ChatCompletionRequest
 
-// UnmarshalJSON 处理 max_completion_tokens 别名。
+// UnmarshalJSON resolves max_completion_tokens before decoding the winning field.
 func (r *ChatCompletionRequest) UnmarshalJSON(b []byte) error {
-	var alias chatCompletionAlias
-	if err := json.Unmarshal(b, &alias); err != nil {
+	var request chatCompletionAlias
+	wire := struct {
+		*chatCompletionAlias
+		MaxTokens           json.RawMessage `json:"max_tokens"`
+		MaxCompletionTokens json.RawMessage `json:"max_completion_tokens"`
+		ExposeReasoning     json.RawMessage `json:"expose_reasoning"`
+	}{chatCompletionAlias: &request}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if err := dec.Decode(&wire); err != nil {
 		return err
 	}
-	*r = ChatCompletionRequest(alias)
-	var extra struct {
-		MaxCompletionTokens *int            `json:"max_completion_tokens"`
-		ExposeReasoning     json.RawMessage `json:"expose_reasoning"`
+	tokens := wire.MaxCompletionTokens
+	if len(tokens) == 0 {
+		tokens = wire.MaxTokens
 	}
-	if err := json.Unmarshal(b, &extra); err == nil {
-		// AliasChoices 语义：max_completion_tokens 优先于 max_tokens
-		//（pydantic 按别名顺序取第一个命中的值）。
-		if extra.MaxCompletionTokens != nil {
-			r.MaxTokens = extra.MaxCompletionTokens
+	if len(tokens) != 0 {
+		if err := json.Unmarshal(tokens, &request.MaxTokens); err != nil {
+			return err
 		}
-		// 显式 false 同样算“提供了该字段”，只有缺省或 null 才表示未提供。
-		raw := bytes.TrimSpace(extra.ExposeReasoning)
-		r.ExposeReasoningProvided = len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
 	}
+	if len(wire.ExposeReasoning) != 0 && !bytes.Equal(wire.ExposeReasoning, []byte("null")) {
+		if err := json.Unmarshal(wire.ExposeReasoning, &request.ExposeReasoning); err != nil {
+			return err
+		}
+		request.ExposeReasoningProvided = true
+	}
+	for _, message := range request.Messages {
+		normalizeNumbers(message)
+	}
+	for _, tool := range request.Tools {
+		normalizeNumbers(tool)
+	}
+	normalizeNumbers(request.ResponseFormat)
+	request.Stop = normalizeNumbers(request.Stop)
+	request.ToolChoice = normalizeNumbers(request.ToolChoice)
+	*r = ChatCompletionRequest(request)
 	return nil
 }
 

@@ -23,6 +23,7 @@ import (
 
 	"lajdnsma-go/internal/core"
 	"lajdnsma-go/internal/messages"
+	"lajdnsma-go/internal/protocol/openai"
 )
 
 // ChatResult 对应 Python 路由层最终写出的响应。
@@ -33,8 +34,8 @@ type ChatResult struct {
 	// Stream 非 nil 时按流式响应逐块写出；此时 Body 一般为空。
 	Stream io.ReadCloser
 
-	// gemini 保留非流式成功时的原始上游响应，供协议层（Claude / Responses）转换使用。
-	gemini *core.GeminiResponse
+	// chatPayload preserves provider metadata before the public Chat schema is applied.
+	chatPayload map[string]any
 }
 
 // HTTPError 对应 FastAPI 的 HTTPException：StatusCode + Detail（detail 会包进 {"detail": ...}）。
@@ -61,6 +62,12 @@ func newHTTPError(status int, detail any) *HTTPError {
 // jsonResult 生成 application/json 响应（对应 JSONResponse）。
 func jsonResult(status int, payload any) *ChatResult {
 	return &ChatResult{StatusCode: status, ContentType: "application/json", Body: []byte(marshalString(payload))}
+}
+
+func chatCompletionResult(payload map[string]any) *ChatResult {
+	result := jsonResult(200, openai.ApplyChatCompletionResponseModel(payload))
+	result.chatPayload = payload
+	return result
 }
 
 // jsonBodyResult 用已有的 JSON 字节生成响应（对应 build_error_response 的返回值）。

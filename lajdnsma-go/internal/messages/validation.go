@@ -9,7 +9,6 @@ package messages
 // 这里统一用 ValidationError 携带状态码与原文文案。
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -64,8 +63,8 @@ func stringValue(value any, field string, nonempty bool) (string, error) {
 // 字符串原样返回（但必须是合法的 JSON 对象），非字符串则序列化为 JSON 字符串。
 func functionArguments(value any) (string, error) {
 	if raw, ok := value.(string); ok {
-		var parsed any
-		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		parsed, err := core.Unmarshal([]byte(raw))
+		if err != nil {
 			return "", validationError("Function arguments must be valid JSON")
 		}
 		// 合法但非对象的 JSON（数组/数字/null 等）与 Python 一样报 “must be an object”。

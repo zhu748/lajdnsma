@@ -79,7 +79,9 @@ func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request) (*ChatRe
 	if isGemini && req.Payload == nil {
 		return detailResult(http.StatusBadRequest, "Gemini-format request requires a `payload` field"), nil
 	}
-	cacheKey := buildRequestCacheKey(req, isGemini)
+	ctx = config.WithGenerationSettings(ctx)
+	generation := config.CurrentGenerationSettings(ctx)
+	cacheKey := buildRequestCacheKey(req, isGemini, generation)
 	observability.RecordRequestParams(ctx, map[string]any{"cache_key_prefix": cacheKeyPrefix(cacheKey)})
 	if invalid := rt.ensureModelAvailable(ctx, req.Model); invalid != nil {
 		return invalid, nil
@@ -92,7 +94,7 @@ func (rt *Runtime) aistudioChat(ctx context.Context, req *core.Request) (*ChatRe
 	if cached, ok := rt.getCache(ctx, cacheKey, req.Stream, isGemini, includeReasoning); ok {
 		return cached, nil
 	}
-	settings := config.Get()
+	settings := generation.Settings
 	keepalive := settings.NonstreamKeepaliveEnabled
 	if settings.PublicMode || req.Stream || keepalive || cacheKey == "" {
 		return rt.processRequest(ctx, req, cacheKey, isGemini, keepalive)

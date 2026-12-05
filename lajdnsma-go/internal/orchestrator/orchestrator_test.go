@@ -77,42 +77,42 @@ func openAIRequest(model string, stream bool) *core.Request {
 func TestGenerateCacheKeyDeterministic(t *testing.T) {
 	first := openAIRequest("gemini-2.5-flash", false)
 	second := openAIRequest("gemini-2.5-flash", false)
-	keyA := buildRequestCacheKey(first, false)
-	keyB := buildRequestCacheKey(second, false)
+	keyA := testRequestCacheKey(first, false)
+	keyB := testRequestCacheKey(second, false)
 	if keyA != keyB {
 		t.Fatalf("same request must produce the same key: %q != %q", keyA, keyB)
 	}
 	if len(keyA) != 64 {
 		t.Fatalf("cache key must be 64 hex chars, got %q", keyA)
 	}
-	if keyA == buildRequestCacheKey(openAIRequest("other-model", false), false) {
+	if keyA == testRequestCacheKey(openAIRequest("other-model", false), false) {
 		t.Fatal("different model must produce a different key")
 	}
 	// 协议不同 → 键不同。
-	if keyA == buildRequestCacheKey(first, true) {
+	if keyA == testRequestCacheKey(first, true) {
 		t.Fatal("gemini protocol must produce a different key")
 	}
 }
 
 func TestGenerateCacheKeyMessagesAndParams(t *testing.T) {
 	base := openAIRequest("gemini-2.5-flash", false)
-	baseKey := buildRequestCacheKey(base, false)
+	baseKey := testRequestCacheKey(base, false)
 
 	withTemp := openAIRequest("gemini-2.5-flash", false)
 	withTemp.OpenAI.Temperature = floatPtr(0.9)
-	if buildRequestCacheKey(withTemp, false) == baseKey {
+	if testRequestCacheKey(withTemp, false) == baseKey {
 		t.Fatal("temperature must affect the cache key")
 	}
 
 	otherMessages := openAIRequest("gemini-2.5-flash", false)
 	otherMessages.OpenAI.Messages = []map[string]any{{"role": "user", "content": "different"}}
-	if buildRequestCacheKey(otherMessages, false) == baseKey {
+	if testRequestCacheKey(otherMessages, false) == baseKey {
 		t.Fatal("messages must affect the cache key")
 	}
 
 	// 流式标志不参与缓存键（Python 行为）。
 	streaming := openAIRequest("gemini-2.5-flash", true)
-	if buildRequestCacheKey(streaming, false) != baseKey {
+	if testRequestCacheKey(streaming, false) != baseKey {
 		t.Fatal("stream flag must not affect the cache key")
 	}
 }
@@ -128,7 +128,7 @@ func TestCacheKeyIncludesHistoryEvenWithCacheDisabled(t *testing.T) {
 		}
 		return req
 	}
-	if buildRequestCacheKey(request("context A"), false) == buildRequestCacheKey(request("context B"), false) {
+	if testRequestCacheKey(request("context A"), false) == testRequestCacheKey(request("context B"), false) {
 		t.Fatal("different conversations must have different keys even when response caching is disabled")
 	}
 }
@@ -139,21 +139,21 @@ func TestGenerateCacheKeyGeminiPayload(t *testing.T) {
 		"generationConfig": map[string]any{"temperature": 0.2},
 	}
 	req := core.NewGeminiRequest(payload, "gemini-2.5-flash", false, "v1beta")
-	first := buildRequestCacheKey(req, true)
-	second := buildRequestCacheKey(req, true)
+	first := testRequestCacheKey(req, true)
+	second := testRequestCacheKey(req, true)
 	if first != second {
 		t.Fatal("gemini cache key must be stable")
 	}
 	payload["generationConfig"] = map[string]any{"temperature": 0.9}
 	changed := core.NewGeminiRequest(payload, "gemini-2.5-flash", false, "v1beta")
-	if buildRequestCacheKey(changed, true) == first {
+	if testRequestCacheKey(changed, true) == first {
 		t.Fatal("generationConfig must affect the gemini cache key")
 	}
 	withContext := core.NewGeminiRequest(map[string]any{
 		"generationConfig": payload["generationConfig"], "contents": payload["contents"],
 		"cachedContent": "cachedContents/context",
 	}, "gemini-2.5-flash", false, "v1beta")
-	if buildRequestCacheKey(withContext, true) == buildRequestCacheKey(changed, true) {
+	if testRequestCacheKey(withContext, true) == testRequestCacheKey(changed, true) {
 		t.Fatal("cached Gemini context must affect the request key")
 	}
 }
@@ -286,15 +286,6 @@ func newBatch(tasks ...*keyedTask) *keyedBatch {
 	return batch
 }
 
-func TestRemoveCompleted(t *testing.T) {
-	done := doneTask("k1", "success", nil)
-	pending := &keyedTask{apiKey: "k2", done: make(chan struct{})}
-	remaining := removeCompleted([]*keyedTask{done, pending})
-	if len(remaining) != 1 || remaining[0] != pending {
-		t.Fatalf("remaining = %v", remaining)
-	}
-}
-
 func TestRunNonstreamBatchUntilSuccessSuccess(t *testing.T) {
 	withSettings(t, func(s *config.Settings) { s.MaxEmptyResponses = 5 })
 	rt := newTestRuntime(t)
@@ -307,7 +298,7 @@ func TestRunNonstreamBatchUntilSuccessSuccess(t *testing.T) {
 	batch.ready <- empty
 	batch.ready <- success
 
-	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, batch.tasks, openAIRequest("gemini-2.5-flash", false), false, 0, 0, false)
+	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, len(batch.tasks), openAIRequest("gemini-2.5-flash", false), false, 0, 0, false)
 	if !outcome.success || outcome.result == nil {
 		t.Fatalf("outcome = %+v", outcome)
 	}
@@ -320,8 +311,8 @@ func TestRunNonstreamBatchUntilSuccessSuccess(t *testing.T) {
 	if !strings.Contains(string(outcome.result.Body), "hello") {
 		t.Fatalf("body = %s", outcome.result.Body)
 	}
-	if outcome.result.gemini == nil {
-		t.Fatal("gemini response must be retained for protocol converters")
+	if outcome.result.chatPayload == nil {
+		t.Fatal("chat response must be retained for protocol converters")
 	}
 }
 
@@ -334,7 +325,7 @@ func TestRunNonstreamBatchUntilSuccessAllEmpty(t *testing.T) {
 	batch.ready <- first
 	batch.ready <- second
 
-	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, batch.tasks, openAIRequest("gemini-2.5-flash", false), false, 2, 0, false)
+	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, len(batch.tasks), openAIRequest("gemini-2.5-flash", false), false, 2, 0, false)
 	if outcome.success {
 		t.Fatal("must not succeed")
 	}
@@ -348,9 +339,30 @@ func TestRunNonstreamBatchUntilSuccessTimeout(t *testing.T) {
 	pending := &keyedTask{apiKey: "k1", done: make(chan struct{})}
 	batch := newBatch(pending)
 
-	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, batch.tasks, openAIRequest("gemini-2.5-flash", false), false, 0, 10*time.Millisecond, true)
-	if !outcome.pending || len(outcome.remaining) != 1 {
+	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, len(batch.tasks), openAIRequest("gemini-2.5-flash", false), false, 0, 10*time.Millisecond, true)
+	if !outcome.pending || outcome.remaining != 1 {
 		t.Fatalf("outcome = %+v", outcome)
+	}
+}
+
+func TestNonstreamBatchWaitsForCompletedButUncollectedTask(t *testing.T) {
+	rt := newTestRuntime(t)
+	req := openAIRequest("gemini-2.5-flash", false)
+	first := doneTask("k1", "empty", nil)
+	second := doneTask("k2", "success", core.WrapGemini(map[string]any{
+		"candidates": []any{map[string]any{"content": map[string]any{"parts": []any{map[string]any{"text": "winner"}}}}},
+	}))
+	batch := newBatch(first, second)
+	batch.ready <- first
+
+	outcome := rt.runNonstreamBatchUntilSuccess(t.Context(), batch, len(batch.tasks), req, false, 0, time.Millisecond, true)
+	if !outcome.pending || outcome.remaining != 1 || outcome.emptyResponseCount != 1 {
+		t.Fatalf("batch must still wait for the second task: %+v", outcome)
+	}
+	batch.ready <- second
+	outcome = rt.runNonstreamBatchUntilSuccess(t.Context(), batch, outcome.remaining, req, false, outcome.emptyResponseCount, 0, true)
+	if !outcome.success || !strings.Contains(outcome.body, "winner") {
+		t.Fatalf("completed result lost: %+v", outcome)
 	}
 }
 
@@ -363,7 +375,7 @@ func TestRunNonstreamBatchUntilSuccessSerializesJSON(t *testing.T) {
 	batch := newBatch(task)
 	batch.ready <- task
 
-	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, batch.tasks, openAIRequest("gemini-2.5-flash", false), false, 0, 0, true)
+	outcome := rt.runNonstreamBatchUntilSuccess(context.Background(), batch, len(batch.tasks), openAIRequest("gemini-2.5-flash", false), false, 0, 0, true)
 	if !outcome.success || outcome.result != nil {
 		t.Fatalf("serialized outcome must not build ChatResult: %+v", outcome)
 	}
@@ -440,16 +452,15 @@ func TestNormalizeChatInput(t *testing.T) {
 
 // ---- 协议适配（非流式） ----
 
-func TestAdaptClaudeResultUsesGeminiResponse(t *testing.T) {
+func TestAdaptClaudeResultUsesChatResponse(t *testing.T) {
 	rt := newTestRuntime(t)
 	response := core.WrapGemini(map[string]any{
 		"candidates":    []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{map[string]any{"text": "hello"}}}, "finishReason": "STOP"}},
 		"usageMetadata": map[string]any{"promptTokenCount": 1, "candidatesTokenCount": 2, "totalTokenCount": 3},
 	})
 	result := jsonResult(200, openai.FromGeminiWithOptions(context.Background(), response, "gemini-2.5-flash", openai.ConvertOptions{Stream: false}))
-	result.gemini = response
 
-	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash", true)
+	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash")
 	if adapted.StatusCode != 200 || adapted.ContentType != "application/json" {
 		t.Fatalf("adapted = %+v", adapted)
 	}
@@ -463,13 +474,27 @@ func TestAdaptClaudeResultErrorBody(t *testing.T) {
 	result := jsonResult(http.StatusServiceUnavailable, map[string]any{
 		"error": map[string]any{"message": "The model is currently overloaded. Please try again later.", "code": 503},
 	})
-	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash", true)
+	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash")
 	if adapted.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d", adapted.StatusCode)
 	}
 	body := string(adapted.Body)
 	if !strings.Contains(body, `"type":"error"`) || !strings.Contains(body, "overloaded") {
 		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestProtocolAdaptsLocalValidationError(t *testing.T) {
+	rt := newTestRuntime(t)
+	result := detailResult(http.StatusBadRequest, "无效的模型")
+	for _, got := range []*ChatResult{
+		rt.adaptClaudeResult(t.Context(), result, ""),
+		rt.adaptResponsesResult(t.Context(), result, "", nil),
+	} {
+		if got.StatusCode != http.StatusBadRequest || !strings.Contains(string(got.Body), `"error"`) ||
+			!strings.Contains(string(got.Body), "无效的模型") {
+			t.Fatalf("status=%d body=%s", got.StatusCode, got.Body)
+		}
 	}
 }
 
@@ -633,7 +658,7 @@ func TestConcurrentRequestsShareOneProcessingTask(t *testing.T) {
 		go func() {
 			<-start
 			req := openAIRequest("gemini-2.5-flash", false)
-			task, owner := rt.startOrJoinTask(ctx, req, buildRequestCacheKey(req, false), false)
+			task, owner := rt.startOrJoinTask(ctx, req, testRequestCacheKey(req, false), false)
 			results <- joined{task: task, owner: owner}
 		}()
 	}
@@ -718,7 +743,7 @@ func TestCoalescedRequestCancellation(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("leader did not start an upstream call")
 			}
-			key := buildRequestCacheKey(openAIRequest("gemini-2.5-flash", false), false)
+			key := testRequestCacheKey(openAIRequest("gemini-2.5-flash", false), false)
 			rt.mu.Lock()
 			task := rt.tasks[key]
 			rt.mu.Unlock()
@@ -790,5 +815,86 @@ func TestCoalescedRequestCancellation(t *testing.T) {
 				t.Fatal("shared task was retained or duplicated")
 			}
 		})
+	}
+}
+
+func TestProtocolKeepaliveForwardsHeartbeatBeforeResult(t *testing.T) {
+	rt := newTestRuntime(t)
+	for _, tc := range []struct {
+		name, marker string
+		adapt        func(*ChatResult) *ChatResult
+	}{
+		{"Claude", `"type":"message"`, func(result *ChatResult) *ChatResult {
+			return rt.adaptClaudeResult(t.Context(), result, "gemini-2.5-flash")
+		}},
+		{"Responses", `"object":"response"`, func(result *ChatResult) *ChatResult {
+			return rt.adaptResponsesResult(t.Context(), result, "gemini-2.5-flash", nil)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, upstream := io.Pipe()
+			t.Cleanup(func() { _ = src.Close() })
+			t.Cleanup(func() { _ = upstream.Close() })
+			adapted := make(chan *ChatResult, 1)
+			go func() {
+				adapted <- tc.adapt(&ChatResult{StatusCode: 200, ContentType: "application/json", Stream: src})
+			}()
+			var result *ChatResult
+			select {
+			case result = <-adapted:
+			case <-time.After(time.Second):
+				t.Fatal("adapter blocked before returning the downstream stream")
+			}
+			t.Cleanup(func() { _ = result.Stream.Close() })
+
+			first := make(chan string, 1)
+			go func() {
+				var b [1]byte
+				n, _ := io.ReadFull(result.Stream, b[:])
+				first <- string(b[:n])
+			}()
+			go func() { _, _ = io.WriteString(upstream, "\n") }()
+			select {
+			case got := <-first:
+				if got != "\n" {
+					t.Fatalf("heartbeat = %q", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("heartbeat waited for the final JSON")
+			}
+
+			go func() {
+				defer upstream.Close()
+				_, _ = io.WriteString(upstream, `{"model":"gemini-2.5-flash","choices":[{"message":{"content":"hi"},"finish_reason":"stop"}]}`)
+			}()
+			body, err := io.ReadAll(result.Stream)
+			if err != nil || !strings.Contains(string(body), tc.marker) || !strings.Contains(string(body), `"hi"`) {
+				t.Fatalf("final response = %q, err=%v", body, err)
+			}
+		})
+	}
+}
+
+func testRequestCacheKey(req *core.Request, isGemini bool) string {
+	return buildRequestCacheKey(req, isGemini, config.CurrentGenerationSettings(context.Background()))
+}
+
+func TestRequestCacheKeyUsesPinnedGenerationSettings(t *testing.T) {
+	old := config.Get()
+	t.Cleanup(func() { config.Set(old) })
+
+	ctx := config.WithGenerationSettings(context.Background())
+	req := openAIRequest("gemini-2.5-flash", false)
+	before := buildRequestCacheKey(req, false, config.CurrentGenerationSettings(ctx))
+	config.Update(func(s *config.Settings) { s.DebugMode = !s.DebugMode })
+	if before != testRequestCacheKey(req, false) {
+		t.Fatal("debug settings invalidated response cache")
+	}
+	config.Update(func(s *config.Settings) { s.EnableThinking = !s.EnableThinking })
+	if before == testRequestCacheKey(req, false) {
+		t.Fatal("thinking change reused previous cache key")
+	}
+	if before != buildRequestCacheKey(req, false, config.CurrentGenerationSettings(ctx)) {
+		t.Fatal("in-flight request lost its generation settings")
 	}
 }

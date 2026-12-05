@@ -13,6 +13,8 @@ PASSWORD='你的访问密码' HOST=127.0.0.1 ./bin/hajimi
 - `make ui` 重新构建嵌入资源，首次运行前在 `hajimiUI` 执行 `npm ci`。
 - `go test -race ./...` 执行协议、并发、配置及端到端测试。假上游测试无需真实密钥。
 - 默认容器构建入口为仓库根目录的 `Dockerfile`，构建上下文为仓库根目录。
+- `/openapi.json` 提供 OpenAPI 3.1 契约，`/docs` 和 `/redoc` 提供浏览器文档。两种文档界面从 CDN 加载固定版本的静态资源。
+- `./bin/hajimi -vertex-only` 启动独立 Vertex API，生成与模型列表使用 Bearer 形式的 `PASSWORD`。
 
 ## 技术文档
 

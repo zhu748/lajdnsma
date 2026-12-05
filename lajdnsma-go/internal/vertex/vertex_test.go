@@ -783,3 +783,141 @@ func TestVertexUnauthorizedRefreshesRejectedToken(t *testing.T) {
 		t.Fatalf("token exchanges = %d, model calls = %d", tokenRequests.Load(), modelRequests.Load())
 	}
 }
+
+func TestExpressStartupDoesNotWaitForModelCatalog(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIR", t.TempDir())
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	t.Setenv("GOOGLE_CREDENTIALS_JSON", "")
+	t.Setenv("VERTEX_EXPRESS_API_KEY", "synthetic-express-key")
+	t.Setenv("ENABLE_VERTEX_EXPRESS", "true")
+	previous := config.Get()
+	config.Set(config.Load())
+	t.Cleanup(func() { config.Set(previous) })
+
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(unblock) }) }
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-unblock:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, `{"vertex_models":[],"vertex_express_models":["gemini-2.5-flash"]}`)
+	}))
+	t.Cleanup(upstream.Close)
+	defer release()
+	t.Setenv("VERTEX_MODELS_CONFIG_URL", upstream.URL)
+	m := NewManager()
+	t.Cleanup(m.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	initialized := make(chan error, 1)
+	go func() { initialized <- m.Init(ctx) }()
+	select {
+	case err := <-initialized:
+		if err != nil {
+			t.Fatalf("Express-only init failed: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("startup waited for the external model catalog")
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("background catalog warmup did not start")
+	}
+	release()
+	if catalog := m.loadModelsConfig(ctx, false); catalog == nil || len(catalog.VertexExpressModels) != 1 {
+		t.Fatalf("warmed catalog = %+v", catalog)
+	}
+}
+
+func TestModelCatalogRecoversAfterBackoff(t *testing.T) {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) <= 3 {
+			http.Error(w, "temporary", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, `{"vertex_models":["gemini-3-pro"],"vertex_express_models":[]}`)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("VERTEX_MODELS_CONFIG_URL", server.URL)
+	oldSleep := replaySleep
+	replaySleep = func(context.Context, time.Duration) error { return nil }
+	t.Cleanup(func() { replaySleep = oldSleep })
+	manager := NewManager()
+	if got := manager.loadModelsConfig(t.Context(), false); got != nil {
+		t.Fatalf("unexpected result on failure = %+v", got)
+	}
+	if got := manager.loadModelsConfig(t.Context(), false); got != nil || requests.Load() != 3 {
+		t.Fatalf("request should use backoff: catalog=%+v requests=%d", got, requests.Load())
+	}
+	manager.models.retryAfter = time.Now().Add(-time.Second)
+	got := manager.loadModelsConfig(t.Context(), false)
+	if got == nil || len(got.VertexModels) != 1 || got.VertexModels[0] != "gemini-3-pro" {
+		t.Fatalf("catalog after backoff = %+v", got)
+	}
+}
+
+type catalogWaitContext struct {
+	context.Context
+	joined chan struct{}
+	once   sync.Once
+}
+
+func (ctx *catalogWaitContext) Done() <-chan struct{} {
+	ctx.once.Do(func() { close(ctx.joined) })
+	return ctx.Context.Done()
+}
+
+func TestModelCatalogWaiterRetriesWhenLoaderIsCancelled(t *testing.T) {
+	var requests atomic.Int64
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			close(started)
+			<-r.Context().Done()
+			return
+		}
+		_, _ = io.WriteString(w, `{"vertex_models":["gemini-3-pro"],"vertex_express_models":[]}`)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("VERTEX_MODELS_CONFIG_URL", server.URL)
+	manager := NewManager()
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	leader, cancel := context.WithCancel(ctx)
+	defer cancel()
+	first := make(chan *modelsConfig, 1)
+	go func() { first <- manager.loadModelsConfig(leader, false) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("first catalog fetch did not start")
+	}
+
+	follower := &catalogWaitContext{Context: ctx, joined: make(chan struct{})}
+	second := make(chan *modelsConfig, 1)
+	go func() { second <- manager.loadModelsConfig(follower, false) }()
+	select {
+	case <-follower.joined:
+	case <-ctx.Done():
+		t.Fatal("catalog waiter did not join")
+	}
+	cancel()
+	select {
+	case got := <-second:
+		if got == nil || len(got.VertexModels) != 1 || got.VertexModels[0] != "gemini-3-pro" {
+			t.Fatalf("waiting caller did not recover: %+v", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("waiting caller did not finish")
+	}
+	if got := <-first; got != nil || requests.Load() != 2 {
+		t.Fatalf("first caller=%+v requests=%d", got, requests.Load())
+	}
+}

@@ -4,7 +4,6 @@ package vertex
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -68,8 +67,8 @@ func functionCallParts(calls []map[string]any) ([]map[string]any, error) {
 			args = "{}"
 		}
 		if text, ok := args.(string); ok {
-			var parsed any
-			if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+			parsed, err := core.Unmarshal([]byte(text))
+			if err != nil {
 				return nil, nativeError("Tool arguments must be valid JSON")
 			}
 			args = parsed
@@ -158,8 +157,7 @@ func functionResponsePart(message map[string]any, callNames map[string]string) (
 	}
 	content := message["content"]
 	if text, ok := content.(string); ok {
-		var parsed any
-		if err := json.Unmarshal([]byte(text), &parsed); err == nil {
+		if parsed, err := core.Unmarshal([]byte(text)); err == nil {
 			content = parsed
 		}
 	}

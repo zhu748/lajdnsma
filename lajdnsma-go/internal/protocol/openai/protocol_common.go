@@ -165,17 +165,25 @@ type NextFunc func() ([]byte, error)
 // Next 实现 ChunkSource。
 func (f NextFunc) Next() ([]byte, error) { return f() }
 
-type readerSource struct{ r io.Reader }
+type readerSource struct {
+	r   io.Reader
+	buf [32 * 1024]byte
+	err error
+}
 
-// ReaderSource 把 io.Reader 适配为 ChunkSource。
-func ReaderSource(r io.Reader) ChunkSource { return readerSource{r: r} }
+// ReaderSource adapts a reader to a ChunkSource. A chunk is valid until the
+// next call to Next.
+func ReaderSource(r io.Reader) ChunkSource { return &readerSource{r: r} }
 
-func (s readerSource) Next() ([]byte, error) {
-	buf := make([]byte, 32*1024)
+func (s *readerSource) Next() ([]byte, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
 	for {
-		n, err := s.r.Read(buf)
+		n, err := s.r.Read(s.buf[:])
 		if n > 0 {
-			return buf[:n], nil
+			s.err = err
+			return s.buf[:n], nil
 		}
 		if err != nil {
 			return nil, err

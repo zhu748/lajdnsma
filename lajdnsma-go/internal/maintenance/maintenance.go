@@ -20,6 +20,7 @@ import (
 
 // Jobs 由上层注入的周期任务集合；为 nil 的任务不会注册。
 type Jobs struct {
+	RecoverModelCatalog  func(ctx context.Context)
 	CleanExpiredCache    func(ctx context.Context)
 	CleanCompletedActive func(ctx context.Context)
 	CleanLongRunning     func(ctx context.Context)
@@ -47,6 +48,7 @@ type Scheduler struct {
 	wg   sync.WaitGroup
 	once sync.Once
 	// 周期（导出仅为测试可改；生产使用 New 的默认值）。
+	IntervalModels   time.Duration
 	IntervalCache    time.Duration
 	IntervalActive   time.Duration
 	IntervalLong     time.Duration
@@ -57,7 +59,7 @@ type Scheduler struct {
 // New 创建调度器（周期与 Python maintenance.py 一致）。
 func New(jobs Jobs) *Scheduler {
 	return &Scheduler{jobs: jobs, loc: Location(),
-		IntervalCache: time.Minute, IntervalActive: 30 * time.Second, IntervalLong: 5 * time.Minute,
+		IntervalModels: time.Minute, IntervalCache: time.Minute, IntervalActive: 30 * time.Second, IntervalLong: 5 * time.Minute,
 		IntervalStats: 5 * time.Minute, IntervalLogPurge: 30 * time.Minute,
 	}
 }
@@ -65,6 +67,7 @@ func New(jobs Jobs) *Scheduler {
 // Start 启动全部已配置的任务。
 func (s *Scheduler) Start(ctx context.Context) {
 	s.once.Do(func() {
+		s.every(ctx, s.IntervalModels, "recover_model_catalog", s.jobs.RecoverModelCatalog)
 		s.every(ctx, s.IntervalCache, "clean_expired_cache", s.jobs.CleanExpiredCache)
 		s.every(ctx, s.IntervalActive, "clean_completed_active", s.jobs.CleanCompletedActive)
 		s.every(ctx, s.IntervalLong, "clean_long_running", s.jobs.CleanLongRunning)

@@ -162,3 +162,42 @@ func TestProbeKeysRecoversAfterTemporaryUpstreamFailure(t *testing.T) {
 		t.Fatalf("background check did not recover the model catalog: %q", got)
 	}
 }
+
+func TestRecoverModelCatalogAfterTemporaryFailure(t *testing.T) {
+	var requests atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			http.Error(w, "temporary", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-3-pro"}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	baseURL := gemini.BaseURL
+	models := gemini.GetAvailableModels()
+	settings := config.Get()
+	t.Cleanup(func() {
+		config.Set(settings)
+		gemini.BaseURL = baseURL
+		gemini.SetAvailableModels(models)
+	})
+	t.Setenv("ENABLE_STORAGE", "false")
+	t.Setenv("SEARCH_MODE", "false")
+	gemini.BaseURL = upstream.URL
+	gemini.SetAvailableModels(nil)
+
+	a := New()
+	a.Keys.AddKeys("catalog-test-key")
+	a.recoverModelCatalog(t.Context())
+	if len(gemini.GetAvailableModels()) != 0 {
+		t.Fatal("503 should leave the catalog empty")
+	}
+	a.recoverModelCatalog(t.Context())
+	if got := gemini.GetAvailableModels(); len(got) == 0 || got[0] != "gemini-3-pro" {
+		t.Fatalf("catalog after recovery = %v", got)
+	}
+	a.recoverModelCatalog(t.Context())
+	if requests.Load() != 2 {
+		t.Fatalf("healthy catalog made extra requests: %d", requests.Load())
+	}
+}

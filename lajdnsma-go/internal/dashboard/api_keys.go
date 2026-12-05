@@ -114,10 +114,6 @@ func (h *Handler) runAPIKeyTest(keys []string) {
 		s.GeminiAPIKeys = strings.Join(finalKeys, ",")
 		s.InvalidAPIKeys = strings.Join(dedupeStrings(append(invalid, rejected...)), ",")
 	})
-	// save_settings()：检测结果落盘（重启后仍然生效）。
-	if err := config.Save(); err != nil {
-		logging.Warnf(ctx, fmt.Sprintf("保存设置失败: %v", err))
-	}
 	// Python finally 段（api_keys.py:147-171）会清空冷却 / 禁用登记 /
 	// 失败类别；Go 的探测语义是三态（ProbeUnverified），冷却与禁用登记
 	// 只在拿到确定性结论时才变化——面板探测（models 列表）无法证伪

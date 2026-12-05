@@ -4,7 +4,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -37,6 +36,12 @@ func validationError(kind string, loc []any, msg string, input any) *ValidationE
 // "type":"internal_error"}。Go 的 encoding/json 拒绝非 JSON 字面量时
 // 报同样的错，这里据此复现该 500（错误体见 app/main.py:253-266）。
 func WriteValidation(w http.ResponseWriter, err *ValidationErrors) {
+	for _, detail := range err.Detail {
+		if invalidValidationString(detail) {
+			WriteInternalError(w, "序列化 422 校验错误失败")
+			return
+		}
+	}
 	body, mErr := core.MarshalJSON(map[string]any{"detail": err.Detail})
 	if mErr != nil {
 		WriteInternalError(w, "序列化 422 校验错误失败")
@@ -88,6 +93,7 @@ const (
 	BodyModel BodyShape = iota
 	// BodyDict：请求体声明为 dict，非对象值报 dict_type。
 	BodyDict
+	BodyChatUnion
 )
 
 // ReadJSONObject 读取请求体并解析成 JSON 对象，对应 FastAPI 对 Body(...) 的解析：
@@ -105,23 +111,29 @@ func ReadJSONObject(w http.ResponseWriter, r *http.Request, shape BodyShape) (ma
 		WriteValidation(w, validationError("missing", []any{"body"}, "Field required", nil))
 		return nil, false
 	}
-	var value any
-	if err := json.Unmarshal(body, &value); err != nil {
-		perr, valid := pyJSONScan(body)
-		if !valid {
-			// Go 与 CPython 都判定非法：按 CPython 的文案与位置报 json_invalid。
-			WriteValidation(w, &ValidationErrors{Detail: []map[string]any{{
-				"type":  "json_invalid",
-				"loc":   []any{"body", perr.Pos},
-				"msg":   "JSON decode error",
-				"input": map[string]any{},
-				"ctx":   map[string]any{"error": perr.Msg},
-			}}})
+	if !isJSONMediaType(r.Header.Get("Content-Type")) {
+		writeBodyShapeError(w, shape, string(body))
+		return nil, false
+	}
+	decoded, ok := normalizeJSONEncoding(body)
+	if !ok {
+		WriteDetail(w, http.StatusBadRequest, "There was an error parsing the body")
+		return nil, false
+	}
+	value, parseError := parseWireJSON(decoded)
+	if parseError != nil {
+		if parseError.TooDeep {
+			WriteDetail(w, http.StatusBadRequest, "There was an error parsing the body")
 			return nil, false
 		}
-		// CPython 接受、Go 拒绝的文档（NaN / Infinity / 数字溢出）：
-		// lenient 解析后继续字段校验（{"model": NaN} → 422 string_type）。
-		value = pyParseJSON(body)
+		WriteValidation(w, &ValidationErrors{Detail: []map[string]any{{
+			"type":  "json_invalid",
+			"loc":   []any{"body", parseError.Pos},
+			"msg":   "JSON decode error",
+			"input": map[string]any{},
+			"ctx":   map[string]any{"error": parseError.Msg},
+		}}})
+		return nil, false
 	}
 	switch v := value.(type) {
 	case nil:
@@ -130,127 +142,119 @@ func ReadJSONObject(w http.ResponseWriter, r *http.Request, shape BodyShape) (ma
 	case map[string]any:
 		return v, true
 	default:
-		kind, msg := "model_attributes_type", "Input should be a valid dictionary or object to extract fields from"
-		if shape == BodyDict {
-			kind, msg = "dict_type", "Input should be a valid dictionary"
-		}
-		WriteValidation(w, validationError(kind, []any{"body"}, msg, v))
+		writeBodyShapeError(w, shape, v)
 		return nil, false
 	}
 }
 
-// ParseChatRequest 对应 FastAPI 的 Union[ChatCompletionRequest, AIRequest] 解析：
-// 带 payload（或 format_type == "gemini"）的请求走 Gemini 原生格式，否则走 OpenAI 格式。
+func writeBodyShapeError(w http.ResponseWriter, shape BodyShape, input any) {
+	kind, msg := "model_attributes_type", "Input should be a valid dictionary or object to extract fields from"
+	if shape == BodyDict {
+		kind, msg = "dict_type", "Input should be a valid dictionary"
+	}
+	if shape == BodyChatUnion {
+		var errs ValidationErrors
+		errs.add([]any{"body", "ChatCompletionRequest"}, kind, msg, input)
+		errs.add([]any{"body", "AIRequest"}, kind, msg, input)
+		WriteValidation(w, &errs)
+		return
+	}
+	WriteValidation(w, validationError(kind, []any{"body"}, msg, input))
+}
+
+// ParseChatRequest reproduces the AI Studio endpoint's two request models.
 func ParseChatRequest(payload map[string]any) (*core.Request, error) {
-	if _, hasPayload := payload["payload"]; hasPayload {
-		return parseGeminiRequest(payload)
+	chat, chatErr := parseOpenAIRequest(payload)
+	gemini, geminiErr := parseGeminiRequest(payload)
+	if geminiErr == nil && (chatErr != nil || geminiFieldCount(payload) > chatFieldCount(payload)) {
+		return gemini, nil
 	}
-	if formatType, _ := payload["format_type"].(string); formatType == "gemini" {
-		return parseGeminiRequest(payload)
+	if chatErr == nil {
+		return chat, nil
 	}
-	return parseOpenAIRequest(payload)
+
+	chatErrors, isChatValidation := chatErr.(*ValidationErrors)
+	geminiErrors, isGeminiValidation := geminiErr.(*ValidationErrors)
+	if !isChatValidation {
+		return nil, chatErr
+	}
+	if !isGeminiValidation {
+		return nil, geminiErr
+	}
+	var combined ValidationErrors
+	for _, branch := range []struct {
+		name string
+		errs *ValidationErrors
+	}{{"ChatCompletionRequest", chatErrors}, {"AIRequest", geminiErrors}} {
+		for _, detail := range branch.errs.Detail {
+			loc, _ := detail["loc"].([]any)
+			detail["loc"] = append([]any{"body", branch.name}, loc[1:]...)
+			combined.Detail = append(combined.Detail, detail)
+		}
+	}
+	return nil, &combined
+}
+
+var geminiWrapperFields = []requestField{
+	{"payload", "model", false}, {"model", "string", false}, {"stream", "bool", true},
+	{"format_type", "string", false}, {"api_version", "string", false},
 }
 
 func parseGeminiRequest(payload map[string]any) (*core.Request, error) {
-	var errs []map[string]any
-	add := func(kind string, loc []any, msg string, input any) {
-		errs = append(errs, map[string]any{"type": kind, "loc": loc, "msg": msg, "input": input})
-	}
-
-	model, isStr := payload["model"].(string)
-	if !isStr {
-		if _, has := payload["model"]; !has {
-			add("missing", []any{"body", "model"}, "Field required", withoutKey(payload, "model"))
-		} else {
-			add("string_type", []any{"body", "model"}, "Input should be a valid string", payload["model"])
-		}
-	}
-	rawPayload, hasPayload := payload["payload"].(map[string]any)
-	if !hasPayload {
-		if _, has := payload["payload"]; !has {
-			add("missing", []any{"body", "payload"}, "Field required", withoutKey(payload, "payload"))
-		} else {
-			add("model_attributes_type", []any{"body", "payload"}, "Input should be a valid dictionary or object to extract fields from", payload["payload"])
-		}
-	}
-	if len(errs) > 0 {
-		return nil, &ValidationErrors{Detail: errs}
-	}
-
-	stream, _ := payload["stream"].(bool)
-	apiVersion, _ := payload["api_version"].(string)
-	return core.NewGeminiRequest(rawPayload, model, stream, apiVersion), nil
-}
-
-func parseOpenAIRequest(payload map[string]any) (*core.Request, error) {
-	var errs []map[string]any
-	add := func(kind string, loc []any, msg string, input any) {
-		errs = append(errs, map[string]any{"type": kind, "loc": loc, "msg": msg, "input": input})
-	}
-
-	if model, ok := payload["model"]; !ok {
-		add("missing", []any{"body", "model"}, "Field required", withoutKey(payload, "model"))
-	} else if _, isStr := model.(string); !isStr {
-		add("string_type", []any{"body", "model"}, "Input should be a valid string", model)
-	}
-	if messages, ok := payload["messages"]; !ok {
-		add("missing", []any{"body", "messages"}, "Field required", withoutKey(payload, "messages"))
-	} else if _, isSlice := messages.([]any); !isSlice {
-		add("list_type", []any{"body", "messages"}, "Input should be a valid list", messages)
-	} else {
-		for i, item := range messages.([]any) {
-			if _, isMap := item.(map[string]any); !isMap {
-				add("dict_type", []any{"body", "messages", i}, "Input should be a valid dictionary", item)
-			}
-		}
-	}
-	// max_tokens 的 pydantic gt=0 约束（schemas.py:16-18）；AliasChoices
-	// 语义：max_completion_tokens 存在时优先，loc 使用命中的别名。
-	for _, name := range []string{"max_completion_tokens", "max_tokens"} {
-		v, ok := payload[name]
-		if !ok {
+	var errs ValidationErrors
+	for _, field := range geminiWrapperFields {
+		value, present := payload[field.name]
+		if !present || (value == nil && !field.nonNull) {
 			continue
 		}
-		if num, isNum := pyNumberValue(v); isNum && num <= 0 {
-			errs = append(errs, map[string]any{"type": "greater_than", "loc": []any{"body", name},
-				"msg": "Input should be greater than 0", "input": v, "ctx": map[string]any{"gt": 0}})
+		loc := []any{"body", field.name}
+		if field.name == "payload" {
+			if native, ok := value.(map[string]any); ok {
+				errs.Detail = append(errs.Detail, validateGeminiPayload(native, loc)...)
+			} else {
+				errs.add(loc, "model_attributes_type", "Input should be a valid dictionary or object to extract fields from", value)
+			}
+			continue
 		}
-		break
+		errs.field(loc, field.kind, value)
 	}
-	if len(errs) > 0 {
-		return nil, &ValidationErrors{Detail: errs}
+	if len(errs.Detail) > 0 {
+		return nil, &errs
 	}
 
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	var request core.ChatCompletionRequest
-	if err := json.Unmarshal(raw, &request); err != nil {
-		return nil, fmt.Errorf("invalid chat request: %w", err)
-	}
-	return core.NewOpenAIRequest(&request), nil
+	model := core.GetString(payload, "model")
+	stream, _ := requestBool(payload["stream"])
+	return core.NewGeminiRequest(core.GetMap(payload, "payload"), model, stream, core.GetString(payload, "api_version")), nil
 }
 
-// pyNumberValue 提取 JSON 数值的通用数值形式（int/float64 → float64）。
-func pyNumberValue(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case int:
-		return float64(n), true
-	default:
-		return 0, false
-	}
-}
-
-// withoutKey 返回去掉某个键后的请求体副本：pydantic 的 missing 错误以“去掉缺失字段的对象”作为 input。
-func withoutKey(payload map[string]any, key string) map[string]any {
-	out := make(map[string]any, len(payload))
-	for k, v := range payload {
-		if k != key {
-			out[k] = v
+func chatFieldCount(payload map[string]any) int {
+	count := 0
+	for _, field := range openAIFields {
+		name := field.name
+		if name == "max_tokens" {
+			if _, present := payload["max_completion_tokens"]; present {
+				name = "max_completion_tokens"
+			}
+		}
+		if _, present := payload[name]; present {
+			count++
 		}
 	}
-	return out
+	return count
+}
+
+func geminiFieldCount(payload map[string]any) int {
+	count := 0
+	for _, field := range geminiWrapperFields {
+		if _, present := payload[field.name]; present {
+			count++
+		}
+	}
+	native := core.GetMap(payload, "payload")
+	for _, field := range geminiBodyFields {
+		if _, _, present := geminiBodyField(native, field); present {
+			count++
+		}
+	}
+	return count
 }

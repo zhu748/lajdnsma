@@ -77,7 +77,7 @@ func (rt *Runtime) runStreamGenerator(ctx context.Context, req *core.Request, ca
 			logging.Errorf(ctx, fmt.Sprintf("流式响应生成失败：%v", recovered), "model", req.Model)
 		}
 	}()
-	if config.Get().FakeStreaming {
+	if config.CurrentGenerationSettings(ctx).Settings.FakeStreaming {
 		rt.generateFakeStreamResponse(ctx, req, cacheKey, isGemini, target)
 	} else {
 		rt.generateNativeStreamResponse(ctx, req, cacheKey, isGemini, target)

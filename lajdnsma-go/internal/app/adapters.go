@@ -76,9 +76,7 @@ func InitVertex(ctx context.Context) {
 	if err := vertexManager.ReloadConfig(); err != nil {
 		logging.Warnf(ctx, fmt.Sprintf("重新加载 Vertex 配置失败: %v", err))
 	}
-	if err := vertexManager.Init(ctx); err != nil {
-		logging.Warnf(ctx, fmt.Sprintf("初始化 Vertex 凭证失败: %v", err))
-	}
+	vertexManager.Startup(ctx)
 }
 
 // Shutdown 释放上游连接与后台资源（对应 Python 的 _shutdown）。
