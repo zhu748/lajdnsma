@@ -104,28 +104,52 @@ func ParseEmbeddingRequest(payload map[string]any) (*EmbeddingRequest, error) {
 
 	request := &EmbeddingRequest{EncodingFormat: "float"}
 
+	addTooShort := func(value any) {
+		errs = append(errs, map[string]any{
+			"type":  "too_short",
+			"loc":   []any{"body", "input"},
+			"msg":   "Value should have at least 1 item after validation, not 0",
+			"input": value,
+			"ctx": map[string]any{
+				"field_type":    "Value",
+				"min_length":    1,
+				"actual_length": 0,
+			},
+		})
+	}
+
 	// input: str | list[str]，min_length=1
 	input, hasInput := payload["input"]
 	switch value := input.(type) {
 	case nil:
-		add("missing", "input", "Field required", nil)
+		add("missing", "input", "Field required", withoutKey(payload, "input"))
 	case string:
+		// Union[str, List[str]] 的长度约束：pydantic 对两个分支都用同一文案（field_type 为 Value）。
 		if len([]rune(value)) < 1 {
-			add("too_short", "input", "String should have at least 1 character", value)
+			addTooShort(value)
 		}
 		request.Input = value
 	case []any:
 		if len(value) < 1 {
-			add("too_short", "input", "List should have at least 1 item after validation, not 0", value)
+			addTooShort(value)
 		}
 		for i, item := range value {
 			if _, ok := item.(string); !ok {
-				errs = append(errs, map[string]any{
-					"type":  "string_type",
-					"loc":   []any{"body", "input", i},
-					"msg":   "Input should be a valid string",
-					"input": item,
-				})
+				// pydantic 对 Union 的两个分支各报一条：str 分支以整个列表为 input，list[str] 分支定位到元素。
+				errs = append(errs,
+					map[string]any{
+						"type":  "string_type",
+						"loc":   []any{"body", "input", "str"},
+						"msg":   "Input should be a valid string",
+						"input": value,
+					},
+					map[string]any{
+						"type":  "string_type",
+						"loc":   []any{"body", "input", "list[str]", i},
+						"msg":   "Input should be a valid string",
+						"input": item,
+					},
+				)
 			}
 		}
 		request.Input = value
@@ -136,7 +160,7 @@ func ParseEmbeddingRequest(payload map[string]any) (*EmbeddingRequest, error) {
 
 	// model: str（必填）
 	if model, ok := payload["model"]; !ok {
-		add("missing", "model", "Field required", nil)
+		add("missing", "model", "Field required", withoutKey(payload, "model"))
 	} else if text, isStr := model.(string); !isStr {
 		add("string_type", "model", "Input should be a valid string", model)
 	} else {
@@ -399,4 +423,15 @@ func ErrorBody(err error) (int, map[string]any) {
 		return http.StatusInternalServerError, map[string]any{"detail": "An unexpected error occurred. Please try again later."}
 	}
 	return http.StatusInternalServerError, map[string]any{"detail": "An unexpected error occurred. Please try again later."}
+}
+
+// withoutKey 返回去掉某个键后的请求体副本：pydantic 的 missing 错误以“去掉缺失字段的对象”作为 input。
+func withoutKey(payload map[string]any, key string) map[string]any {
+	out := make(map[string]any, len(payload))
+	for k, v := range payload {
+		if k != key {
+			out[k] = v
+		}
+	}
+	return out
 }

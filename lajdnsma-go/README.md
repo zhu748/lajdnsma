@@ -39,8 +39,13 @@ internal/auth/         密码与密钥提取校验
 internal/httpx/        共享 HTTP 客户端、SSE 解析
 internal/stealth/      请求头、随机 ID、full-jitter 退避
 internal/redact/       日志脱敏与 key#id
+internal/handlers/    HTTP 入口：鉴权、请求体校验、各协议路由处理
+internal/app/          装配：启动探测、后台任务、运行时接线
+internal/active/       进行中请求登记（相同请求合并）
 internal/maintenance/  后台定时任务（缓存清理、每日重置、日志清理）
 internal/web/          路由、中间件、静态资源
+internal/e2e/          端到端测试（真实装配 + 假上游）
+tools/difftest/        Python / Go 差分验证脚本（同一假上游、同一批请求）
 docs/                  架构调研、设计、移植约定、逐包说明与对齐报告
 ```
 
@@ -100,8 +105,13 @@ go test ./... -count=1
    Responses、模型列表、向量接口、面板登录与数据、413 体积限制、429 冷却轮换、全密钥失效 503。
 3. **二进制冒烟**：`make build && ./bin/hajimi`，实测 `/health`、`/`、`/assets/*`、
    面板 401、鉴权 401、非法 API 版本 400、未知路径 404 与 `Server: cloudflare` 响应头。
+4. **Python / Go 差分验证**：`make difftest` 把原始 Python 应用与 Go 二进制指向同一个本地假上游，
+   发送同一批 103 个请求，逐个比较状态码、响应体、SSE 事件以及两边发往上游的请求，当前全部一致。
+   原理与用法见 [`tools/difftest/README.md`](tools/difftest/README.md)。Go 二进制为此提供了仅测试用的
+   `GEMINI_BASE_URL` / `EMBEDDING_BASE_URL` 环境变量，未设置时始终访问官方地址。
 
-Python 基线 `python3 -m pytest tests -q` 为 665 passed / 4 failed（失败项是环境相关的既有问题）。
+Python 基线 `python3 -m pytest tests -q` 最近一次为 669 passed / 119 subtests passed
+（更早一次有 4 个与环境相关的用例失败：`test_p0_audit_fixes`、`test_release_review`、`test_review_contracts`）。
 
 ## 状态
 
@@ -117,4 +127,4 @@ Python 版全部模块已映射到 Go 包，路由与面板 23 条 API 逐条比
 | [`docs/ORCHESTRATOR.md`](docs/ORCHESTRATOR.md) | 聊天编排：缓存、合并、批次重试、伪流式/保活 |
 | [`docs/DASHBOARD.md`](docs/DASHBOARD.md) | 面板 API、会话与配置热更新 |
 | [`docs/VERTEX.md`](docs/VERTEX.md) | Vertex AI 直连（JWT、连接池、模型命名） |
-| [`docs/PARITY.md`](docs/PARITY.md) | 对齐验证矩阵、金标准/端到端/冒烟证据、已知差异 |
+| [`docs/PARITY.md`](docs/PARITY.md) | 对齐验证矩阵、金标准/端到端/冒烟/差分证据、已知差异 |

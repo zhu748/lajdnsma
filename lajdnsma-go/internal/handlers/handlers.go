@@ -81,6 +81,20 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// authorizeAgentFirst 与 authorize 的校验项相同，但顺序相反：先 User-Agent 再密码，
+// 对应 embedding_routes.py 中 Depends(verify_user_agent) 写在 Depends(custom_verify_password) 之前。
+func (h *Handler) authorizeAgentFirst(w http.ResponseWriter, r *http.Request) bool {
+	if h.deps.Runtime != nil && !h.deps.Runtime.VerifyUserAgent(r) {
+		WriteDetail(w, http.StatusForbidden, "Not allowed client")
+		return false
+	}
+	if !verifyPassword(h.settings(), r) {
+		WriteDetail(w, http.StatusUnauthorized, "Unauthorized: Invalid token")
+		return false
+	}
+	return true
+}
+
 // writeResult 输出 Result：流式直接复制，非流式写完整响应体。
 func writeResult(w http.ResponseWriter, res *Result) {
 	if res == nil {

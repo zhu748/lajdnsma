@@ -129,3 +129,26 @@ func TestCORS(t *testing.T) {
 		t.Fatalf("disallowed origin should not get ACAO: %v", rec.Header())
 	}
 }
+
+// TestMethodNotAllowedIsJSON：FastAPI 的 405 响应体是 {"detail":"Method Not Allowed"}，Go 默认是纯文本。
+func TestMethodNotAllowedIsJSON(t *testing.T) {
+	h := New(Routes{ChatCompletions: func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}}, Options{StaticDir: testFS()})
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/chat/completions", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", rec.Code)
+	}
+	if allow := rec.Header().Get("Allow"); !strings.Contains(allow, "POST") {
+		t.Fatalf("Allow = %q, 应包含 POST", allow)
+	}
+	if body := strings.TrimSpace(rec.Body.String()); body != `{"detail":"Method Not Allowed"}` {
+		t.Fatalf("body = %s", body)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+}

@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"lajdnsma-go/internal/embedding"
+	"lajdnsma-go/internal/web"
 )
 
 // Responses 处理 POST /v1/responses 与 /responses。
@@ -11,7 +13,7 @@ func (h *Handler) Responses(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	payload, ok := ReadJSONObject(w, r)
+	payload, ok := ReadJSONObject(w, r, BodyDict)
 	if !ok {
 		return
 	}
@@ -24,7 +26,7 @@ func (h *Handler) ClaudeMessages(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	payload, ok := ReadJSONObject(w, r)
+	payload, ok := ReadJSONObject(w, r, BodyDict)
 	if !ok {
 		return
 	}
@@ -33,9 +35,11 @@ func (h *Handler) ClaudeMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 // Embeddings 处理 POST /v1/embeddings。
-// 对应 embedding_routes.py：密码 → User-Agent → 滥用保护 → 无密钥 503。
+// 对应 embedding_routes.py：User-Agent → 密码 → 请求体校验（FastAPI 在进入处理函数前完成）→ 滥用保护 → 无密钥 503。
 func (h *Handler) Embeddings(w http.ResponseWriter, r *http.Request) {
-	h.embeddingGuarded(w, r, func(payload map[string]any) (any, error) {
+	h.embeddingGuarded(w, r, true, func(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+		return ReadJSONObject(w, r, BodyModel)
+	}, func(payload map[string]any) (any, error) {
 		req, err := embedding.ParseEmbeddingRequest(payload)
 		if err != nil {
 			return nil, err
@@ -51,30 +55,41 @@ func (h *Handler) Embeddings(w http.ResponseWriter, r *http.Request) {
 
 // VectorQuery 处理 POST /api/vector/query。
 func (h *Handler) VectorQuery(w http.ResponseWriter, r *http.Request) {
-	h.embeddingGuarded(w, r, func(payload map[string]any) (any, error) {
+	h.embeddingGuarded(w, r, false, readVectorBody, func(payload map[string]any) (any, error) {
 		return embedding.HandleVectorQuery(r.Context(), payload, h.deps.Keys)
 	})
 }
 
 // VectorInsert 处理 POST /api/vector/insert。
 func (h *Handler) VectorInsert(w http.ResponseWriter, r *http.Request) {
-	h.embeddingGuarded(w, r, func(payload map[string]any) (any, error) {
+	h.embeddingGuarded(w, r, false, readVectorBody, func(payload map[string]any) (any, error) {
 		return embedding.HandleVectorInsert(r.Context(), payload, h.deps.Keys)
 	})
 }
 
 // embeddingGuarded 是三个向量接口共用的前置校验与错误映射。
-func (h *Handler) embeddingGuarded(w http.ResponseWriter, r *http.Request, fn func(payload map[string]any) (any, error)) {
-	if !h.authorize(w, r) {
+// bodyFirst 为 true 时请求体在滥用保护之前校验（/v1/embeddings 的请求体是 pydantic 模型），
+// 否则在之后（向量接口在处理函数内手工解析请求体）。
+func (h *Handler) embeddingGuarded(w http.ResponseWriter, r *http.Request, bodyFirst bool, readBody func(http.ResponseWriter, *http.Request) (map[string]any, bool), fn func(payload map[string]any) (any, error)) {
+	if !h.authorizeAgentFirst(w, r) {
 		return
 	}
-	s := h.settings()
-	if err := h.deps.Limiter.Check(clientHost(r), r.URL.Path, s.MaxRequestsPerMinute, s.MaxRequestsPerDayPerIP); err != nil {
-		WriteDetail(w, http.StatusTooManyRequests, err.Error())
+	rateLimit := func() bool {
+		s := h.settings()
+		if err := h.deps.Limiter.Check(clientHost(r), r.URL.Path, s.MaxRequestsPerMinute, s.MaxRequestsPerDayPerIP); err != nil {
+			WriteDetail(w, http.StatusTooManyRequests, err.Error())
+			return false
+		}
+		return true
+	}
+	if !bodyFirst && !rateLimit() {
 		return
 	}
-	payload, ok := ReadJSONObject(w, r)
+	payload, ok := readBody(w, r)
 	if !ok {
+		return
+	}
+	if bodyFirst && !rateLimit() {
 		return
 	}
 	result, err := fn(payload)
@@ -90,6 +105,26 @@ func (h *Handler) embeddingGuarded(w http.ResponseWriter, r *http.Request, fn fu
 		return
 	}
 	WriteJSON(w, http.StatusOK, "application/json", body)
+}
+
+// readVectorBody 对应向量接口里 `body = await request.json()` 的手工解析：
+// 非法 JSON 与非对象分别返回 Python 的两条 400 文案。
+func readVectorBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	body, ok := web.ReadBody(w, r)
+	if !ok {
+		return nil, false
+	}
+	var value any
+	if err := json.Unmarshal(body, &value); err != nil {
+		WriteDetail(w, http.StatusBadRequest, "请求正文必须是有效的 JSON 对象")
+		return nil, false
+	}
+	payload, isObj := value.(map[string]any)
+	if !isObj {
+		WriteDetail(w, http.StatusBadRequest, "请求正文必须是 JSON 对象")
+		return nil, false
+	}
+	return payload, true
 }
 
 // clientHost 对应 Python request.client.host，缺省为 "unknown"。

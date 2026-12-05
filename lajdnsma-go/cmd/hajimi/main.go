@@ -21,6 +21,7 @@ import (
 
 	"lajdnsma-go/internal/app"
 	"lajdnsma-go/internal/config"
+	"lajdnsma-go/internal/embedding"
 	"lajdnsma-go/internal/gemini"
 	"lajdnsma-go/internal/logging"
 )
@@ -46,6 +47,10 @@ func main() {
 	}
 
 	app.ApplyBuildInfo(buildBranch, buildCommit, buildRepo, buildVersion)
+
+	// 测试专用：把上游地址指向本地假服务器（tools/difftest 用它做 Python/Go 差分验证）。
+	// 未设置时使用官方地址。
+	applyUpstreamOverrides()
 
 	application := app.New()
 	app.SetModelProvider(gemini.GetAvailableModels)
@@ -166,4 +171,16 @@ func openBrowser(ctx context.Context, settings *config.Settings) {
 		return
 	}
 	logging.Warnf(ctx, "系统中未找到可用的浏览器，跳过自动打开。")
+}
+
+// applyUpstreamOverrides 读取 GEMINI_BASE_URL / EMBEDDING_BASE_URL（仅测试用途）。
+func applyUpstreamOverrides() {
+	if v := strings.TrimSpace(os.Getenv("GEMINI_BASE_URL")); v != "" {
+		gemini.BaseURL = v
+		logging.Default.Log(context.Background(), logging.Warning, "GEMINI_BASE_URL 已设置：上游地址被覆盖（仅用于测试）")
+	}
+	if v := strings.TrimSpace(os.Getenv("EMBEDDING_BASE_URL")); v != "" {
+		embedding.BaseURL = v
+		logging.Default.Log(context.Background(), logging.Warning, "EMBEDDING_BASE_URL 已设置：向量接口上游地址被覆盖（仅用于测试）")
+	}
 }

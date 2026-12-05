@@ -374,23 +374,26 @@ func ConvertRequest(ctx context.Context, payload map[string]any) (*core.ChatComp
 		}
 	}
 	return &core.ChatCompletionRequest{
-		Model:             fields.model,
-		Messages:          messages,
-		Temperature:       &fields.temperature,
-		TopP:              fields.topP,
-		N:                 &n,
-		Stream:            fields.stream,
-		Stop:              fields.stop,
-		MaxTokens:         fields.maxTokens,
-		PresencePenalty:   &zero,
-		FrequencyPenalty:  &zero,
-		ThinkingBudget:    &thinkingBudget,
-		EnableThinking:    &enableThinking,
-		ExposeReasoning:   exposeReasoning,
-		Tools:             openaiTools,
-		ToolChoice:        mappedToolChoice,
-		ParallelToolCalls: parallelToolCalls,
-		SourceProtocol:    "claude",
+		Model:            fields.model,
+		Messages:         messages,
+		Temperature:      &fields.temperature,
+		TopP:             fields.topP,
+		N:                &n,
+		Stream:           fields.stream,
+		Stop:             fields.stop,
+		MaxTokens:        fields.maxTokens,
+		PresencePenalty:  &zero,
+		FrequencyPenalty: &zero,
+		ThinkingBudget:   &thinkingBudget,
+		EnableThinking:   &enableThinking,
+		ExposeReasoning:  exposeReasoning,
+		// Python 的 claude_request_to_chat_request 总是显式传入 expose_reasoning=False，
+		// 因此 Claude 协议的响应不带 reasoning_content（也就不会生成 thinking 块）。
+		ExposeReasoningProvided: true,
+		Tools:                   openaiTools,
+		ToolChoice:              mappedToolChoice,
+		ParallelToolCalls:       parallelToolCalls,
+		SourceProtocol:          "claude",
 	}, nil
 }
 

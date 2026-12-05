@@ -19,6 +19,11 @@ test:
 build:
 	$(GO) build -trimpath -ldflags "-s -w" -o bin/hajimi ./cmd/hajimi
 
+# Python / Go 差分验证（需要仓库根目录的 .venv 与 bin/hajimi）。
+difftest: build
+	python3 tools/difftest/harness.py
+
+
 run: build
 	./bin/hajimi
 

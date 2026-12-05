@@ -519,7 +519,7 @@ func TestAdaptClaudeResultUsesGeminiResponse(t *testing.T) {
 	result := jsonResult(200, openai.FromGeminiWithOptions(context.Background(), response, "gemini-2.5-flash", openai.ConvertOptions{Stream: false}))
 	result.gemini = response
 
-	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash")
+	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash", true)
 	if adapted.StatusCode != 200 || adapted.ContentType != "application/json" {
 		t.Fatalf("adapted = %+v", adapted)
 	}
@@ -533,7 +533,7 @@ func TestAdaptClaudeResultErrorBody(t *testing.T) {
 	result := jsonResult(http.StatusServiceUnavailable, map[string]any{
 		"error": map[string]any{"message": "The model is currently overloaded. Please try again later.", "code": 503},
 	})
-	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash")
+	adapted := rt.adaptClaudeResult(context.Background(), result, "gemini-2.5-flash", true)
 	if adapted.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d", adapted.StatusCode)
 	}

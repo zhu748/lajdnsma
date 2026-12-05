@@ -16,6 +16,9 @@ func jsonMarshal(v any) ([]byte, error) { return core.MarshalJSON(v) }
 // /claude/v1/models、/anthropic/v1/models。
 // 与 model_routes.py 一样按请求特征嗅探协议：Gemini 原生 → Claude → 默认（Vertex/AI Studio）。
 func (h *Handler) Models(w http.ResponseWriter, r *http.Request) {
+	if !h.authorize(w, r) {
+		return
+	}
 	s := h.settings()
 	path := r.URL.Path
 	available := gemini.GetAvailableModels()
@@ -65,6 +68,9 @@ func (h *Handler) Models(w http.ResponseWriter, r *http.Request) {
 
 // GeminiNativeModels 处理 GET /v1beta/models、/gemini/v1beta/models、/gemini/v1/models（透传上游）。
 func (h *Handler) GeminiNativeModels(w http.ResponseWriter, r *http.Request) {
+	if !h.authorize(w, r) {
+		return
+	}
 	h.geminiNativeModels(w, r)
 }
 

@@ -145,6 +145,8 @@ func (rt *Runtime) handleNonstreamTaskStatus(ctx context.Context, task *keyedTas
 				Stream:           false,
 				IncludeReasoning: &includeReasoning,
 			})
+			// 路由声明了 response_model=ChatCompletionResponse：缺省字段以 null 形式出现在响应里。
+			payload = openai.ApplyChatCompletionResponseModel(payload)
 		}
 		if serializeJSON {
 			return "success", nil, marshalString(payload), emptyCount

@@ -132,7 +132,7 @@ func (rt *Runtime) getCache(ctx context.Context, cacheKey string, isStream, isGe
 	if isStream {
 		return &ChatResult{StatusCode: 200, ContentType: "text/event-stream", Stream: newStringStream(core.SSEData(converted) + core.SSEDone())}, true
 	}
-	return jsonResult(200, converted), true
+	return jsonResult(200, openai.ApplyChatCompletionResponseModel(converted)), true
 }
 
 // ---- 可用模型 / 安全设置 ----

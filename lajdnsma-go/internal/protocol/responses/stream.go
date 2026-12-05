@@ -164,6 +164,34 @@ func (e *StreamEncoder) Encode(chunk *core.GeminiResponse) string {
 	return sb.String()
 }
 
+// PushOpenAI 处理一个 chat 层已经转换好的 OpenAI 流式分片（chat.completion.chunk），
+// 对应 Python 的 openai_stream_to_responses_stream 直接迭代 chat 分片；没有可见增量时返回空串。
+func (e *StreamEncoder) PushOpenAI(chat map[string]any) string {
+	if e.finished {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString(e.Start())
+	if chat == nil {
+		return sb.String()
+	}
+	if errValue, has := chat["error"]; has && pyTruthy(errValue) {
+		sb.WriteString(e.emit(EventResponseFailed, map[string]any{
+			"response": e.buildResponse("failed", nil, errValue),
+		}))
+		e.finished = true
+		return sb.String()
+	}
+	events, _, err := e.normalizer.Push(chat)
+	if err != nil {
+		events = []map[string]any{openai.InterruptedEvent()}
+	}
+	for _, event := range events {
+		sb.WriteString(e.process(event))
+	}
+	return sb.String()
+}
+
 // Finish 对应上游流正常结束：先处理最后一个 Gemini 分片（rc 可为 nil），再执行
 // _iter_chat_stream_events 的收尾——补发未完成的工具增量，然后发出终止 choice，
 // 由此产生各输出项的 done 事件和 response.completed / response.incomplete；

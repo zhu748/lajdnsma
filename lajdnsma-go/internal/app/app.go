@@ -105,6 +105,13 @@ func DailyReset() {
 //     剩余密钥交给 CheckRemainingKeys 在后台探测。
 //
 // 返回首个有效密钥与待后台探测的密钥列表。
+// loadModelsFor 用启动阶段找到的密钥加载可用模型列表；失败只记录警告（与 main.py 一致）。
+func (a *App) loadModelsFor(ctx context.Context, key string) {
+	if err := a.LoadModels(ctx, key); err != nil {
+		logging.Warnf(ctx, fmt.Sprintf("使用密钥 %s 加载可用模型失败｜错误详情：%v", redact.KeyHexID(key), err))
+	}
+}
+
 func (a *App) ProbeKeys(ctx context.Context) (string, []string) {
 	initialKeys := a.Keys.Keys()
 	if len(initialKeys) == 0 {
@@ -116,6 +123,7 @@ func (a *App) ProbeKeys(ctx context.Context) (string, []string) {
 		logging.Infof(ctx, "跳过 API 密钥启动检查")
 		a.Keys.SetKeys(initialKeys)
 		a.Keys.ResetStack()
+		a.loadModelsFor(ctx, initialKeys[0])
 		return initialKeys[0], nil
 	}
 
@@ -145,9 +153,7 @@ func (a *App) ProbeKeys(ctx context.Context) (string, []string) {
 		return "", nil
 	}
 
-	if err := a.LoadModels(ctx, firstValid); err != nil {
-		logging.Warnf(ctx, fmt.Sprintf("使用密钥 %s 加载可用模型失败｜错误详情：%v", redact.KeyHexID(firstValid), err))
-	}
+	a.loadModelsFor(ctx, firstValid)
 	if len(invalid) > 0 {
 		a.mergeInvalidKeys(invalid)
 	}

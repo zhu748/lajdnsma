@@ -26,7 +26,7 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	payload, ok := ReadJSONObject(w, r)
+	payload, ok := ReadJSONObject(w, r, BodyModel)
 	if !ok {
 		return
 	}
@@ -55,7 +55,7 @@ func (h *Handler) AIStudioChat(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	payload, ok := ReadJSONObject(w, r)
+	payload, ok := ReadJSONObject(w, r, BodyModel)
 	if !ok {
 		return
 	}
@@ -77,7 +77,7 @@ func (h *Handler) VertexChat(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	payload, ok := ReadJSONObject(w, r)
+	payload, ok := ReadJSONObject(w, r, BodyModel)
 	if !ok {
 		return
 	}
@@ -110,7 +110,7 @@ func (h *Handler) GeminiGenerate(w http.ResponseWriter, r *http.Request) {
 		WriteDetail(w, http.StatusBadRequest, "无效的请求路径")
 		return
 	}
-	payload, okBody := ReadJSONObject(w, r)
+	payload, okBody := ReadJSONObject(w, r, BodyModel)
 	if !okBody {
 		return
 	}

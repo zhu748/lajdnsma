@@ -100,7 +100,9 @@ func (rt *Runtime) generateNativeStreamChunks(ctx context.Context, req *core.Req
 		if isGemini {
 			sse = core.SSEData(openai.EnsureGeminiTimingFields(chunk.Data))
 		} else {
-			converted := openai.FromGeminiWithOptions(ctx, chunk, req.Model, openai.ConvertOptions{
+			// Python 的 openAI_from_Gemini 没有 model 参数：分片里的 model 取响应自身的 model
+			// （上游分片不会设置，因此为缺省值 "gemini"），这里保持一致。
+			converted := openai.FromGeminiWithOptions(ctx, chunk, "", openai.ConvertOptions{
 				Stream:           true,
 				IncludeReasoning: boolPtr(includeReasoning),
 				ChunkID:          chunkID,

@@ -138,11 +138,21 @@ func New(routes Routes, opts Options) http.Handler {
 			serveDashboardIndex(static)(w, r)
 			return
 		}
-		// 其余路径交给 mux，以保留 Go 标准的 405 语义（Allow 头）；404 响应体改写为 FastAPI 的 JSON 形态。
+		// 其余路径交给 mux，以保留 Go 标准的 405 语义（Allow 头）；
+		// 404/405 的响应体改写为 FastAPI 的 JSON 形态。
 		rec := newNotFoundRecorder()
 		mux.ServeHTTP(rec, r)
-		if rec.status == http.StatusNotFound {
+		switch rec.status {
+		case http.StatusNotFound:
 			writeNotFound(w)
+			return
+		case http.StatusMethodNotAllowed:
+			for k, vv := range rec.header {
+				w.Header()[k] = append([]string(nil), vv...)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_, _ = w.Write([]byte(`{"detail":"Method Not Allowed"}`))
 			return
 		}
 		rec.flushTo(w)

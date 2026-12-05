@@ -53,7 +53,8 @@ func (rt *Runtime) HandleClaudeMessagesRequest(ctx context.Context, payload map[
 			return anthropic.ErrorResponse(message, "", status)
 		})
 	}
-	return rt.adaptClaudeResult(ctx, result, request.Model), nil
+	includeReasoning := openai.IncludeReasoningForRequest(request)
+	return rt.adaptClaudeResult(ctx, result, request.Model, includeReasoning), nil
 }
 
 // protocolChat 把协议请求转成 OpenAI 请求后复用同一条 chat 链路。
@@ -100,7 +101,9 @@ func (rt *Runtime) adaptResponsesResult(ctx context.Context, result *ChatResult,
 }
 
 // adaptClaudeResult 对应 Claude 协议的非流式/保活/流式适配。
-func (rt *Runtime) adaptClaudeResult(ctx context.Context, result *ChatResult, model string) *ChatResult {
+// includeReasoning 对应 chat 层是否输出 reasoning_content（include_reasoning_for_request）：
+// Python 的 openai_chat_to_claude_response 只把 reasoning_content 转成 thinking 块。
+func (rt *Runtime) adaptClaudeResult(ctx context.Context, result *ChatResult, model string, includeReasoning bool) *ChatResult {
 	if result == nil {
 		return nil
 	}
@@ -111,7 +114,7 @@ func (rt *Runtime) adaptClaudeResult(ctx context.Context, result *ChatResult, mo
 					status := errorStatusFromMap(data)
 					return anthropic.ErrorResponse(errorMessageFromMap(data), "", status)
 				}
-				return anthropic.FromGemini(core.WrapGemini(data), model)
+				return anthropic.FromGeminiWithOptions(core.WrapGemini(data), model, includeReasoning)
 			})
 		}
 		return rt.adaptStreamResult(ctx, result, func(encoder *streamEncoder) streamSink {
@@ -133,7 +136,7 @@ func (rt *Runtime) adaptClaudeResult(ctx context.Context, result *ChatResult, mo
 	if response == nil {
 		return result
 	}
-	return jsonResult(result.StatusCode, anthropic.FromGemini(response, model))
+	return jsonResult(result.StatusCode, anthropic.FromGeminiWithOptions(response, model, includeReasoning))
 }
 
 // adaptKeepaliveResult 缓冲保活流（application/json + "\n"）后转换成协议 JSON。
@@ -166,24 +169,25 @@ type streamSink func(chunk *core.GeminiResponse, parsed map[string]any) (string,
 // responsesSink 把 OpenAI chunk 转成 Responses 事件。
 func (e *streamEncoder) responsesSink() streamSink {
 	return func(chunk *core.GeminiResponse, parsed map[string]any) (string, bool) {
-		if chunk == nil {
-			if parsed != nil && truthy(parsed["error"]) {
-				return e.responses.Error(errorMessageFromMap(parsed), errorStatusFromMap(parsed)), true
-			}
+		if parsed == nil {
 			return "", false
 		}
-		return e.responses.Encode(chunk), e.responses.Finished()
+		// chat 层的分片里带 error 对象：透传为 response.failed 并终止。
+		if truthy(parsed["error"]) {
+			return e.responses.Error(errorMessageFromMap(parsed), errorStatusFromMap(parsed)), true
+		}
+		return e.responses.PushOpenAI(parsed), e.responses.Finished()
 	}
 }
 
 // anthropicSink 把 OpenAI chunk 转成 Claude 事件。
 func (e *streamEncoder) anthropicSink() streamSink {
 	return func(chunk *core.GeminiResponse, parsed map[string]any) (string, bool) {
-		if parsed != nil && truthy(parsed["error"]) {
-			return e.anthropic.Push(map[string]any{"error": parsed["error"]}), true
-		}
-		if chunk == nil {
+		if parsed == nil {
 			return "", false
+		}
+		if truthy(parsed["error"]) {
+			return e.anthropic.Push(map[string]any{"error": parsed["error"]}), true
 		}
 		return e.anthropic.Push(parsed), e.anthropic.Finished()
 	}
@@ -200,6 +204,12 @@ func (rt *Runtime) adaptStreamResult(ctx context.Context, result *ChatResult, ma
 		defer writer.Close()
 		defer source.Close()
 		defer cancel()
+		// 协议编码器的开场事件（Claude 的 message_start）先于任何分片写出。
+		if prologue := encoder.prologue(); prologue != "" {
+			if writeErr := writeString(writer, prologue); writeErr != nil {
+				return
+			}
+		}
 		iterator := openai.IterSSEJSONEvents(openai.ReaderSource(source))
 		defer iterator.Close()
 		finished := false
@@ -237,6 +247,14 @@ func (e *streamEncoder) finish() string {
 	}
 	if e.anthropic != nil {
 		return e.anthropic.End()
+	}
+	return ""
+}
+
+// prologue 返回编码器在首个分片之前需要写出的事件；Responses 编码器在首个分片时自行写出开场事件。
+func (e *streamEncoder) prologue() string {
+	if e.anthropic != nil {
+		return e.anthropic.Start()
 	}
 	return ""
 }

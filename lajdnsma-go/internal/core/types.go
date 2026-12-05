@@ -406,7 +406,7 @@ type Usage struct {
 	PromptTokens        int            `json:"prompt_tokens"`
 	CompletionTokens    int            `json:"completion_tokens"`
 	TotalTokens         int            `json:"total_tokens"`
-	CompletionTokensDet map[string]int `json:"completion_tokens_details,omitempty"`
+	CompletionTokensDet map[string]int `json:"completion_tokens_details"`
 }
 
 // NewOpenAIChunkID 生成 chatcmpl-* 标识。
